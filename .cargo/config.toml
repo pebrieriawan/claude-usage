@@ -1,3 +1,7 @@
 # Bundle the C runtime so the release .exe runs without extra installs.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# At most 4 parallel compile jobs, to keep the laptop cool and responsive.
+[build]
+jobs = 4

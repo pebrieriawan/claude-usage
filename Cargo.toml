@@ -33,6 +33,7 @@ panic = "abort"
 strip = true
 
 [dev-dependencies]
+png = "0.18.1"
 tempfile = "3.27.0"
 
 [build-dependencies]

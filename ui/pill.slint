@@ -1,0 +1,194 @@
+// Collapsed pill: logo, mini ring and
+// percentage for the session and the week. A window of its own, created
+// once at start and then only shown and hidden; its size never changes. The
+// pill is right-aligned in it with room for its shadow, and Rust places the
+// window so the pill's top-right corner is the main window's.
+//
+// Animation: grows in from 60 % at its top-right corner after
+// 120 ms (340 ms) and fades in (220 ms); the mini rings fill up (700 ms).
+// Going away it shrinks and fades the same way, without the delay. The
+// software renderer has no transforms, so every size is multiplied by `s`.
+
+import { Theme, Anim, Motion, Clock, Channel, Curve } from "theme.slint";
+import { LimitData } from "limits.slint";
+
+// 15 px ring, filled clockwise from the top, as the big ring.
+component MiniRing inherits Rectangle {
+    in property <LimitData> data;
+    in property <float> s: 1;
+
+    property <float> shown: root.data.pct * Anim.e;
+    property <angle> sweep: root.shown / 100 * 360deg;
+    // The design's 2.5 px stroke on a 16 px grid, drawn at 15 px.
+    property <length> stroke: 2.5px * 15 / 16 * root.s;
+
+    width: 15px * root.s;
+    height: 15px * root.s;
+
+    // Path fits its viewbox inside the stroke: the 12 px circle of the
+    // 16 px grid, plus the stroke.
+    Path {
+        width: 12px * 15 / 16 * root.s + root.stroke;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        stroke: Theme.track;
+        stroke-width: root.stroke;
+        commands: "M 6 0 A 6 6 0 1 1 6 12 A 6 6 0 1 1 6 0 Z";
+    }
+
+    if root.shown > 0.05: Path {
+        width: 12px * 15 / 16 * root.s + root.stroke;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        stroke: Theme.level-color(root.data.level);
+        stroke-width: root.stroke;
+        stroke-line-cap: round;
+        commands: root.sweep >= 359.9deg
+            ? "M 6 0 A 6 6 0 1 1 6 12 A 6 6 0 1 1 6 0"
+            : "M 6 0 A 6 6 0 " + (root.sweep > 180deg ? "1" : "0") + " 1 "
+                + (6 + 6 * sin(root.sweep)) + " " + (6 - 6 * cos(root.sweep));
+    }
+}
+
+component Figure inherits HorizontalLayout {
+    in property <LimitData> data;
+    in property <float> s: 1;
+
+    spacing: 5px * root.s;
+
+    VerticalLayout {
+        alignment: center;
+        MiniRing {
+            data: root.data;
+            s: root.s;
+        }
+    }
+
+    Text {
+        text: round(root.data.pct * Anim.e) + "%";
+        font-size: 14.5px * root.s;
+        font-weight: 700;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+}
+
+export component PillWindow inherits Window {
+    in property <LimitData> session;
+    in property <LimitData> week;
+    // Always on top, as the main window.
+    in property <bool> pinned: true;
+    // Shown (true) or going away (false); Rust hides the window after.
+    in property <bool> open;
+
+    // Pointer position in window coordinates.
+    callback start-drag(length, length);
+    // A click (not a drag) on the pill.
+    callback expand();
+
+    // Room around the pill for its shadow (0 6px 18px), in logical pixels.
+    // Rust uses the same numbers to place the window.
+    out property <length> margin-top: 12px;
+    out property <length> margin-right: 18px;
+
+    // Size of the pill: 0.6 → 1, top-right corner fixed.
+    changed open => {
+        Clock.run(Channel.pill-grow, -1, root.open ? 1 : 0, 340ms, root.open ? 120ms : 0ms, Curve.snappy);
+        Clock.run(Channel.pill-fade, -1, root.open ? 1 : 0, 220ms, root.open ? 120ms : 0ms, Curve.standard);
+    }
+    property <float> s: 0.6 + 0.4 * Clock.pill-grow;
+
+    // Restarts the mini rings, once the pill starts to grow.
+    public function replay() {
+        Anim.replay-after(120ms);
+    }
+
+    init => {
+        Anim.span = 700ms;
+        // Rust has not connected it yet: this only marks the global as used
+        // by this window, so Rust can reach it (src/motion.rs, `wire!`).
+        Motion.refresh();
+    }
+
+    title: "Claude Usage";
+    icon: @image-url("../assets/logo.svg");
+    no-frame: true;
+    always-on-top: root.pinned;
+    background: transparent;
+    default-font-family: Theme.font;
+    // Wide enough for "100%" twice. Never changes: the window is only
+    // shown and hidden.
+    out property <length> window-width: 216px;
+    width: root.window-width;
+    height: 78px;
+
+    pill := Rectangle {
+        width: row.preferred-width;
+        height: 42px * root.s;
+        x: root.width - root.margin-right - self.width;
+        y: root.margin-top;
+        border-radius: self.height / 2;
+        background: Theme.pill-bg;
+        border-width: 1px;
+        border-color: Theme.pill-border;
+        drop-shadow-blur: 18px * root.s;
+        drop-shadow-offset-y: 6px * root.s;
+        drop-shadow-color: Theme.pill-shadow;
+        opacity: Clock.pill-fade;
+
+        row := HorizontalLayout {
+            padding-left: 1px + 9px * root.s;
+            padding-right: 1px + 13px * root.s;
+            spacing: 10px * root.s;
+
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("../assets/logo.svg");
+                    width: 22px * root.s;
+                    height: 22px * root.s;
+                }
+            }
+
+            Figure {
+                data: root.session;
+                s: root.s;
+            }
+
+            Figure {
+                data: root.week;
+                s: root.s;
+            }
+        }
+
+        // A click opens the window; a move of more than 4 px drags the pill
+        // instead, as the header does (see header.slint).
+        TouchArea {
+            property <bool> dragging;
+            mouse-cursor: pointer;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    self.dragging = false;
+                }
+            }
+            moved => {
+                if (self.pressed && !self.dragging
+                    && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px)) {
+                    self.dragging = true;
+                    root.start-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            clicked => {
+                if (!self.dragging && root.open) {
+                    root.expand();
+                }
+            }
+        }
+    }
+}

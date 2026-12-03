@@ -1,8 +1,11 @@
 // The ⋮ menu. Labels name the action
-// that will happen, not a check mark. The open/close animation comes
-// later.
+// that will happen, not a check mark.
+//
+// Open/close animation: the window sets `scale` (0.94 → 1, from
+// the top-right corner) and `opacity`. The software renderer has no
+// transforms, so every size here is multiplied by `scale`.
 
-import { Theme } from "theme.slint";
+import { Theme, Tween } from "theme.slint";
 
 export enum MenuAction { open-browser, toggle-view, toggle-models, toggle-pin, toggle-startup, close-to-tray, exit }
 
@@ -10,31 +13,33 @@ component MenuItem inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <bool> danger;
+    in property <float> scale: 1;
     callback clicked();
 
-    height: 34px;
-    border-radius: 8px;
-    background: area.has-hover ? Theme.hover : transparent;
-    animate background { duration: 160ms; easing: ease; }
+    height: 34px * root.scale;
+    border-radius: 8px * root.scale;
+    background: Theme.hover.with-alpha(lit.value);
+
+    lit := Tween { on: area.has-hover; }
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: 10px;
+        padding-left: 10px * root.scale;
+        padding-right: 10px * root.scale;
+        spacing: 10px * root.scale;
 
         VerticalLayout {
             alignment: center;
             Image {
                 source: root.icon;
-                width: 16px;
-                height: 16px;
+                width: 16px * root.scale;
+                height: 16px * root.scale;
                 colorize: root.danger ? Theme.danger : Theme.text-secondary;
             }
         }
 
         Text {
             text: root.label;
-            font-size: 13px;
+            font-size: 13px * root.scale;
             color: root.danger ? Theme.danger : Theme.text;
             vertical-alignment: center;
             horizontal-stretch: 1;
@@ -52,67 +57,75 @@ export component Menu inherits Rectangle {
     in property <bool> show-models;
     in property <bool> pinned;
     in property <bool> launch-at-startup;
+    in property <float> scale: 1;
     callback activated(MenuAction);
 
-    width: 216px;
+    width: 216px * root.scale;
     height: list.preferred-height;
-    border-radius: 12px;
+    border-radius: 12px * root.scale;
     background: Theme.menu-bg;
     border-width: 1px;
     border-color: Theme.border;
-    drop-shadow-blur: 24px;
-    drop-shadow-offset-y: 6px;
-    drop-shadow-color: Theme.dark ? #00000066 : #0000001f;
+    drop-shadow-blur: 24px * root.scale;
+    drop-shadow-offset-y: 6px * root.scale;
+    drop-shadow-color: Theme.menu-shadow;
 
     // Clicks between the items must not reach the backdrop below.
     TouchArea { }
 
     list := VerticalLayout {
-        padding: 7px;  // 1 px border + 6 px.
+        padding: 1px + 6px * root.scale;
         spacing: 0px;
 
         MenuItem {
+            scale: root.scale;
             icon: @image-url("../assets/external-link.svg");
             label: "Open usage in browser";
             clicked => { root.activated(MenuAction.open-browser); }
         }
         MenuItem {
+            scale: root.scale;
             icon: root.bar-view ? @image-url("../assets/circle.svg") : @image-url("../assets/bars.svg");
             label: root.bar-view ? "Switch to ring view" : "Switch to bar view";
             clicked => { root.activated(MenuAction.toggle-view); }
         }
         MenuItem {
+            scale: root.scale;
             icon: root.show-models ? @image-url("../assets/eye-off.svg") : @image-url("../assets/eye.svg");
             label: root.show-models ? "Hide model usage" : "Show model usage";
             clicked => { root.activated(MenuAction.toggle-models); }
         }
         MenuItem {
+            scale: root.scale;
             icon: root.pinned ? @image-url("../assets/pin-off.svg") : @image-url("../assets/pin.svg");
             label: root.pinned ? "Unpin from top" : "Keep on top";
             clicked => { root.activated(MenuAction.toggle-pin); }
         }
         MenuItem {
+            scale: root.scale;
             icon: root.launch-at-startup ? @image-url("../assets/power-off.svg") : @image-url("../assets/power.svg");
             label: root.launch-at-startup ? "Don't launch at startup" : "Launch at startup";
             clicked => { root.activated(MenuAction.toggle-startup); }
         }
 
         Rectangle {
-            height: 11px;
+            height: 11px * root.scale;
             Rectangle {
-                x: 4px;
-                width: parent.width - 8px;
+                x: 4px * root.scale;
+                width: parent.width - 8px * root.scale;
                 height: 1px;
                 background: Theme.border;
             }
         }
 
         MenuItem {
+            scale: root.scale;
             icon: @image-url("../assets/tray.svg");
             label: "Close to tray";
             clicked => { root.activated(MenuAction.close-to-tray); }
         }
         MenuItem {
+            scale: root.scale;
             icon: @image-url("../assets/power.svg");
             label: "Exit";
             danger: true;

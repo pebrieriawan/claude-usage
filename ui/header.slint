@@ -1,10 +1,65 @@
 // Header: logo, title, theme button, ⋮ menu button.
 // The empty part of the header drags the window.
 
-import { Theme } from "theme.slint";
+import { Theme, Clock, Tween } from "theme.slint";
+
+// Sun (dark theme) or moon (light theme), 16 px. Drawn as paths rather than
+// an SVG image, so the new icon can spin in (from -90° and 40 %, 420 ms):
+// the software renderer cannot rotate images.
+component ThemeIcon inherits Rectangle {
+    // How far the current icon has come in (eased in Rust).
+    property <float> q: Clock.icon;
+    property <angle> turn: -90deg * (1 - root.q);
+    property <float> s: 0.4 + 0.6 * root.q;
+    // The SVG's 2 px stroke on a 24 px grid, drawn at 16 px.
+    property <length> stroke: 2px * 16 / 24 * root.s;
+
+    // A point of the 24 × 24 icon, turned about its centre.
+    pure function px(x: float, y: float) -> float {
+        12 + (x - 12) * cos(root.turn) - (y - 12) * sin(root.turn)
+    }
+    pure function py(x: float, y: float) -> float {
+        12 + (x - 12) * sin(root.turn) + (y - 12) * cos(root.turn)
+    }
+    pure function pt(x: float, y: float) -> string {
+        root.px(x, y) + " " + root.py(x, y)
+    }
+    // One of the sun's rays, from radius 8 to 10.
+    pure function ray(a: angle) -> string {
+        "M " + (12 + 8 * sin(a + root.turn)) + " " + (12 - 8 * cos(a + root.turn))
+            + " L " + (12 + 10 * sin(a + root.turn)) + " " + (12 - 10 * cos(a + root.turn)) + " "
+    }
+
+    width: 16px;
+    height: 16px;
+
+    Path {
+        width: 16px * root.s + root.stroke;
+        height: self.width;
+        x: (16px - self.width) / 2;
+        y: (16px - self.height) / 2;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: Theme.text-secondary;
+        stroke-width: root.stroke;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        opacity: root.q;
+        // moon.svg: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z";
+        // sun.svg: a circle of radius 4 and eight rays.
+        commands: Theme.dark
+            ? "M 8 12 A 4 4 0 1 1 16 12 A 4 4 0 1 1 8 12 Z "
+                + root.ray(0deg) + root.ray(45deg) + root.ray(90deg) + root.ray(135deg)
+                + root.ray(180deg) + root.ray(225deg) + root.ray(270deg) + root.ray(315deg)
+            : "M " + root.pt(21, 12.8) + " A 9 9 0 1 1 " + root.pt(11.2, 3)
+                + " A 7 7 0 0 0 " + root.pt(21, 12.8) + " Z";
+    }
+}
 
 export component IconButton inherits Rectangle {
     in property <image> icon;
+    // Draw the theme icon instead of `icon`.
+    in property <bool> theme-icon;
     in property <string> tooltip;
     // Keeps the hover background, e.g. while its menu is open.
     in property <bool> active;
@@ -13,15 +68,18 @@ export component IconButton inherits Rectangle {
     width: 28px;
     height: 28px;
     border-radius: 8px;
-    background: area.has-hover || root.active ? Theme.hover : transparent;
-    animate background { duration: 160ms; easing: ease; }
+    background: Theme.hover.with-alpha(lit.value);
 
-    Image {
+    lit := Tween { on: area.has-hover || root.active; }
+
+    if !root.theme-icon: Image {
         source: root.icon;
         width: 16px;
         height: 16px;
         colorize: Theme.text-secondary;
     }
+
+    if root.theme-icon: ThemeIcon { }
 
     area := TouchArea {
         mouse-cursor: pointer;
@@ -35,6 +93,8 @@ export component Header inherits Rectangle {
     callback start-drag(length, length);
     callback toggle-theme();
     callback open-menu();
+    // Double-click on the empty header: collapse to the pill.
+    callback collapse();
 
     height: 40px;
 
@@ -56,6 +116,7 @@ export component Header inherits Rectangle {
                 root.start-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
+        double-clicked => { root.collapse(); }
     }
 
     HorizontalLayout {
@@ -87,7 +148,7 @@ export component Header inherits Rectangle {
             padding-bottom: 6px;
 
             IconButton {
-                icon: Theme.dark ? @image-url("../assets/sun.svg") : @image-url("../assets/moon.svg");
+                theme-icon: true;
                 clicked => { root.toggle-theme(); }
             }
 

@@ -3,7 +3,8 @@
 //! ```json
 //! {"theme":"light","view":"ring","tab":"usage","range":"all",
 //!  "show_models":true,"always_on_top":true,"launch_at_startup":true,
-//!  "window":{"x":1520,"y":20},"plan":"Pro plan"}
+//!  "window":{"x":1520,"y":20},"collapsed":false,"pill":{"x":1690,"y":8},
+//!  "plan":"Pro plan"}
 //! ```
 //!
 //! Missing fields take their defaults and unknown values fall back to them,
@@ -69,6 +70,13 @@ pub struct Settings {
     /// `None`: the top-right corner of the primary screen.
     #[serde(deserialize_with = "or_default")]
     pub window: Option<Position>,
+    /// Collapsed to the pill.
+    #[serde(deserialize_with = "or_default")]
+    pub collapsed: bool,
+    /// Top-left corner of the pill's window, in physical pixels. `None`:
+    /// where the main window's top-right corner is.
+    #[serde(deserialize_with = "or_default")]
+    pub pill: Option<Position>,
     #[serde(deserialize_with = "or_default")]
     pub plan: String,
     /// Fields of later phases or versions, written back unchanged.
@@ -87,6 +95,8 @@ impl Default for Settings {
             always_on_top: true,
             launch_at_startup: true,
             window: None,
+            collapsed: false,
+            pill: None,
             plan: "Pro plan".into(),
             other: serde_json::Map::new(),
         }
@@ -168,6 +178,8 @@ mod tests {
             always_on_top: false,
             launch_at_startup: false,
             window: Some(Position { x: -1200, y: 40 }),
+            collapsed: true,
+            pill: Some(Position { x: -1020, y: 28 }),
             plan: "Max plan".into(),
             other: serde_json::Map::new(),
         };
@@ -186,7 +198,7 @@ mod tests {
             &path,
             r#"{"theme":"purple","view":3,"range":"90d","show_models":"no",
                 "always_on_top":false,"window":{"x":"a"},"plan":"",
-                "collapsed":true}"#,
+                "collapsed":"yes","pill":"top right","setup_done":true}"#,
         )
         .unwrap();
         let s = Settings::load(&path).unwrap();
@@ -196,15 +208,17 @@ mod tests {
         assert!(s.show_models);
         assert!(!s.always_on_top);
         assert_eq!(s.window, None);
+        assert!(!s.collapsed);
+        assert_eq!(s.pill, None);
         assert_eq!(s.plan, "Pro plan");
         assert_eq!(
-            s.other.get("collapsed"),
+            s.other.get("setup_done"),
             Some(&serde_json::Value::Bool(true))
         );
 
         s.save(&path).unwrap();
         let again = std::fs::read_to_string(&path).unwrap();
-        assert!(again.contains("\"collapsed\": true"), "{again}");
+        assert!(again.contains("\"setup_done\": true"), "{again}");
     }
 
     #[test]

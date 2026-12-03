@@ -1,9 +1,14 @@
 // GUI exe: no console window. The status line bridge is a separate console
 // exe: src/bin/bridge.rs.
-#![windows_subsystem = "windows"]
+// Tests keep the console, or their output is lost.
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod app;
 mod demo;
+mod motion;
+#[cfg(test)]
+mod offscreen;
+mod pill;
 mod prefs;
 mod tray;
 mod window;
@@ -41,7 +46,7 @@ fn main() {
             let Some(demo) = args.get(1).and_then(|a| demo::parse(a)) else {
                 window::attach_parent_console();
                 eprintln!(
-                    "Usage: --demo <main|normal|near|session|both|many|focus|waiting>[,bar][,dark][,stats][,hidden][,menu]"
+                    "Usage: --demo <main|normal|near|session|both|many|focus|waiting>[,bar][,dark][,stats][,hidden][,menu][,pill]"
                 );
                 std::process::exit(2);
             };
@@ -81,11 +86,11 @@ fn ui() -> Option<AppWindow> {
 fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
+    motion::wire!(&ui);
 
     // Saved choices. The first-run setup screen comes later.
     let (settings, existed) = prefs::load(demo.is_some());
-    ui.global::<Theme>()
-        .set_dark(settings.theme == ThemeMode::Dark);
+    set_dark(&ui, settings.theme == ThemeMode::Dark);
     ui.set_bar_view(settings.view == LimitView::Bar);
     ui.set_tab(match settings.tab {
         TabChoice::Usage => Tab::Usage,
@@ -102,10 +107,12 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
 
     // Limits and the footer time come from the bridge's limits.json;
     // live updates arrive with the file watcher later.
+    // `demo` is used up below.
+    let demo_folded = demo.as_ref().map(|d| d.collapsed);
     let state = match demo {
         Some(d) => {
             ui.set_bar_view(d.bar_view);
-            ui.global::<Theme>().set_dark(d.dark);
+            set_dark(&ui, d.dark);
             ui.set_tab(if d.stats { Tab::Stats } else { Tab::Usage });
             ui.set_show_models(!d.models_hidden);
             let state = app::App::new(&ui, d.limits, settings.range);
@@ -140,7 +147,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         slint::Timer::single_shot(std::time::Duration::ZERO, move || {
             if let Some(ui) = weak.upgrade() {
                 window::start_drag(ui.window(), slint::LogicalPosition::new(x, y));
-                save_position_after_drag(weak);
+                after_drag(save_main_position);
             }
         });
     });
@@ -168,6 +175,14 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
             menu_action(&ui, action);
         }
     });
+    let weak = ui.as_weak();
+    ui.on_collapse(move || {
+        if let Some(ui) = weak.upgrade() {
+            pill::collapse(&ui);
+        }
+    });
+    // Created once; collapsing only shows and hides it.
+    pill::create(&ui)?;
     // Alt+F4 exits, like the Exit item.
     ui.window().on_close_requested(|| {
         exit();
@@ -178,16 +193,36 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     let tray = tray::create(on_tray);
     HAS_TRAY.with(|h| h.set(tray.is_some()));
 
-    // The window must exist first: before that Slint ignores the position.
-    ui.show()?;
-    match settings
+    let saved = settings
         .window
-        .filter(|p| window::header_on_screen(p.x, p.y))
-    {
-        Some(p) => ui
-            .window()
-            .set_position(slint::PhysicalPosition::new(p.x, p.y)),
-        None => window::move_to_top_right(ui.window(), 380.0),
+        .filter(|p| window::header_on_screen(p.x, p.y));
+    let start_folded = demo_folded.unwrap_or(settings.collapsed);
+    if start_folded {
+        // Only the pill: at its saved place, else at the main
+        // window's top-right corner.
+        let fallback = match saved {
+            Some(p) => {
+                let scale = window::scale_at(p.x, p.y);
+                (p.x + (380.0 * scale).round() as i32, p.y)
+            }
+            None => window::top_right()
+                .map(|(x, y, _)| (x, y))
+                .unwrap_or((0, 0)),
+        };
+        if let Some(p) = saved {
+            ui.window()
+                .set_position(slint::PhysicalPosition::new(p.x, p.y));
+        }
+        pill::start_folded(&ui, settings.pill, fallback);
+    } else {
+        // The window must exist first: before that Slint ignores the position.
+        ui.show()?;
+        match saved {
+            Some(p) => ui
+                .window()
+                .set_position(slint::PhysicalPosition::new(p.x, p.y)),
+            None => window::move_to_top_right(ui.window(), 380.0),
+        }
     }
     // Hiding the window (Close to tray) must not end the app.
     slint::run_event_loop_until_quit()?;
@@ -216,6 +251,7 @@ fn menu_action(ui: &AppWindow, action: MenuAction) {
         MenuAction::TogglePin => {
             let pinned = !ui.get_pinned();
             ui.set_pinned(pinned);
+            pill::update(ui);
             prefs::update(|s| s.always_on_top = pinned);
         }
         MenuAction::ToggleStartup => {
@@ -240,6 +276,10 @@ fn on_tray(action: tray::Action) {
     match action {
         tray::Action::Show => {
             let Some(ui) = ui() else { return };
+            if pill::folded() {
+                pill::expand(&ui);
+                return;
+            }
             let was_hidden = !ui.window().is_visible();
             let _ = ui.show();
             window::bring_to_front(ui.window());
@@ -256,11 +296,18 @@ fn exit() {
     if let Some(ui) = ui() {
         save_position(&ui);
     }
+    pill::save_pill_position();
     let _ = slint::quit_event_loop();
 }
 
+/// Sets the theme without the fade (start, demo).
+fn set_dark(ui: &AppWindow, dark: bool) {
+    ui.global::<Theme>().set_dark(dark);
+    ui.global::<Clock>().set_theme(if dark { 1.0 } else { 0.0 });
+}
+
 /// Saves where the window is, while it is shown.
-fn save_position(ui: &AppWindow) {
+pub(crate) fn save_position(ui: &AppWindow) {
     if !ui.window().is_visible() {
         return;
     }
@@ -268,8 +315,8 @@ fn save_position(ui: &AppWindow) {
     prefs::update(|s| s.window = Some(Position { x: p.x, y: p.y }));
 }
 
-/// Windows moves the window while the button is held; save where it ends.
-fn save_position_after_drag(weak: slint::Weak<AppWindow>) {
+/// Windows moves a window while the button is held; `save` where it ends.
+pub(crate) fn after_drag(save: fn()) {
     let timer = std::rc::Rc::new(slint::Timer::default());
     let keep = timer.clone();
     timer.start(
@@ -279,12 +326,16 @@ fn save_position_after_drag(weak: slint::Weak<AppWindow>) {
             if window::left_button_down() {
                 return;
             }
-            if let Some(ui) = weak.upgrade() {
-                save_position(&ui);
-            }
+            save();
             keep.stop();
         },
     );
+}
+
+fn save_main_position() {
+    if let Some(ui) = ui() {
+        save_position(&ui);
+    }
 }
 
 /// Prints totals from the local history (plus `cache.json` and days only in

@@ -191,6 +191,7 @@ impl App {
         let (session, week) = view::limits(self.limits.as_ref(), now);
         ui.set_session(limit_data(&session));
         ui.set_week(limit_data(&week));
+        crate::pill::update(&ui);
         match view::alert(session.pct, week.pct) {
             Some(a) => {
                 ui.set_alert_level(level(a.level));

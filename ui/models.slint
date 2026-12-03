@@ -2,7 +2,7 @@
 // models, focus on one model, and the range button.
 // Geometry matches src/view.rs (CHART_* and PLOT_* constants).
 
-import { Theme, Anim } from "theme.slint";
+import { Theme, Anim, Tween } from "theme.slint";
 
 export struct ModelRowData {
     name: string,
@@ -67,8 +67,9 @@ export component RangeButton inherits Rectangle {
 
     height: 18px;
     border-radius: 6px;
-    background: area.has-hover ? Theme.hover : transparent;
-    animate background { duration: 160ms; easing: ease; }
+    background: Theme.hover.with-alpha(lit.value);
+
+    lit := Tween { on: area.has-hover; }
 
     HorizontalLayout {
         padding-left: 6px;
@@ -156,7 +157,7 @@ component Chart inherits Rectangle {
             viewbox-width: 310;
             viewbox-height: 96;
             commands: root.data.area;
-            fill: (Theme.dark ? root.data.area-dark : root.data.area-light)
+            fill: Theme.pick(root.data.area-light, root.data.area-dark)
                 .with-alpha(0.12 * max(0, (Anim.t - 0.4) / 0.6));
             visible: root.data.area != "";
         }
@@ -169,7 +170,7 @@ component Chart inherits Rectangle {
             viewbox-width: 310;
             viewbox-height: 96;
             commands: line.commands;
-            stroke: Theme.dark ? line.dark : line.light;
+            stroke: Theme.pick(line.light, line.dark);
             stroke-width: 1.75px;
             stroke-line-join: round;
             stroke-line-cap: round;
@@ -196,11 +197,14 @@ component ModelRow inherits Rectangle {
     callback clicked();
 
     border-radius: 8px;
-    background: area.has-hover || root.focused ? Theme.hover : transparent;
+    background: Theme.hover.with-alpha(lit.value);
     border-width: 1px;
-    border-color: area.has-hover ? Theme.border : transparent;
-    opacity: root.dimmed && !area.has-hover ? 0.45 : 1;
-    animate background, border-color, opacity { duration: 160ms; easing: ease; }
+    border-color: Theme.border.with-alpha(edge.value);
+    opacity: 1 - 0.55 * dim.value;
+
+    lit := Tween { on: area.has-hover || root.focused; }
+    edge := Tween { on: area.has-hover; }
+    dim := Tween { on: root.dimmed && !area.has-hover; }
 
     VerticalLayout {
         padding-top: 4px;
@@ -219,7 +223,7 @@ component ModelRow inherits Rectangle {
                     width: 8px;
                     height: 8px;
                     border-radius: 4px;
-                    background: Theme.dark ? root.data.dark : root.data.light;
+                    background: Theme.pick(root.data.light, root.data.dark);
                 }
             }
 

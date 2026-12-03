@@ -707,6 +707,7 @@ dependencies = [
  "chrono",
  "dirs",
  "open",
+ "png",
  "raw-window-handle",
  "serde",
  "serde_json",

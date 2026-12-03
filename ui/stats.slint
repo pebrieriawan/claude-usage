@@ -48,8 +48,9 @@ component Label inherits Text {
     height: 14px;
 }
 
-// 15 weeks × 7 days, columns appear left to right.
-// Cells: level 0–4, -1 for days after today.
+// 15 weeks × 7 days. Columns appear left to right (as the design:
+// each cell fades in and grows from 60 %, a column a little after the one on
+// its left). Cells: level 0–4, -1 for days after today.
 component Heatmap inherits Rectangle {
     in property <[int]> cells;
     in property <[MonthData]> months;
@@ -70,13 +71,15 @@ component Heatmap inherits Rectangle {
     }
 
     for level[i] in root.cells: Rectangle {
-        x: Heat.grid-x + floor(i / 7) * Heat.pitch;
-        y: Heat.grid-y + mod(i, 7) * Heat.pitch;
-        width: Heat.cell;
-        height: Heat.cell;
-        border-radius: 3px;
-        visible: level >= 0;
-        background: Theme.heat(level).with-alpha(clamp(Anim.e * 16 - floor(i / 7), 0, 1));
+        // 0 → 1 as this cell's column comes in.
+        property <float> grow: clamp(Anim.e * 1.6 - floor(i / 7) / 15 * 0.6, 0, 1);
+        width: Heat.cell * (0.6 + 0.4 * self.grow);
+        height: self.width;
+        x: Heat.grid-x + floor(i / 7) * Heat.pitch + (Heat.cell - self.width) / 2;
+        y: Heat.grid-y + mod(i, 7) * Heat.pitch + (Heat.cell - self.height) / 2;
+        border-radius: 3px * (0.6 + 0.4 * self.grow);
+        visible: level >= 0 && self.grow > 0;
+        background: Theme.heat(level).with-alpha(self.grow);
     }
 
     // Legend.
@@ -232,7 +235,7 @@ component OverviewCard inherits Card {
                     label: "Favorite model";
                     value: root.data.favorite;
                     dot: root.data.has-favorite;
-                    dot-color: Theme.dark ? root.data.favorite-dark : root.data.favorite-light;
+                    dot-color: Theme.pick(root.data.favorite-light, root.data.favorite-dark);
                 }
                 Figure { label: "Total tokens"; value: root.data.total; }
             }

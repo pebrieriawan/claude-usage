@@ -1,42 +1,178 @@
-// Colour tokens and type scale.
+// Colour tokens, type scale, and the shared animation
+// pieces.
+//
+// Animations never use `animate` or animation-tick(): those redraw as fast
+// as the software renderer can (500+ frames/s). Rust runs them instead
+// (src/motion.rs): Slint asks for one with `Clock.run()`, and a timer
+// writes the eased value (0–1) of each running channel into `Clock` at most
+// 60 times a second, then stops, so an idle window never redraws. The
+// easing curves live in Rust, not here: Slint inlines functions, and a
+// curve solver written as nested functions grew the compiled UI out of
+// memory.
+
+// Windows "Animation effects" off = no animation at all. Rust sets
+// `reduce` and implements `refresh()`, which re-reads the setting.
+export global Motion {
+    in-out property <bool> reduce;
+    callback refresh();
+}
+
+// Channel numbers for `Clock.run()` (same numbers in src/motion.rs).
+export global Channel {
+    out property <int> theme: 0;
+    out property <int> icon: 1;
+    out property <int> unfold: 2;
+    out property <int> unfade: 3;
+    out property <int> menu-grow: 4;
+    out property <int> menu-fade: 5;
+    out property <int> pill-grow: 6;
+    out property <int> pill-fade: 7;
+    out property <int> chart: 8;
+    out property <int> chart-t: 9;
+}
+
+// Easing curves for `Clock.run()` (same numbers in src/motion.rs).
+export global Curve {
+    // CSS `ease`.
+    out property <int> standard: 0;
+    // cubic-bezier(.2, .8, .2, 1): collapse, pill, menu, theme icon.
+    out property <int> snappy: 1;
+    // CSS `ease-in`: the menu closing.
+    out property <int> accelerate: 2;
+    // Ease-out cubic: charts.
+    out property <int> out-cubic: 3;
+    out property <int> linear: 4;
+}
+
+// The animation clock (see above).
+export global Clock {
+    // Eased value of each channel, written by Rust.
+    in-out property <float> theme: 0;
+    in-out property <float> icon: 1;
+    in-out property <float> unfold: 1;
+    in-out property <float> unfade: 1;
+    in-out property <float> menu-grow: 0;
+    in-out property <float> menu-fade: 0;
+    in-out property <float> pill-grow: 0;
+    in-out property <float> pill-fade: 0;
+    in-out property <float> chart: 1;
+    in-out property <float> chart-t: 1;
+
+    // Rust: animate channel (int) from (float; negative: where it is now)
+    // to (float) over span (duration) after delay (duration) with curve
+    // (int). Under reduce motion the channel jumps to its end.
+    callback run(int, float, float, duration, duration, int);
+
+    // Time for the hover fades (`Tween`). Rust moves it while a fade runs.
+    in-out property <duration> now;
+    // When the last hover fade ends.
+    in-out property <duration> until;
+    // Rust: set `now` to the real time and tick until `until` has passed.
+    callback wake();
+
+    // Starts a hover fade of `span`; returns its start time (in the past
+    // under reduce motion, so it is over already).
+    public function begin(span: duration) -> duration {
+        Motion.refresh();
+        wake();
+        if (Motion.reduce) {
+            return now - span;
+        }
+        if (now + span > until) {
+            until = now + span;
+        }
+        return now;
+    }
+}
+
+// Hover fade (160 ms): `value` follows `on` between 0 and 1. A
+// change mid-way turns back from where it is. Linear, and on purpose free
+// of function calls (see the note at the top).
+export component Tween {
+    in property <bool> on;
+    out property <float> value: root.from + ((root.target ? 1 : 0) - root.from) * root.progress;
+
+    property <float> progress: clamp((Clock.now - root.start) / 160ms, 0, 1);
+    // Set together when `on` changes (`changed` runs a moment later; until
+    // then `value` stays where it was).
+    property <bool> target;
+    property <float> from;
+    // Long ago: the first value is the target.
+    property <duration> start: -3600s;
+
+    init => {
+        root.target = root.on;
+        root.from = root.on ? 1 : 0;
+    }
+
+    changed on => {
+        root.from = root.value;
+        root.target = root.on;
+        root.start = Clock.begin(160ms);
+    }
+}
 
 export global Theme {
+    // Rust also sets `Clock.theme` when it sets this (no fade).
     in-out property <bool> dark: false;
 
-    out property <color> window-bg: dark ? #1B1B1D : #FFFFFF;
-    out property <color> card: dark ? #232326 : #F7F7F5;
-    out property <color> border: dark ? #313135 : #ECECE8;
-    out property <color> text: dark ? #F4F4F5 : #18181B;
-    out property <color> text-secondary: dark ? #A1A1AA : #6B6B70;
-    out property <color> track: dark ? #4A4A52 : #D6D6D0;
-    out property <color> blue: dark ? #60A5FA : #3B82F6;
-    out property <color> yellow: dark ? #FBBF24 : #F5A524;
-    out property <color> red: dark ? #F97066 : #E5484D;
+    // 0 light … 1 dark. Every colour below is a mix of its two values, so
+    // switching the theme fades all of them together (320 ms, ease).
+    out property <float> k: Clock.theme;
+
+    // The theme button: colours fade, the new icon spins in (420 ms).
+    public function toggle() {
+        dark = !dark;
+        Clock.run(Channel.theme, -1, dark ? 1 : 0, 320ms, 0ms, Curve.standard);
+        Clock.run(Channel.icon, 0, 1, 420ms, 0ms, Curve.snappy);
+    }
+
+    // The colour for the current (or fading) theme.
+    public pure function pick(l: color, d: color) -> color {
+        d.mix(l, k)
+    }
+
+    out property <color> window-bg: pick(#FFFFFF, #1B1B1D);
+    out property <color> card: pick(#F7F7F5, #232326);
+    out property <color> border: pick(#ECECE8, #313135);
+    out property <color> text: pick(#18181B, #F4F4F5);
+    out property <color> text-secondary: pick(#6B6B70, #A1A1AA);
+    out property <color> track: pick(#D6D6D0, #4A4A52);
+    out property <color> blue: pick(#3B82F6, #60A5FA);
+    out property <color> yellow: pick(#F5A524, #FBBF24);
+    out property <color> red: pick(#E5484D, #F97066);
     out property <color> logo: #D97757;
 
     // Info line under Models: yellow, red, green (background / text).
-    out property <color> info-yellow-bg: dark ? #3A2E14 : #FEF6E3;
-    out property <color> info-yellow-text: dark ? #FCD34D : #8A5A00;
-    out property <color> info-red-bg: dark ? #3A1F1D : #FDEEEC;
-    out property <color> info-red-text: dark ? #FDA29B : #B42318;
-    out property <color> info-green-bg: dark ? #16301F : #E9F7EF;
-    out property <color> info-green-text: dark ? #6EE7A0 : #17663A;
+    out property <color> info-yellow-bg: pick(#FEF6E3, #3A2E14);
+    out property <color> info-yellow-text: pick(#8A5A00, #FCD34D);
+    out property <color> info-red-bg: pick(#FDEEEC, #3A1F1D);
+    out property <color> info-red-text: pick(#B42318, #FDA29B);
+    out property <color> info-green-bg: pick(#E9F7EF, #16301F);
+    out property <color> info-green-text: pick(#17663A, #6EE7A0);
 
     // Segmented tab control.
-    out property <color> tab-track: dark ? #232326 : #EFEFEB;
-    out property <color> tab-active: dark ? #3A3A3F : #FFFFFF;
-    out property <color> tab-active-border: dark ? #45454B : #E2E2DD;
+    out property <color> tab-track: pick(#EFEFEB, #232326);
+    out property <color> tab-active: pick(#FFFFFF, #3A3A3F);
+    out property <color> tab-active-border: pick(#E2E2DD, #45454B);
+    out property <color> tab-shadow: pick(#0000000f, #00000000);
 
     // Hover on icon buttons, the range button and model rows.
-    out property <color> hover: dark ? #2E2E32 : #EFEFEB;
+    out property <color> hover: pick(#EFEFEB, #2E2E32);
 
     // ⋮ menu panel and the Exit item.
-    out property <color> menu-bg: dark ? #26262A : #FFFFFF;
-    out property <color> danger: dark ? #F97066 : #C4321C;
+    out property <color> menu-bg: pick(#FFFFFF, #26262A);
+    out property <color> menu-shadow: pick(#0000001f, #00000066);
+    out property <color> danger: pick(#C4321C, #F97066);
+
+    // Collapsed pill.
+    out property <color> pill-bg: pick(#FFFFFF, #232326);
+    out property <color> pill-border: pick(#E4E4E0, #34343A);
+    out property <color> pill-shadow: pick(#0000001a, #00000080);
 
     // Tooltips.
-    out property <color> tooltip-bg: dark ? #3A3A3F : #18181B;
-    out property <color> tooltip-text: dark ? #F4F4F5 : #FFFFFF;
+    out property <color> tooltip-bg: pick(#18181B, #3A3A3F);
+    out property <color> tooltip-text: pick(#FFFFFF, #F4F4F5);
 
     // Activity heatmap, level 0 (no usage) to 4 (busiest).
     out property <[color]> heat-light: [#E6E6E1, #F5D3C4, #EBA88A, #E0855F, #C8603E];
@@ -54,22 +190,25 @@ export global Theme {
 
     // Heatmap colour for a level 0–4.
     public pure function heat(level: int) -> color {
-        dark ? heat-dark[clamp(level, 0, 4)] : heat-light[clamp(level, 0, 4)]
+        pick(heat-light[clamp(level, 0, 4)], heat-dark[clamp(level, 0, 4)])
     }
 }
 
-// Chart and number animations (basic form).
-// `replay()` restarts them; `e` runs 0 → 1 over 900 ms, ease-out
-// cubic. While nothing plays, `t` does not read animation-tick(), so the
-// window does not redraw every frame.
+// Chart and number animations: `replay()` restarts them. `e`
+// runs 0 → 1 over `span` (900 ms; 700 ms for the pill's mini rings),
+// ease-out cubic; `t` is the same time, linear.
 export global Anim {
-    in-out property <bool> running;
-    in-out property <duration> start;
-    out property <float> t: running ? clamp((animation-tick() - start) / 900ms, 0, 1) : 1;
-    out property <float> e: 1 - pow(1 - t, 3);
+    in-out property <duration> span: 900ms;
+    out property <float> e: Clock.chart;
+    out property <float> t: Clock.chart-t;
+
+    // `delay`: wait this long first (the pill grows in 120 ms late).
+    public function replay-after(delay: duration) {
+        Clock.run(Channel.chart, 0, 1, span, delay, Curve.out-cubic);
+        Clock.run(Channel.chart-t, 0, 1, span, delay, Curve.linear);
+    }
 
     public function replay() {
-        start = animation-tick();
-        running = true;
+        replay-after(0ms);
     }
 }

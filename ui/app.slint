@@ -1,13 +1,16 @@
-// Main window with the Usage tab and the Stats tab.
+// Main window with the Usage tab, the Stats tab,
+// the ⋮ menu and the animations.
+// The collapsed pill is a window of its own: pill.slint.
 
-import { Theme, Anim } from "theme.slint";
+import { Theme, Anim, Motion, Clock, Channel, Curve } from "theme.slint";
 import { Header } from "header.slint";
 import { LimitData, RingView, BarView, AlertLine } from "limits.slint";
 import { ModelRowData, ChartData, ModelsCard } from "models.slint";
 import { StatsData, MonthData, StatsTab } from "stats.slint";
 import { MenuAction, Menu } from "menu.slint";
+import { PillWindow } from "pill.slint";
 
-export { Theme, MenuAction, LimitData, ModelRowData, ChartData, StatsData, MonthData }
+export { Theme, Motion, Clock, MenuAction, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
 export { ChartLineData, TickData } from "models.slint";
 
 export enum Tab { usage, stats }
@@ -18,12 +21,12 @@ component TabButton inherits Rectangle {
     callback clicked();
 
     border-radius: 8px;
-    background: active ? Theme.tab-active : transparent;
+    background: active ? Theme.tab-active : Theme.tab-active.with-alpha(0);
     border-width: active ? 1px : 0px;
     border-color: Theme.tab-active-border;
-    drop-shadow-blur: active && !Theme.dark ? 2px : 0px;
+    drop-shadow-blur: active ? 2px : 0px;
     drop-shadow-offset-y: 1px;
-    drop-shadow-color: #0000000f;
+    drop-shadow-color: Theme.tab-shadow;
 
     Text {
         text: root.label;
@@ -179,6 +182,30 @@ export component AppWindow inherits Window {
     callback menu-action(MenuAction);
     callback cycle-range();
     callback toggle-focus(int);
+    // Double-click on the window; Rust shows the pill and sets `folded`.
+    callback collapse();
+
+    // Collapsed to the pill: the panel shrinks into its top-right corner
+    // (380 ms) and fades (240 ms), as the design. Expanding runs it back.
+    // Rust hides the window once folded. No transforms in the software
+    // renderer: the panel's clip shrinks, the content stays in place.
+    in-out property <bool> folded;
+    changed folded => {
+        Clock.run(Channel.unfold, -1, root.folded ? 0 : 1, 380ms, 0ms, Curve.snappy);
+        Clock.run(Channel.unfade, -1, root.folded ? 0 : 1, 240ms, 0ms, Curve.standard);
+    }
+
+    // ⋮ menu: grows from 0.94 at its top-right corner and 6 px higher
+    // (200 ms), fades in (160 ms); closing is quicker and eases in.
+    changed menu-open => {
+        if (root.menu-open) {
+            Clock.run(Channel.menu-grow, -1, 1, 200ms, 0ms, Curve.snappy);
+            Clock.run(Channel.menu-fade, -1, 1, 160ms, 0ms, Curve.standard);
+        } else {
+            Clock.run(Channel.menu-grow, -1, 0, 140ms, 0ms, Curve.accelerate);
+            Clock.run(Channel.menu-fade, -1, 0, 120ms, 0ms, Curve.standard);
+        }
+    }
 
     // Restarts the chart, ring and bar animations.
     public function replay() {
@@ -190,13 +217,6 @@ export component AppWindow inherits Window {
         root.tab-changed();
     }
 
-    // Stop reading animation-tick() once the animation is done.
-    property <float> anim-t: Anim.t;
-    changed anim-t => {
-        if (self.anim-t >= 1) {
-            Anim.running = false;
-        }
-    }
 
     title: "Claude Usage";
     icon: @image-url("../assets/logo.svg");
@@ -208,14 +228,31 @@ export component AppWindow inherits Window {
     width: 380px;
     height: layout.preferred-height;
 
-    Rectangle {
-        border-radius: Theme.radius-window;
+    panel := Rectangle {
+        width: root.width * (0.3 + 0.7 * Clock.unfold);
+        height: root.height * (0.3 + 0.7 * Clock.unfold);
+        x: root.width - self.width;
+        y: 0;
+        border-radius: Theme.radius-window * (0.3 + 0.7 * Clock.unfold);
         background: Theme.window-bg;
         border-width: 1px;
         border-color: Theme.border;
         clip: true;
+        opacity: Clock.unfade;
 
+        // Under everything: a double-click on any part without its own
+        // click (cards, text, empty space) collapses the window.
+        TouchArea {
+            double-clicked => { root.collapse(); }
+        }
+
+        // Laid out at full size whatever the panel's size, so nothing
+        // reflows while it folds.
         layout := VerticalLayout {
+            x: -panel.x;
+            y: 0;
+            width: root.width;
+            height: root.height;
             padding-left: Theme.pad;
             padding-right: Theme.pad;
             padding-top: 16px;
@@ -225,10 +262,11 @@ export component AppWindow inherits Window {
                 menu-open: root.menu-open;
                 start-drag(x, y) => { root.start-drag(x, y); }
                 toggle-theme => {
-                    Theme.dark = !Theme.dark;
+                    Theme.toggle();
                     root.theme-changed(Theme.dark);
                 }
                 open-menu => { root.menu-open = !root.menu-open; }
+                collapse => { root.collapse(); }
             }
 
             Rectangle { height: 12px; }
@@ -281,17 +319,22 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Under the header, 16 px from the right edge, as in the design.
-    if root.menu-open: Menu {
+    // Under the header, 16 px from the right edge, as in the design. Stays
+    // while it fades out, but its items no longer act.
+    if root.menu-open || Clock.menu-fade > 0: Menu {
+        scale: 0.94 + 0.06 * Clock.menu-grow;
         x: root.width - self.width - 16px;
-        y: 56px;
+        y: 56px - 6px * (1 - Clock.menu-grow);
+        opacity: Clock.menu-fade;
         bar-view: root.bar-view;
         show-models: root.show-models;
         pinned: root.pinned;
         launch-at-startup: root.launch-at-startup;
         activated(action) => {
-            root.menu-open = false;
-            root.menu-action(action);
+            if (root.menu-open) {
+                root.menu-open = false;
+                root.menu-action(action);
+            }
         }
     }
 }

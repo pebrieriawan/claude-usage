@@ -5,7 +5,8 @@
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    MonitorFromPoint, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
+    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -56,6 +57,15 @@ pub fn start_drag(window: &slint::Window, at: slint::LogicalPosition) {
 /// ignored, and until the window exists its scale factor is still 1, so the
 /// scale comes from the primary monitor's DPI.
 pub fn move_to_top_right(window: &slint::Window, width: f32) {
+    if let Some((right, top, scale)) = top_right() {
+        let x = right - (width * scale).round() as i32;
+        window.set_position(slint::PhysicalPosition::new(x, top));
+    }
+}
+
+/// The widget's default top-right corner on the primary screen: the
+/// work area's corner less the margin. Also returns the screen's scale.
+pub fn top_right() -> Option<(i32, i32, f32)> {
     let mut area = RECT::default();
     let found = unsafe {
         SystemParametersInfoW(
@@ -66,7 +76,7 @@ pub fn move_to_top_right(window: &slint::Window, width: f32) {
         )
     };
     if found.is_err() {
-        return;
+        return None;
     }
     let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
     unsafe {
@@ -74,9 +84,9 @@ pub fn move_to_top_right(window: &slint::Window, width: f32) {
         let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
     }
     let scale = dpi_x as f32 / 96.0;
-    let x = area.right - ((width + MARGIN) * scale).round() as i32;
-    let y = area.top + (MARGIN * scale).round() as i32;
-    window.set_position(slint::PhysicalPosition::new(x, y));
+    let right = area.right - (MARGIN * scale).round() as i32;
+    let top = area.top + (MARGIN * scale).round() as i32;
+    Some((right, top, scale))
 }
 
 /// Whether a window whose top-left corner is at `(x, y)` (physical pixels)
@@ -84,12 +94,41 @@ pub fn move_to_top_right(window: &slint::Window, width: f32) {
 /// monitor that is no longer connected.
 pub fn header_on_screen(x: i32, y: i32) -> bool {
     // A point inside the header, near the logo.
-    let p = POINT {
-        x: x + 40,
-        y: y + 24,
-    };
-    let monitor = unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONULL) };
+    on_screen(x + 40, y + 24)
+}
+
+/// Whether the point (physical pixels) is on some monitor.
+pub fn on_screen(x: i32, y: i32) -> bool {
+    let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) };
     !monitor.is_invalid()
+}
+
+/// Scale factor (DPI / 96) of the monitor nearest to the point. For a
+/// window not shown yet, whose own scale factor is still 1.
+pub fn scale_at(x: i32, y: i32) -> f32 {
+    let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+    }
+    dpi_x as f32 / 96.0
+}
+
+/// Work area (taskbar excluded) of the monitor nearest to the point:
+/// left, top, right, bottom in physical pixels.
+pub fn work_area_at(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let found = unsafe {
+        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info)
+    };
+    found.as_bool().then(|| {
+        let r = info.rcWork;
+        (r.left, r.top, r.right, r.bottom)
+    })
 }
 
 /// Whether the left mouse button is held right now.
