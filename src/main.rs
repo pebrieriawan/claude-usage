@@ -1,73 +1,108 @@
 // `#![windows_subsystem = "windows"]` comes once the window exists.
+// The status line bridge is a separate exe: src/bin/bridge.rs.
 
+use claude_usage::cache;
 use claude_usage::collector::{jsonl::JsonlReader, limits};
 use claude_usage::format;
 use claude_usage::store::{Range, UsageStore};
 use std::time::Instant;
 
+const ALL_RANGES: [Range; 3] = [Range::AllTime, Range::Last30Days, Range::Last7Days];
+
 fn main() {
-    let arg = std::env::args().nth(1);
-    match arg.as_deref() {
-        Some("--statusline") => std::process::exit(claude_usage::statusline::run()),
-        Some("--summary") => summary(),
-        _ => println!("Claude Usage Widget: no window yet. Try --summary."),
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--summary") => {
+            let ranges: Vec<Range> = match args.get(1) {
+                None => ALL_RANGES.to_vec(),
+                Some(a) => match Range::from_arg(a) {
+                    Some(r) => vec![r],
+                    None => {
+                        eprintln!("Unknown range '{a}'. Use: --summary [7d|30d|all]");
+                        std::process::exit(2);
+                    }
+                },
+            };
+            summary(&ranges);
+        }
+        _ => println!(
+            "Claude Usage Widget: no window yet. Try --summary [7d|30d|all]."
+        ),
     }
 }
 
-/// Prints totals from the local history, to compare with Claude Code's `/stats`.
-fn summary() {
+/// Prints totals from the local history (plus `cache.json`), to compare with
+/// Claude Code's `/stats`. Also updates `cache.json`.
+fn summary(ranges: &[Range]) {
     let Some(root) = claude_usage::projects_dir() else {
         eprintln!("Home folder not found.");
         return;
     };
+    let app_dir = claude_usage::app_dir();
+    let cache_path = app_dir.as_ref().map(|d| d.join(cache::FILE_NAME));
+
     let started = Instant::now();
-    let mut reader = JsonlReader::new();
     let mut store = UsageStore::new();
+    if let Some(days) = cache_path.as_deref().and_then(cache::load) {
+        store.set_archive(days);
+    }
+    let mut reader = JsonlReader::new();
     store.add(reader.scan_dir(&root));
     let elapsed = started.elapsed();
 
-    let limits = claude_usage::app_dir().and_then(|d| limits::load(&d.join(limits::FILE_NAME)));
+    let cache_note = match &cache_path {
+        Some(p) => match cache::save(p, store.days()) {
+            Ok(()) => format!("saved to {}", p.display()),
+            Err(e) => format!("not saved ({e})"),
+        },
+        None => "not saved (no app folder)".into(),
+    };
+    let limits = app_dir.and_then(|d| limits::load(&d.join(limits::FILE_NAME)));
     let now = chrono::Local::now();
+    let today = now.date_naive();
 
     println!(
         "History: {} ({} events, read in {:.2?})",
         root.display(),
-        store.events().len(),
+        store.event_count(),
         elapsed
     );
-    println!();
     println!(
-        "{:<28} {:>16} {:>12} {:>12} {:>16} {:>14}",
-        "Model", "Total", "Input", "Output", "Cache read", "Cache write"
+        "Cache:   {} days, {} only in cache; {}",
+        store.days().len(),
+        store.cache_only_days(),
+        cache_note
     );
-    for (model, t) in store.totals_by_model() {
-        println!(
-            "{:<28} {:>16} {:>12} {:>12} {:>16} {:>14}",
-            model,
-            t.total(),
-            t.input,
-            t.output,
-            t.cache_read,
-            t.cache_write
-        );
-    }
 
-    for range in [Range::AllTime, Range::Last30Days, Range::Last7Days] {
+    for &range in ranges {
         let s = store.snapshot(limits, range, now);
         let st = &s.stats;
         println!();
         println!("== {} ==", range.label());
-        for m in &s.models {
+        println!(
+            "  {:<26} {:>7} {:>16} {:>12} {:>12} {:>16} {:>14}",
+            "Model", "Share", "Total", "Input", "Output", "Cache read", "Cache write"
+        );
+        let totals = store.totals_by_model(range, today);
+        let grand: u64 = totals.iter().map(|(_, t)| t.total()).sum();
+        for (model, t) in &totals {
+            let share = if grand == 0 {
+                0.0
+            } else {
+                t.total() as f64 / grand as f64
+            };
             println!(
-                "  {:<12} {:>6}  In {} · Out {} · Cache {} / {}",
-                m.name,
-                format::share(m.share),
-                format::compact(m.tokens.input),
-                format::compact(m.tokens.output),
-                format::compact(m.tokens.cache_read),
-                format::compact(m.tokens.cache_write),
+                "  {:<26} {:>7} {:>16} {:>12} {:>12} {:>16} {:>14}",
+                model,
+                format::share(share),
+                t.total(),
+                t.input,
+                t.output,
+                t.cache_read,
+                t.cache_write
             );
         }
+        println!();
         println!(
             "  Favorite model   {}",
             st.favorite_model.as_deref().unwrap_or("-")

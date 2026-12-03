@@ -1,5 +1,5 @@
-//! `claude-usage.exe --statusline`: the bridge Claude Code runs as its status
-//! line command.
+//! Status line bridge: the logic behind `claude-usage-bridge.exe`, the command
+//! Claude Code runs as its status line.
 //!
 //! Claude Code pipes a JSON object to stdin. Its `rate_limits.five_hour` and
 //! `rate_limits.seven_day` (each `used_percentage` 0–100 and `resets_at` Unix
@@ -12,11 +12,12 @@
 //! window keeps the last known value until its `resets_at` has passed.
 
 use crate::collector::limits::{self, LimitsFile, WindowFile};
+use crate::write_atomic;
 use serde_json::Value;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-/// Entry point for `--statusline`. Always returns exit code 0.
+/// Entry point of `claude-usage-bridge.exe`. Always returns exit code 0.
 pub fn run() -> i32 {
     let out = run_inner().unwrap_or_default();
     let mut stdout = io::stdout().lock();
@@ -129,36 +130,6 @@ pub fn status_text(l: &LimitsFile, now: i64) -> String {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ")
-}
-
-/// Writes `bytes` to a temporary file next to `path`, then renames it over
-/// `path`, so readers never see a half-written file.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
-    let mut tmp_name = file_name.to_os_string();
-    tmp_name.push(format!(".{}.tmp", std::process::id()));
-    let tmp = path.with_file_name(tmp_name);
-
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-    }
-    // The widget may have the target open for a moment; retry briefly.
-    let mut result = std::fs::rename(&tmp, path);
-    for _ in 0..3 {
-        if result.is_ok() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        result = std::fs::rename(&tmp, path);
-    }
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
 }
 
 #[cfg(test)]

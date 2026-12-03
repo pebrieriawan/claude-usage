@@ -5,9 +5,15 @@ edition = "2021"
 description = "Windows desktop widget for Claude usage limits and token stats"
 publish = false
 
+# Widget: src/main.rs (claude-usage.exe).
+# Status line bridge: a separate console exe, run by Claude Code.
+[[bin]]
+name = "claude-usage-bridge"
+path = "src/bin/bridge.rs"
+
 # Dependencies are added with `cargo add`.
 [dependencies]
-chrono = "0.4.45"
+chrono = { version = "0.4.45", features = ["serde"] }
 dirs = "7.0.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

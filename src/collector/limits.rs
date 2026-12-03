@@ -1,5 +1,5 @@
 //! Session (5 h) and weekly (7 d) limits, as stored in `limits.json` by the
-//! `--statusline` bridge.
+//! status line bridge, `claude-usage-bridge.exe`.
 
 use chrono::{DateTime, Local, TimeZone};
 use serde::{Deserialize, Serialize};

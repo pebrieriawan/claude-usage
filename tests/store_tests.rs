@@ -1,11 +1,13 @@
-//! Tests: JSONL reader, UsageStore and the `--statusline` bridge.
+//! Data layer tests: JSONL reader, UsageStore, cache.json, the status line
+//! bridge (`claude-usage-bridge.exe`) and `--summary`.
 //! Fixtures hold usage lines only, no conversation content.
 
 use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
+use claude_usage::cache;
 use claude_usage::collector::jsonl::{JsonlReader, UsageEvent};
 use claude_usage::collector::limits;
 use claude_usage::format;
-use claude_usage::store::{Range, Tokens, UsageStore, HEATMAP_DAYS};
+use claude_usage::store::{Days, Range, Tokens, UsageStore, HEATMAP_DAYS};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -44,8 +46,8 @@ fn reads_fixture_tree_recursively_and_dedupes() {
     let store = fixture_store();
     // 6 unique responses: 2 repeated lines, 1 copy in another file, 1 synthetic,
     // 1 broken line and 1 line without usage are skipped.
-    assert_eq!(store.events().len(), 6);
-    let totals = store.totals_by_model();
+    assert_eq!(store.event_count(), 6);
+    let totals = store.totals_by_model(Range::AllTime, now().date_naive());
     let names: Vec<&str> = totals.iter().map(|(m, _)| m.as_str()).collect();
     assert_eq!(
         names,
@@ -254,13 +256,151 @@ fn ranges_cycle() {
         Range::Last30Days.start(date(2026, 12, 3)),
         Some(date(2026, 11, 4))
     );
+    assert_eq!(Range::from_arg("7d"), Some(Range::Last7Days));
+    assert_eq!(Range::from_arg("30D"), Some(Range::Last30Days));
+    assert_eq!(Range::from_arg("all"), Some(Range::AllTime));
+    assert_eq!(Range::from_arg("14d"), None);
 }
 
-// ---------- --statusline bridge ----------
+// ---------- cache.json ----------
+
+/// Store with `archive` as the loaded cache and the JSONL under `dir` as live data.
+fn store_with(archive: Days, dir: &Path) -> UsageStore {
+    let mut store = UsageStore::new();
+    store.set_archive(archive);
+    store.add(JsonlReader::new().scan_dir(dir));
+    store
+}
+
+fn summary_of(dir: &Path) -> Days {
+    store_with(Days::new(), dir).days().clone()
+}
+
+#[test]
+fn cache_keeps_all_time_when_jsonl_is_deleted() {
+    let full = fixture_store();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(cache::FILE_NAME);
+    cache::save(&path, full.days()).unwrap();
+
+    // Claude Code deletes proj-a (session-a, Nov 28–29). proj-b still holds a
+    // copy of one Nov 28 line, so Nov 28 is in both, with fewer tokens live.
+    let store = store_with(
+        cache::load(&path).unwrap(),
+        &fixtures().join("projects").join("proj-b"),
+    );
+    assert_eq!(store.cache_only_days(), 1); // Nov 29
+    for range in [Range::AllTime, Range::Last30Days] {
+        assert_eq!(
+            store.snapshot(None, range, now()),
+            full.snapshot(None, range, now()),
+            "{range:?}"
+        );
+    }
+    assert_eq!(
+        store
+            .snapshot(None, Range::AllTime, now())
+            .stats
+            .tokens
+            .total(),
+        4705
+    );
+}
+
+#[test]
+fn stale_cache_is_not_counted_twice() {
+    let projects = fixtures().join("projects");
+    let full = fixture_store();
+    // Cache saved when only proj-a existed, now everything is live.
+    let old = summary_of(&projects.join("proj-a"));
+    let store = store_with(old.clone(), &projects);
+    assert_eq!(store.days(), full.days());
+    assert_eq!(
+        store
+            .snapshot(None, Range::AllTime, now())
+            .stats
+            .tokens
+            .total(),
+        4705
+    );
+    // Same cache and same JSONL again (a normal restart): nothing changes.
+    let again = store_with(full.days().clone(), &projects);
+    assert_eq!(again.days(), full.days());
+    assert_eq!(again.cache_only_days(), 0);
+}
+
+#[test]
+fn cache_file_round_trip_and_bad_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sub").join(cache::FILE_NAME);
+    assert!(cache::load(&path).is_none(), "missing file");
+
+    let days = fixture_store().days().clone();
+    cache::save(&path, &days).unwrap();
+    assert_eq!(cache::load(&path), Some(days));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with(r#"{"version":1,"days":{"2026-11-28":{"models":"#));
+    // No temp files left behind.
+    assert_eq!(
+        std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+        1
+    );
+
+    // Another version is ignored (and left alone).
+    std::fs::write(&path, r#"{"version":999,"days":{}}"#).unwrap();
+    assert!(cache::load(&path).is_none());
+    assert!(path.exists());
+
+    // A broken file is moved aside instead of being overwritten later.
+    std::fs::write(&path, "{not json").unwrap();
+    assert!(cache::load(&path).is_none());
+    assert!(!path.exists());
+    assert_eq!(
+        std::fs::read_to_string(path.with_file_name(cache::BROKEN_NAME)).unwrap(),
+        "{not json"
+    );
+}
+
+// ---------- --summary ----------
+
+fn run_summary(app_dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_claude-usage"))
+        .arg("--summary")
+        .args(args)
+        .env("CLAUDE_CONFIG_DIR", fixtures())
+        .env("CLAUDE_USAGE_DIR", app_dir)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn summary_range_option_and_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_summary(dir.path(), &["7d"]);
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("== Last 7 days =="));
+    assert!(!text.contains("== All time =="));
+    assert!(text.contains("6 events"));
+    assert!(text.contains("4 days, 0 only in cache"));
+    assert_eq!(
+        cache::load(&dir.path().join(cache::FILE_NAME)).as_ref(),
+        Some(fixture_store().days())
+    );
+
+    let text = String::from_utf8(run_summary(dir.path(), &[]).stdout).unwrap();
+    for label in ["== All time ==", "== Last 30 days ==", "== Last 7 days =="] {
+        assert!(text.contains(label), "{label}");
+    }
+
+    let out = run_summary(dir.path(), &["14d"]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+// ---------- status line bridge ----------
 
 fn run_statusline(app_dir: &Path, input: &str) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_claude-usage"))
-        .arg("--statusline")
+    let mut child = Command::new(env!("CARGO_BIN_EXE_claude-usage-bridge"))
         .env("CLAUDE_USAGE_DIR", app_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

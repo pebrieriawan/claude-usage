@@ -1,9 +1,16 @@
-//! `UsageStore`: holds every usage event and builds the `Snapshot` the UI shows.
+//! `UsageStore`: the daily usage summary and the `Snapshot` the UI shows.
+//!
+//! Events from the JSONL reader are folded into a summary per local day:
+//! tokens per model and the time span of each session. Every number in the
+//! `Snapshot` is per day, so nothing is lost. The same summary is saved to
+//! `cache.json` (see `crate::cache`) and merged back on the next start, so
+//! totals survive when Claude Code deletes old JSONL files.
 
 use crate::collector::jsonl::UsageEvent;
 use crate::collector::limits::Limits;
 use crate::format;
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Weeks shown in the Activity heatmap.
@@ -39,6 +46,16 @@ impl Range {
         }
     }
 
+    /// Command-line form: `7d`, `30d` or `all`.
+    pub fn from_arg(s: &str) -> Option<Range> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "7d" => Some(Range::Last7Days),
+            "30d" => Some(Range::Last30Days),
+            "all" => Some(Range::AllTime),
+            _ => None,
+        }
+    }
+
     /// First day included, or `None` for all time. `today` is included.
     pub fn start(self, today: NaiveDate) -> Option<NaiveDate> {
         match self {
@@ -49,11 +66,15 @@ impl Range {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Tokens {
+    #[serde(default)]
     pub input: u64,
+    #[serde(default)]
     pub output: u64,
+    #[serde(default)]
     pub cache_read: u64,
+    #[serde(default)]
     pub cache_write: u64,
 }
 
@@ -62,12 +83,103 @@ impl Tokens {
         self.input + self.output + self.cache_read + self.cache_write
     }
 
-    fn add(&mut self, e: &UsageEvent) {
+    fn add(&mut self, o: &Tokens) {
+        self.input += o.input;
+        self.output += o.output;
+        self.cache_read += o.cache_read;
+        self.cache_write += o.cache_write;
+    }
+
+    fn add_event(&mut self, e: &UsageEvent) {
         self.input += e.input;
         self.output += e.output;
         self.cache_read += e.cache_read;
         self.cache_write += e.cache_write;
     }
+}
+
+/// First and last event of one session on one day, Unix milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Span {
+    pub first: i64,
+    pub last: i64,
+}
+
+impl Span {
+    fn at(ms: i64) -> Span {
+        Span {
+            first: ms,
+            last: ms,
+        }
+    }
+
+    fn widen(&mut self, o: Span) {
+        self.first = self.first.min(o.first);
+        self.last = self.last.max(o.last);
+    }
+}
+
+/// Usage on one local calendar day.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Day {
+    /// Tokens per model id.
+    #[serde(default)]
+    pub models: BTreeMap<String, Tokens>,
+    /// Span per `sessionId`. Events without one are kept under `""`, which
+    /// counts for times but not as a session.
+    #[serde(default)]
+    pub sessions: BTreeMap<String, Span>,
+}
+
+impl Day {
+    pub fn total(&self) -> u64 {
+        self.models.values().map(Tokens::total).sum()
+    }
+
+    fn add_event(&mut self, e: &UsageEvent) {
+        self.models.entry(e.model.clone()).or_default().add_event(e);
+        let at = Span::at(e.ts.timestamp_millis());
+        self.sessions
+            .entry(e.session_id.clone())
+            .and_modify(|s| s.widen(at))
+            .or_insert(at);
+    }
+}
+
+/// Daily summary, keyed by local date.
+pub type Days = BTreeMap<NaiveDate, Day>;
+
+/// Combines one day of the saved summary with the same day read from JSONL now.
+///
+/// Each side can only miss data, never add any: the cache misses what came
+/// after it was saved, the JSONL misses files Claude Code has deleted. So per
+/// model the larger total is right (a tie keeps `live`), and session spans are
+/// joined.
+pub fn merge_day(archive: Option<&Day>, live: &Day) -> Day {
+    let mut out = archive.cloned().unwrap_or_default();
+    for (model, t) in &live.models {
+        let e = out.models.entry(model.clone()).or_default();
+        if t.total() >= e.total() {
+            *e = *t;
+        }
+    }
+    for (id, s) in &live.sessions {
+        out.sessions
+            .entry(id.clone())
+            .and_modify(|x| x.widen(*s))
+            .or_insert(*s);
+    }
+    out
+}
+
+/// `merge_day` for every day of both summaries.
+pub fn merge(archive: &Days, live: &Days) -> Days {
+    let mut out = archive.clone();
+    for (date, day) in live {
+        let merged = merge_day(archive.get(date), day);
+        out.insert(*date, merged);
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -129,10 +241,14 @@ pub struct Snapshot {
     pub last_event: Option<DateTime<Local>>,
 }
 
-/// All usage events seen so far.
+/// Usage seen so far: what the JSONL holds now (`live`), what `cache.json`
+/// remembered (`archive`), and both merged (`days`), which every number uses.
 #[derive(Debug, Default)]
 pub struct UsageStore {
-    events: Vec<UsageEvent>,
+    live: Days,
+    archive: Days,
+    days: Days,
+    events: usize,
 }
 
 impl UsageStore {
@@ -142,23 +258,50 @@ impl UsageStore {
 
     /// Adds events (already de-duplicated by the reader). Returns `true` if any were added.
     pub fn add(&mut self, events: impl IntoIterator<Item = UsageEvent>) -> bool {
-        let before = self.events.len();
-        self.events.extend(events);
-        self.events.len() != before
-    }
-
-    pub fn events(&self) -> &[UsageEvent] {
-        &self.events
-    }
-
-    /// Total tokens per model over all time, largest first (for checks against `/stats`).
-    pub fn totals_by_model(&self) -> Vec<(String, Tokens)> {
-        let mut map: HashMap<&str, Tokens> = HashMap::new();
-        for e in &self.events {
-            map.entry(e.model.as_str()).or_default().add(e);
+        let mut touched = BTreeSet::new();
+        for e in events {
+            let date = e.ts.date_naive();
+            self.live.entry(date).or_default().add_event(&e);
+            touched.insert(date);
+            self.events += 1;
         }
-        let mut v: Vec<(String, Tokens)> =
-            map.into_iter().map(|(m, t)| (m.to_string(), t)).collect();
+        for date in &touched {
+            let merged = merge_day(self.archive.get(date), &self.live[date]);
+            self.days.insert(*date, merged);
+        }
+        !touched.is_empty()
+    }
+
+    /// Sets the summary loaded from `cache.json`.
+    pub fn set_archive(&mut self, archive: Days) {
+        self.archive = archive;
+        self.days = merge(&self.archive, &self.live);
+    }
+
+    /// The merged daily summary (what `cache.json` should hold next).
+    pub fn days(&self) -> &Days {
+        &self.days
+    }
+
+    /// Number of usage events added from the JSONL.
+    pub fn event_count(&self) -> usize {
+        self.events
+    }
+
+    /// Days known only from the cache (their JSONL files are gone).
+    pub fn cache_only_days(&self) -> usize {
+        self.archive
+            .keys()
+            .filter(|d| !self.live.contains_key(d))
+            .count()
+    }
+
+    /// Tokens per model in `range`, largest first (for checks against `/stats`).
+    pub fn totals_by_model(&self, range: Range, today: NaiveDate) -> Vec<(String, Tokens)> {
+        let mut v: Vec<(String, Tokens)> = per_model(&self.in_range(range, today))
+            .into_iter()
+            .map(|(m, t)| (m.to_string(), t))
+            .collect();
         v.sort_by(|a, b| b.1.total().cmp(&a.1.total()).then_with(|| a.0.cmp(&b.0)));
         v
     }
@@ -166,18 +309,19 @@ impl UsageStore {
     /// Builds everything the UI needs for `range`, as of `now`.
     pub fn snapshot(&self, limits: Option<Limits>, range: Range, now: DateTime<Local>) -> Snapshot {
         let today = now.date_naive();
-        let start = range.start(today);
-        let in_range: Vec<&UsageEvent> = self
-            .events
-            .iter()
-            .filter(|e| start.is_none_or(|s| e.ts.date_naive() >= s))
-            .collect();
+        let in_range = self.in_range(range, today);
 
         let (models, model_count) = model_rows(&in_range);
-        let daily = daily_points(&in_range, &models, start, today);
-        let (heatmap, heatmap_start) = heatmap(&self.events, today);
+        let daily = daily_points(&in_range, &models, range.start(today), today);
+        let (heatmap, heatmap_start) = heatmap(&self.days, today);
         let stats = stats(&in_range, &models, today);
-        let last_event = self.events.iter().map(|e| e.ts).max();
+        let last_event = self
+            .days
+            .values()
+            .flat_map(|d| d.sessions.values())
+            .map(|s| s.last)
+            .max()
+            .and_then(|ms| Local.timestamp_millis_opt(ms).single());
 
         Snapshot {
             limits,
@@ -191,14 +335,28 @@ impl UsageStore {
             last_event,
         }
     }
+
+    /// Days from the range start on (days after today included, as events
+    /// with a clock ahead of ours still count).
+    fn in_range(&self, range: Range, today: NaiveDate) -> Vec<(NaiveDate, &Day)> {
+        let start = range.start(today).unwrap_or(NaiveDate::MIN);
+        self.days.range(start..).map(|(d, day)| (*d, day)).collect()
+    }
+}
+
+fn per_model<'a>(days: &[(NaiveDate, &'a Day)]) -> HashMap<&'a str, Tokens> {
+    let mut map: HashMap<&str, Tokens> = HashMap::new();
+    for (_, day) in days {
+        for (model, t) in &day.models {
+            map.entry(model.as_str()).or_default().add(t);
+        }
+    }
+    map
 }
 
 /// Top models by tokens; shares are counted over every model.
-fn model_rows(events: &[&UsageEvent]) -> (Vec<ModelRow>, usize) {
-    let mut per_model: HashMap<&str, Tokens> = HashMap::new();
-    for e in events {
-        per_model.entry(e.model.as_str()).or_default().add(e);
-    }
+fn model_rows(days: &[(NaiveDate, &Day)]) -> (Vec<ModelRow>, usize) {
+    let per_model = per_model(days);
     let grand: u64 = per_model.values().map(Tokens::total).sum();
     let count = per_model.len();
     let mut rows: Vec<ModelRow> = per_model
@@ -225,53 +383,43 @@ fn model_rows(events: &[&UsageEvent]) -> (Vec<ModelRow>, usize) {
 }
 
 fn daily_points(
-    events: &[&UsageEvent],
+    days: &[(NaiveDate, &Day)],
     models: &[ModelRow],
     start: Option<NaiveDate>,
     today: NaiveDate,
 ) -> Vec<DayPoint> {
-    let Some(first) = start.or_else(|| events.iter().map(|e| e.ts.date_naive()).min()) else {
+    let Some(first) = start.or_else(|| days.first().map(|(d, _)| *d)) else {
         return Vec::new();
     };
-    let index: HashMap<&str, usize> = models
-        .iter()
-        .enumerate()
-        .map(|(i, m)| (m.model.as_str(), i))
-        .collect();
-    let mut per_day: HashMap<NaiveDate, Vec<u64>> = HashMap::new();
-    for e in events {
-        if let Some(&i) = index.get(e.model.as_str()) {
-            per_day
-                .entry(e.ts.date_naive())
-                .or_insert_with(|| vec![0; models.len()])[i] += e.total();
-        }
-    }
+    let by_date: HashMap<NaiveDate, &Day> = days.iter().copied().collect();
     first
         .iter_days()
         .take_while(|d| *d <= today)
         .map(|date| DayPoint {
             date,
-            tokens: per_day
-                .remove(&date)
-                .unwrap_or_else(|| vec![0; models.len()]),
+            tokens: models
+                .iter()
+                .map(|m| {
+                    by_date
+                        .get(&date)
+                        .and_then(|day| day.models.get(&m.model))
+                        .map_or(0, Tokens::total)
+                })
+                .collect(),
         })
         .collect()
 }
 
 /// Level 0 = no tokens; 1–4 = quarter of the busiest day in the 15 weeks.
-fn heatmap(events: &[UsageEvent], today: NaiveDate) -> ([u8; HEATMAP_DAYS], NaiveDate) {
+fn heatmap(days: &Days, today: NaiveDate) -> ([u8; HEATMAP_DAYS], NaiveDate) {
     let this_sunday = today - Duration::days(today.weekday().num_days_from_sunday() as i64);
     let start = this_sunday - Duration::weeks(HEATMAP_WEEKS as i64 - 1);
 
     let mut totals = [0u64; HEATMAP_DAYS];
-    for e in events {
-        let d = e.ts.date_naive();
-        if d < start || d > today {
-            continue;
-        }
-        let idx = (d - start).num_days() as usize;
+    for (d, day) in days.range(start..=today) {
+        let idx = (*d - start).num_days() as usize;
         if idx < HEATMAP_DAYS {
-            totals[idx] += e.total();
+            totals[idx] += day.total();
         }
     }
     let max = totals.iter().copied().max().unwrap_or(0);
@@ -297,45 +445,45 @@ fn heatmap(events: &[UsageEvent], today: NaiveDate) -> ([u8; HEATMAP_DAYS], Naiv
     (levels, start)
 }
 
-fn stats(events: &[&UsageEvent], models: &[ModelRow], today: NaiveDate) -> Stats {
-    if events.is_empty() {
+fn stats(days: &[(NaiveDate, &Day)], models: &[ModelRow], today: NaiveDate) -> Stats {
+    let Some(&(first_day, _)) = days.first() else {
         return Stats::default();
-    }
+    };
     let mut tokens = Tokens::default();
-    let mut per_day: BTreeMap<NaiveDate, u64> = BTreeMap::new();
-    let mut sessions: HashMap<&str, (DateTime<Local>, DateTime<Local>)> = HashMap::new();
-    for e in events {
-        tokens.add(e);
-        *per_day.entry(e.ts.date_naive()).or_default() += e.total();
-        if !e.session_id.is_empty() {
-            let span = sessions
-                .entry(e.session_id.as_str())
-                .or_insert((e.ts, e.ts));
-            span.0 = span.0.min(e.ts);
-            span.1 = span.1.max(e.ts);
+    let mut sessions: HashMap<&str, Span> = HashMap::new();
+    for (_, day) in days {
+        for t in day.models.values() {
+            tokens.add(t);
+        }
+        for (id, s) in &day.sessions {
+            if !id.is_empty() {
+                sessions
+                    .entry(id.as_str())
+                    .and_modify(|x| x.widen(*s))
+                    .or_insert(*s);
+            }
         }
     }
 
-    let first_day = *per_day.keys().next().unwrap_or(&today);
     let span_days = ((today - first_day).num_days() + 1).max(1) as u32;
     // Ties go to the most recent day.
-    let most_active_day = per_day
+    let most_active_day = days
         .iter()
-        .max_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)))
-        .map(|(d, t)| (*d, *t));
+        .map(|(d, day)| (*d, day.total()))
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
     let longest_session_secs = sessions
         .values()
-        .map(|(a, b)| (*b - *a).num_seconds())
+        .map(|s| (s.last - s.first) / 1000)
         .max()
         .unwrap_or(0);
-    let days: BTreeSet<NaiveDate> = per_day.keys().copied().collect();
-    let (longest_streak, current_streak) = streaks(&days, today);
+    let active: BTreeSet<NaiveDate> = days.iter().map(|(d, _)| *d).collect();
+    let (longest_streak, current_streak) = streaks(&active, today);
 
     Stats {
         favorite_model: models.first().map(|m| m.name.clone()),
         tokens,
         sessions: sessions.len(),
-        active_days: days.len() as u32,
+        active_days: active.len() as u32,
         span_days,
         most_active_day,
         longest_session_secs,

@@ -1,14 +1,17 @@
 //! Data layer of the Claude Usage widget.
 //!
 //! Everything here reads local files only: Claude Code's JSONL history and the
-//! `limits.json` written by the `--statusline` bridge. No network, no credentials.
+//! `limits.json` written by the status line bridge (`claude-usage-bridge.exe`).
+//! No network, no credentials.
 
+pub mod cache;
 pub mod collector;
 pub mod format;
 pub mod statusline;
 pub mod store;
 
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 /// Folder for the app's own files: `%LOCALAPPDATA%\ClaudeUsage`.
 /// `CLAUDE_USAGE_DIR` overrides it (tests and manual checks).
@@ -26,4 +29,34 @@ pub fn projects_dir() -> Option<PathBuf> {
         return Some(PathBuf::from(dir).join("projects"));
     }
     dirs::home_dir().map(|h| h.join(".claude").join("projects"))
+}
+
+/// Writes `bytes` to a temporary file next to `path`, then renames it over
+/// `path`, so readers never see a half-written file.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
+    let mut tmp_name = file_name.to_os_string();
+    tmp_name.push(format!(".{}.tmp", std::process::id()));
+    let tmp = path.with_file_name(tmp_name);
+
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    // The widget may have the target open for a moment; retry briefly.
+    let mut result = std::fs::rename(&tmp, path);
+    for _ in 0..3 {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        result = std::fs::rename(&tmp, path);
+    }
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
