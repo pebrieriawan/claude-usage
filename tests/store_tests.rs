@@ -8,6 +8,7 @@ use claude_usage::collector::jsonl::{JsonlReader, Usage, UsageEvent};
 use claude_usage::collector::{limits, stats_cache};
 use claude_usage::format;
 use claude_usage::store::{Days, Range, Tokens, UsageStore, HEATMAP_DAYS};
+use claude_usage::view;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -492,6 +493,21 @@ fn stats_cache_fills_only_missing_days() {
     let mut again = store_with(cache::load(&path).unwrap(), &fixtures().join("projects"));
     assert_eq!(again.import_missing(fixture_stats_cache()), 0);
     assert_eq!(again.days(), store.days());
+
+    // Imported days only: tokens without a split, no messages or sessions.
+    let mut only = UsageStore::new();
+    only.import_missing(fixture_stats_cache());
+    let s = only.snapshot(None, Range::AllTime, now());
+    assert_eq!(s.stats.most_active_day, None);
+    assert_eq!(s.stats.sessions, 0);
+    let v = view::stats(&s);
+    assert_eq!(v.most_active_day, "–");
+    assert_eq!(v.longest_session, "–");
+    assert_eq!(v.tokens, ["Total 1.0M · details unavailable"]);
+    assert!(s
+        .models
+        .iter()
+        .all(|m| view::model_detail(&m.tokens).ends_with("· details unavailable")));
 }
 
 // ---------- --summary ----------

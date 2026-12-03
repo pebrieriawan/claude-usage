@@ -34,6 +34,10 @@ export global Theme {
     out property <color> tooltip-bg: dark ? #3A3A3F : #18181B;
     out property <color> tooltip-text: dark ? #F4F4F5 : #FFFFFF;
 
+    // Activity heatmap, level 0 (no usage) to 4 (busiest).
+    out property <[color]> heat-light: [#E6E6E1, #F5D3C4, #EBA88A, #E0855F, #C8603E];
+    out property <[color]> heat-dark: [#2E2E33, #4D3027, #7D4532, #B35E40, #E8906F];
+
     out property <string> font: "Segoe UI Variable";
     out property <length> radius-window: 16px;
     out property <length> radius-card: 14px;
@@ -42,6 +46,11 @@ export global Theme {
     // Colour for a limit level (0 normal, 1 high, 2 critical).
     public pure function level-color(level: int) -> color {
         level >= 2 ? red : level == 1 ? yellow : blue
+    }
+
+    // Heatmap colour for a level 0–4.
+    public pure function heat(level: int) -> color {
+        dark ? heat-dark[clamp(level, 0, 4)] : heat-light[clamp(level, 0, 4)]
     }
 }
 

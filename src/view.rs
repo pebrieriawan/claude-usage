@@ -1,12 +1,13 @@
-//! What the Usage tab shows, worked out from a `Snapshot`:
-//! limit texts and colour levels, the warning line, the Models list and the
-//! line chart geometry. Plain data, so it can be tested without a window.
+//! What the window shows, worked out from a `Snapshot`:
+//! limit texts and colour levels, the warning line, the Models list, the
+//! line chart geometry, and the Stats tab (heatmap and overview). Plain data,
+//! so it can be tested without a window.
 
 use crate::collector::limits::{Limits, Window};
 use crate::colors::{Palette, ThemeColor};
 use crate::format;
-use crate::store::{DayPoint, ModelRow};
-use chrono::{DateTime, Local};
+use crate::store::{DayPoint, ModelRow, Snapshot, Tokens, HEATMAP_DAYS, HEATMAP_WEEKS};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 
 /// Colour level of a ring or bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -125,10 +126,33 @@ pub struct ModelRowView {
     pub name: String,
     /// `58%`, `<0.1%`.
     pub share: String,
-    /// `In 68.6K · Out 33.4M · Cache 7.3B / 96.8M` (only the split part of
-    /// the tokens: days imported from stats-cache have totals only).
+    /// `In 68.6K · Out 33.4M · Cache 7.3B / 96.8M`, or `Total 12.3K · details
+    /// unavailable` for a model known only from stats-cache days.
     pub detail: String,
     pub color: ThemeColor,
+}
+
+/// Text used when tokens are known only as a total (days imported from
+/// `stats-cache.json`).
+pub const NO_DETAILS: &str = "details unavailable";
+
+fn has_split(t: &Tokens) -> bool {
+    t.input + t.output + t.cache_read + t.cache_write > 0
+}
+
+/// Detail line of a model row. Only the split part of the tokens is
+/// listed; with no split at all, the total instead.
+pub fn model_detail(t: &Tokens) -> String {
+    if !has_split(t) && t.unsplit > 0 {
+        return format!("Total {} · {NO_DETAILS}", format::compact(t.unsplit));
+    }
+    format!(
+        "In {} · Out {} · Cache {} / {}",
+        format::compact(t.input),
+        format::compact(t.output),
+        format::compact(t.cache_read),
+        format::compact(t.cache_write),
+    )
 }
 
 pub fn model_rows(models: &[ModelRow], palette: &Palette) -> Vec<ModelRowView> {
@@ -137,13 +161,7 @@ pub fn model_rows(models: &[ModelRow], palette: &Palette) -> Vec<ModelRowView> {
         .map(|m| ModelRowView {
             name: m.name.clone(),
             share: format::share(m.share),
-            detail: format!(
-                "In {} · Out {} · Cache {} / {}",
-                format::compact(m.tokens.input),
-                format::compact(m.tokens.output),
-                format::compact(m.tokens.cache_read),
-                format::compact(m.tokens.cache_write),
-            ),
+            detail: model_detail(&m.tokens),
             color: palette.get(&m.model),
         })
         .collect()
@@ -283,6 +301,116 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>) -> Ch
             format::compact(max / 2)
         },
         ticks,
+    }
+}
+
+/// Month name above the heatmap column that holds its first day.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonthLabel {
+    pub label: String,
+    /// Column (week), 0 = oldest.
+    pub week: usize,
+}
+
+/// The Activity heatmap: one cell per day, column = week, row =
+/// weekday (Sunday first).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeatmapView {
+    /// Index `week * 7 + weekday`. Level 0–4, `None` for days after today
+    /// (not drawn).
+    pub cells: Vec<Option<u8>>,
+    pub months: Vec<MonthLabel>,
+}
+
+/// `levels` and `start` as in `Snapshot::heatmap` / `heatmap_start`.
+pub fn heatmap(levels: &[u8; HEATMAP_DAYS], start: NaiveDate, today: NaiveDate) -> HeatmapView {
+    let cells = levels
+        .iter()
+        .enumerate()
+        .map(|(i, &l)| (start + Duration::days(i as i64) <= today).then_some(l))
+        .collect();
+    // A month is named over the week of its 1st, if that day has come.
+    let months = (0..HEATMAP_WEEKS)
+        .filter_map(|week| {
+            (0..7)
+                .map(|d| start + Duration::days((week * 7 + d) as i64))
+                .find(|date| date.day() == 1 && *date <= today)
+                .map(|date| MonthLabel {
+                    label: date.format("%b").to_string(),
+                    week,
+                })
+        })
+        .collect();
+    HeatmapView { cells, months }
+}
+
+/// The Stats overview as text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatsView {
+    /// `Opus 5.5`, or `–` without usage.
+    pub favorite: String,
+    pub total: String,
+    pub sessions: String,
+    /// `35`, shown before `span`.
+    pub active_days: String,
+    /// `/ 63`; empty without usage.
+    pub span: String,
+    pub most_active_day: String,
+    pub longest_session: String,
+    pub longest_streak: String,
+    pub current_streak: String,
+    /// `Input 68.6K · Output 33.4M` and `Cache read 7.3B · Cache write
+    /// 97.2M`; one `Total 12.3K · details unavailable` line when the range
+    /// holds totals only.
+    pub tokens: Vec<String>,
+}
+
+const NONE: &str = "–";
+
+pub fn stats(snapshot: &Snapshot) -> StatsView {
+    let s = &snapshot.stats;
+    let t = &s.tokens;
+    let tokens = if !has_split(t) && t.unsplit > 0 {
+        vec![format!(
+            "Total {} · {NO_DETAILS}",
+            format::compact(t.unsplit)
+        )]
+    } else {
+        vec![
+            format!(
+                "Input {} · Output {}",
+                format::compact(t.input),
+                format::compact(t.output)
+            ),
+            format!(
+                "Cache read {} · Cache write {}",
+                format::compact(t.cache_read),
+                format::compact(t.cache_write)
+            ),
+        ]
+    };
+    StatsView {
+        favorite: s.favorite_model.clone().unwrap_or_else(|| NONE.into()),
+        total: format::compact(t.total()),
+        sessions: s.sessions.to_string(),
+        active_days: s.active_days.to_string(),
+        span: if s.span_days == 0 {
+            String::new()
+        } else {
+            format!("/ {}", s.span_days)
+        },
+        most_active_day: s
+            .most_active_day
+            .map(|(d, _)| format::short_date(d))
+            .unwrap_or_else(|| NONE.into()),
+        longest_session: if s.sessions == 0 {
+            NONE.into()
+        } else {
+            format::duration(s.longest_session_secs)
+        },
+        longest_streak: format::days(s.longest_streak),
+        current_streak: format::days(s.current_streak),
+        tokens,
     }
 }
 
@@ -429,5 +557,64 @@ mod tests {
         let zero = chart(&points(&[[0, 0], [0, 0]]), 2, None);
         assert_eq!(zero.y_max, "");
         assert!(zero.lines[0].commands.contains("90.0"));
+    }
+
+    #[test]
+    fn model_details() {
+        let split = Tokens {
+            input: 68_600,
+            output: 33_400_000,
+            cache_read: 7_300_000_000,
+            cache_write: 96_800_000,
+            unsplit: 0,
+        };
+        assert_eq!(
+            model_detail(&split),
+            "In 68.6K · Out 33.4M · Cache 7.3B / 96.8M"
+        );
+        // Mixed: only the split part is listed.
+        let mixed = Tokens {
+            unsplit: 5_000_000,
+            ..split
+        };
+        assert_eq!(model_detail(&mixed), model_detail(&split));
+        let only = Tokens {
+            unsplit: 12_300,
+            ..Tokens::default()
+        };
+        assert_eq!(model_detail(&only), "Total 12.3K · details unavailable");
+        assert_eq!(
+            model_detail(&Tokens::default()),
+            "In 0 · Out 0 · Cache 0 / 0"
+        );
+    }
+
+    #[test]
+    fn heatmap_months_and_future_days() {
+        // As in the design: opened Wed Dec 2, 2026; first column Sun Aug 23.
+        let start = NaiveDate::from_ymd_opt(2026, 8, 23).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        let mut levels = [1u8; HEATMAP_DAYS];
+        levels[0] = 0;
+        let h = heatmap(&levels, start, today);
+        let months: Vec<(&str, usize)> = h
+            .months
+            .iter()
+            .map(|m| (m.label.as_str(), m.week))
+            .collect();
+        assert_eq!(months, [("Sep", 1), ("Oct", 5), ("Nov", 10), ("Dec", 14)]);
+        assert_eq!(h.cells[0], Some(0));
+        // Last column: Sun Nov 29 – Wed Dec 2 drawn, Thu – Sat not.
+        assert_eq!(h.cells[14 * 7 + 3], Some(1));
+        assert_eq!(h.cells[14 * 7 + 4], None);
+        assert_eq!(h.cells.iter().filter(|c| c.is_none()).count(), 3);
+
+        // Dec 1 not reached yet: no "Dec".
+        let h = heatmap(
+            &levels,
+            start - Duration::days(7),
+            today - Duration::days(7),
+        );
+        assert_eq!(h.months.last().map(|m| m.label.as_str()), Some("Nov"));
     }
 }

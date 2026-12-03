@@ -1,11 +1,11 @@
-//! `--demo <scenario>[,bar][,dark]`: the window with made-up data matching
+//! `--demo <scenario>[,bar][,dark][,stats]`: the window with made-up data matching
 //! the design pictures, to compare the two side by side.
 //! Reads and writes no files.
 //!
 //! Scenarios: `main` (weekly 98 %), `normal` (no warning), `near` (weekly
 //! 82 %), `session` (session 92 %), `both` (both near the limit), `many`
 //! (7 models, top 3 shown), `focus` (7 models, Sonnet 5 focused),
-//! `waiting` (no limit data yet).
+//! `waiting` (no limit data yet). `stats` opens on the Stats tab.
 
 use chrono::{Duration, Local, TimeZone};
 use claude_usage::collector::jsonl::{Usage, UsageEvent};
@@ -19,6 +19,8 @@ pub struct Demo {
     pub focus: Option<usize>,
     pub bar_view: bool,
     pub dark: bool,
+    /// Open on the Stats tab.
+    pub stats: bool,
 }
 
 /// Tokens per day in millions, 63 days (Oct 1 – Dec 2 in the design).
@@ -60,11 +62,12 @@ fn sparse(points: &[(usize, f64)]) -> Vec<f64> {
 pub fn parse(arg: &str) -> Option<Demo> {
     let mut parts = arg.split(',').map(str::trim);
     let scenario = parts.next()?;
-    let (mut bar_view, mut dark) = (false, false);
+    let (mut bar_view, mut dark, mut stats) = (false, false, false);
     for p in parts {
         match p {
             "bar" => bar_view = true,
             "dark" => dark = true,
+            "stats" => stats = true,
             _ => return None,
         }
     }
@@ -160,5 +163,6 @@ pub fn parse(arg: &str) -> Option<Demo> {
         focus,
         bar_view,
         dark,
+        stats,
     })
 }

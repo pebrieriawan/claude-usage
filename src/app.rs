@@ -1,8 +1,10 @@
 //! Glue between the data layer and the window: loads the history on a
 //! background thread, keeps the range and model focus, and fills the
-//! Usage tab from a `Snapshot`.
+//! Usage and Stats tabs from a `Snapshot`.
 
-use crate::{AppWindow, ChartData, ChartLineData, LimitData, ModelRowData, TickData};
+use crate::{
+    AppWindow, ChartData, ChartLineData, LimitData, ModelRowData, MonthData, StatsData, TickData,
+};
 use chrono::Local;
 use claude_usage::cache;
 use claude_usage::collector::limits::{self, Limits};
@@ -14,7 +16,7 @@ use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// What the Usage tab shows and the choices that shape it.
+/// What the window shows and the choices that shape it.
 pub struct App {
     ui: slint::Weak<AppWindow>,
     store: Option<UsageStore>,
@@ -69,12 +71,13 @@ impl App {
         self.refresh(true);
     }
 
-    /// Recomputes the snapshot and fills the Usage tab. `replay` restarts
-    /// the chart animation.
+    /// Recomputes the snapshot and fills both tabs. `replay` restarts the
+    /// chart animations.
     fn refresh(&mut self, replay: bool) {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(store) = &self.store else { return };
-        let snapshot = store.snapshot(self.limits, self.range, Local::now());
+        let now = Local::now();
+        let snapshot = store.snapshot(self.limits, self.range, now);
         if self.focus.is_some_and(|f| f >= snapshot.models.len()) {
             self.focus = None;
         }
@@ -137,6 +140,41 @@ impl App {
             ),
         });
         ui.set_focused_model(self.focus.map_or(-1, |f| f as i32));
+
+        let heat = view::heatmap(&snapshot.heatmap, snapshot.heatmap_start, now.date_naive());
+        ui.set_heat_cells(model(
+            heat.cells.iter().map(|c| c.map_or(-1, i32::from)).collect(),
+        ));
+        ui.set_heat_months(model(
+            heat.months
+                .iter()
+                .map(|m| MonthData {
+                    label: m.label.as_str().into(),
+                    week: m.week as i32,
+                })
+                .collect(),
+        ));
+        let st = view::stats(&snapshot);
+        let favorite = snapshot.models.first().map(|m| self.palette.get(&m.model));
+        let fav = favorite.unwrap_or(ThemeColor {
+            light: [0; 3],
+            dark: [0; 3],
+        });
+        ui.set_stats(StatsData {
+            favorite: st.favorite.into(),
+            has_favorite: favorite.is_some(),
+            favorite_light: rgb(fav.light),
+            favorite_dark: rgb(fav.dark),
+            total: st.total.into(),
+            sessions: st.sessions.into(),
+            active_days: st.active_days.into(),
+            span: st.span.into(),
+            most_active_day: st.most_active_day.into(),
+            longest_session: st.longest_session.into(),
+            longest_streak: st.longest_streak.into(),
+            current_streak: st.current_streak.into(),
+            tokens: model(st.tokens.into_iter().map(SharedString::from).collect()),
+        });
         ui.set_loading(false);
         if replay {
             ui.invoke_replay();

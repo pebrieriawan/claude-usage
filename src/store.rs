@@ -235,6 +235,7 @@ pub struct Stats {
     /// first event up to today (inclusive).
     pub span_days: u32,
     /// Day with the most messages (as `/stats`), and its message count.
+    /// `None` if no day in the range has messages.
     pub most_active_day: Option<(NaiveDate, u64)>,
     /// Time between the first and last line of the longest session inside
     /// the range, seconds.
@@ -525,10 +526,12 @@ fn stats(
 
     // As `/stats`: "19 / 30" for a range, first day to today for All time.
     let span_days = ((today - start.unwrap_or(first_day)).num_days() + 1).max(1) as u32;
-    // Most messages, as `/stats`. Ties go to the most recent day.
+    // Most messages, as `/stats`. Ties go to the most recent day. Days
+    // without messages (imported from stats-cache) never count.
     let most_active_day = days
         .iter()
         .map(|(d, day)| (*d, day.messages))
+        .filter(|(_, n)| *n > 0)
         .max_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
     let longest_session_secs = sessions
         .values()

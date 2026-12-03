@@ -1,11 +1,12 @@
-// Main window with the Usage tab. Stats arrives later.
+// Main window with the Usage tab and the Stats tab.
 
 import { Theme, Anim } from "theme.slint";
 import { Header } from "header.slint";
 import { LimitData, RingView, BarView, AlertLine } from "limits.slint";
 import { ModelRowData, ChartData, ModelsCard } from "models.slint";
+import { StatsData, MonthData, StatsTab } from "stats.slint";
 
-export { Theme, LimitData, ModelRowData, ChartData }
+export { Theme, LimitData, ModelRowData, ChartData, StatsData, MonthData }
 export { ChartLineData, TickData } from "models.slint";
 
 export enum Tab { usage, stats }
@@ -40,7 +41,7 @@ component TabButton inherits Rectangle {
 component Tabs inherits Rectangle {
     in-out property <Tab> current;
 
-    height: 34px;
+    height: 32px;
     border-radius: 10px;
     background: Theme.tab-track;
 
@@ -59,23 +60,6 @@ component Tabs inherits Rectangle {
             active: root.current == Tab.stats;
             clicked => { root.current = Tab.stats; }
         }
-    }
-}
-
-// Stand-in for the Stats tab for now.
-component Placeholder inherits Rectangle {
-    in property <string> label;
-
-    height: 220px;
-    border-radius: Theme.radius-card;
-    background: Theme.card;
-    border-width: 1px;
-    border-color: Theme.border;
-
-    Text {
-        text: root.label;
-        font-size: 13px;
-        color: Theme.text-secondary;
     }
 }
 
@@ -176,6 +160,12 @@ export component AppWindow inherits Window {
     // Usage history is still being read.
     in property <bool> loading: true;
 
+    // Stats tab.
+    in property <StatsData> stats;
+    // 15 weeks × 7 days, level 0–4, -1 after today.
+    in property <[int]> heat-cells;
+    in property <[MonthData]> heat-months;
+
     callback start-drag(length, length);
     callback theme-changed(bool);
     callback open-menu();
@@ -235,7 +225,8 @@ export component AppWindow inherits Window {
                 current <=> root.tab;
             }
 
-            Rectangle { height: 20px; }
+            // As in the design: 20 px above the limits, 16 px above Activity.
+            Rectangle { height: root.tab == Tab.usage ? 20px : 16px; }
 
             if root.tab == Tab.usage: UsageTab {
                 session: root.session;
@@ -252,7 +243,13 @@ export component AppWindow inherits Window {
                 cycle-range => { root.cycle-range(); }
                 toggle-focus(i) => { root.toggle-focus(i); }
             }
-            if root.tab == Tab.stats: Placeholder { label: "Stats"; }
+            if root.tab == Tab.stats: StatsTab {
+                stats: root.stats;
+                heat-cells: root.heat-cells;
+                heat-months: root.heat-months;
+                range-label: root.range-label;
+                cycle-range => { root.cycle-range(); }
+            }
 
             Rectangle { height: 16px; }
 

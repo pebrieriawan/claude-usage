@@ -1,0 +1,301 @@
+// Stats tab: Activity heatmap of the last 15 weeks and the
+// overview of the selected range. Text comes from src/view.rs (`stats`,
+// `heatmap`).
+
+import { Theme, Anim } from "theme.slint";
+import { RangeButton } from "models.slint";
+
+export struct StatsData {
+    // "Opus 5.5", or "–" without usage.
+    favorite: string,
+    // Colour of the favorite model's dot (hidden without usage).
+    has-favorite: bool,
+    favorite-light: color,
+    favorite-dark: color,
+    total: string,
+    sessions: string,
+    active-days: string,
+    // "/ 63".
+    span: string,
+    most-active-day: string,
+    longest-session: string,
+    longest-streak: string,
+    current-streak: string,
+    // "Input 68.6K · Output 33.4M", "Cache read 7.3B · Cache write 97.2M".
+    tokens: [string],
+}
+
+export struct MonthData {
+    label: string,
+    // Column, 0 = oldest week.
+    week: int,
+}
+
+// Grid geometry.
+global Heat {
+    out property <length> cell: 14px;
+    out property <length> pitch: 18px;
+    // Left of the grid: the weekday labels.
+    out property <length> grid-x: 28px;
+    // Above the grid: the month labels.
+    out property <length> grid-y: 20px;
+}
+
+component Label inherits Text {
+    font-size: 11px;
+    color: Theme.text-secondary;
+    vertical-alignment: center;
+    height: 14px;
+}
+
+// 15 weeks × 7 days, columns appear left to right.
+// Cells: level 0–4, -1 for days after today.
+component Heatmap inherits Rectangle {
+    in property <[int]> cells;
+    in property <[MonthData]> months;
+
+    width: 310px;
+    height: 166px;
+
+    for m in root.months: Label {
+        x: Heat.grid-x + m.week * Heat.pitch;
+        y: 0;
+        text: m.label;
+    }
+
+    for day[i] in [{ label: "Mon", row: 1 }, { label: "Wed", row: 3 }, { label: "Fri", row: 5 }]: Label {
+        x: 0;
+        y: Heat.grid-y + day.row * Heat.pitch;
+        text: day.label;
+    }
+
+    for level[i] in root.cells: Rectangle {
+        x: Heat.grid-x + floor(i / 7) * Heat.pitch;
+        y: Heat.grid-y + mod(i, 7) * Heat.pitch;
+        width: Heat.cell;
+        height: Heat.cell;
+        border-radius: 3px;
+        visible: level >= 0;
+        background: Theme.heat(level).with-alpha(clamp(Anim.e * 16 - floor(i / 7), 0, 1));
+    }
+
+    // Legend.
+    Label {
+        x: Heat.grid-x;
+        y: 152px;
+        text: "Less";
+    }
+
+    for level in 5: Rectangle {
+        x: 56px + level * 14px;
+        y: 154px;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        background: Theme.heat(level);
+    }
+
+    Label {
+        x: 128px;
+        y: 152px;
+        text: "More";
+    }
+}
+
+component Card inherits Rectangle {
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+component ActivityCard inherits Card {
+    in property <[int]> cells;
+    in property <[MonthData]> months;
+    in property <string> range-label;
+    callback cycle-range();
+
+    // As in the Models card: the range button reaches 6 px into the 15 px
+    // padding, so the layout pads 9 px and the rest adds 6 px back.
+    VerticalLayout {
+        padding-top: 15px;
+        padding-bottom: 15px;
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 0px;
+
+        HorizontalLayout {
+            padding-left: 6px;
+            height: 18px;
+
+            Text {
+                text: "Activity";
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            RangeButton {
+                label: root.range-label;
+                clicked => { root.cycle-range(); }
+            }
+        }
+
+        Rectangle { height: 14px; }
+
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            Heatmap {
+                cells: root.cells;
+                months: root.months;
+            }
+        }
+    }
+}
+
+// One figure of the overview: label above, value below.
+component Figure inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    // Small text after the value ("/ 63").
+    in property <string> suffix;
+    // Coloured dot before the value (favorite model).
+    in property <bool> dot;
+    in property <color> dot-color;
+
+    spacing: 0px;
+    // Two equal columns in the 310 px card, 12 px apart.
+    width: 149px;
+
+    Text {
+        height: 16px;
+        text: root.label;
+        font-size: 12px;
+        color: Theme.text-secondary;
+        vertical-alignment: center;
+    }
+
+    HorizontalLayout {
+        height: 21px;
+        spacing: 0px;
+
+        if root.dot: HorizontalLayout {
+            padding-right: 6px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: root.dot-color;
+                }
+            }
+        }
+
+        Text {
+            text: root.value;
+            font-size: 16px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.suffix != "": Text {
+            text: " " + root.suffix;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+        }
+
+        // Keeps the value left-aligned.
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+component OverviewCard inherits Card {
+    in property <StatsData> data;
+
+    VerticalLayout {
+        padding: 15px;
+        spacing: 0px;
+
+        VerticalLayout {
+            spacing: 13px;
+
+            HorizontalLayout {
+                spacing: 12px;
+                Figure {
+                    label: "Favorite model";
+                    value: root.data.favorite;
+                    dot: root.data.has-favorite;
+                    dot-color: Theme.dark ? root.data.favorite-dark : root.data.favorite-light;
+                }
+                Figure { label: "Total tokens"; value: root.data.total; }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                Figure { label: "Sessions"; value: root.data.sessions; }
+                Figure {
+                    label: "Active days";
+                    value: root.data.active-days;
+                    suffix: root.data.span;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                Figure { label: "Most active day"; value: root.data.most-active-day; }
+                Figure { label: "Longest session"; value: root.data.longest-session; }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                Figure { label: "Longest streak"; value: root.data.longest-streak; }
+                Figure { label: "Current streak"; value: root.data.current-streak; }
+            }
+        }
+
+        Rectangle { height: 14px; }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        Rectangle { height: 13px; }
+
+        // Token split.
+        for line in root.data.tokens: Text {
+            height: 16px;
+            text: line;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component StatsTab inherits VerticalLayout {
+    in property <StatsData> stats;
+    in property <[int]> heat-cells;
+    in property <[MonthData]> heat-months;
+    in property <string> range-label;
+    callback cycle-range();
+
+    spacing: 12px;
+
+    ActivityCard {
+        cells: root.heat-cells;
+        months: root.heat-months;
+        range-label: root.range-label;
+        cycle-range => { root.cycle-range(); }
+    }
+
+    OverviewCard {
+        data: root.stats;
+    }
+}

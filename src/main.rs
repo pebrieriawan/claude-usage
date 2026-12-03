@@ -38,7 +38,7 @@ fn main() {
             let Some(demo) = args.get(1).and_then(|a| demo::parse(a)) else {
                 window::attach_parent_console();
                 eprintln!(
-                    "Usage: --demo <main|normal|near|session|both|many|focus|waiting>[,bar][,dark]"
+                    "Usage: --demo <main|normal|near|session|both|many|focus|waiting>[,bar][,dark][,stats]"
                 );
                 std::process::exit(2);
             };
@@ -68,6 +68,9 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         Some(d) => {
             ui.set_bar_view(d.bar_view);
             ui.global::<Theme>().set_dark(d.dark);
+            if d.stats {
+                ui.set_tab(Tab::Stats);
+            }
             let state = app::App::new(&ui, d.limits);
             state.borrow_mut().set_store(d.store);
             if d.focus.is_some() {
