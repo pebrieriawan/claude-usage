@@ -17,6 +17,7 @@ path = "src/bin/bridge.rs"
 chrono = { version = "0.4.45", features = ["serde"] }
 dirs = "7.0.0"
 open = "5.4.5"
+png = { version = "0.18.1", optional = true }
 raw-window-handle = "0.6.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -32,9 +33,20 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# Release settings, own folder (target/release-selftest), so a running
+# release widget is never overwritten.
+[profile.release-selftest]
+inherits = "release"
+
 [dev-dependencies]
 png = "0.18.1"
 tempfile = "3.27.0"
 
 [build-dependencies]
 slint-build = "1.19.1"
+
+[features]
+# `--selftest`: the manual test, run by the app on itself
+# (src/selftest.rs). Not in normal builds. Build it with
+# `cargo build --profile release-selftest --features selftest`.
+selftest = ["dep:png"]

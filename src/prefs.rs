@@ -58,9 +58,9 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     });
 }
 
-/// Writes or removes the Run entry. Not in `--demo`.
+/// Writes or removes the Run entry. Not in `--demo` or `--selftest`.
 pub fn apply_startup(enabled: bool) -> std::io::Result<()> {
-    if !persistent() {
+    if !persistent() || crate::selftest_active() {
         return Ok(());
     }
     let exe = std::env::current_exe()?;

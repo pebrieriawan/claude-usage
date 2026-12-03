@@ -10,6 +10,8 @@ mod motion;
 mod offscreen;
 mod pill;
 mod prefs;
+#[cfg(feature = "selftest")]
+mod selftest;
 mod tray;
 mod window;
 
@@ -56,6 +58,15 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        #[cfg(feature = "selftest")]
+        Some("--selftest") => {
+            // The "Main" demo's data, choices saved to a test folder.
+            if selftest::prepare(args.get(1).map(String::as_str)).is_none() {
+                std::process::exit(2);
+            }
+            let opened = run_window(demo::parse("main"));
+            std::process::exit(selftest::exit_code(opened.is_ok()));
+        }
         _ => {
             if let Err(e) = run_window(None) {
                 window::attach_parent_console();
@@ -77,7 +88,7 @@ thread_local! {
     static HAS_TRAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn ui() -> Option<AppWindow> {
+pub(crate) fn ui() -> Option<AppWindow> {
     UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade()))
 }
 
@@ -89,7 +100,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     motion::wire!(&ui);
 
     // Saved choices. The first-run setup screen comes later.
-    let (settings, existed) = prefs::load(demo.is_some());
+    let (settings, existed) = prefs::load(demo.is_some() && !selftest_active());
     set_dark(&ui, settings.theme == ThemeMode::Dark);
     ui.set_bar_view(settings.view == LimitView::Bar);
     ui.set_tab(match settings.tab {
@@ -108,7 +119,10 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     // Limits and the footer time come from the bridge's limits.json;
     // live updates arrive with the file watcher later.
     // `demo` is used up below.
-    let demo_folded = demo.as_ref().map(|d| d.collapsed);
+    let demo_folded = demo
+        .as_ref()
+        .filter(|_| !selftest_active())
+        .map(|d| d.collapsed);
     let state = match demo {
         Some(d) => {
             ui.set_bar_view(d.bar_view);
@@ -224,6 +238,8 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
             None => window::move_to_top_right(ui.window(), 380.0),
         }
     }
+    #[cfg(feature = "selftest")]
+    selftest::start();
     // Hiding the window (Close to tray) must not end the app.
     slint::run_event_loop_until_quit()?;
     drop(tray);
@@ -292,12 +308,20 @@ fn on_tray(action: tray::Action) {
 }
 
 /// Saves the window position and ends the event loop.
-fn exit() {
+pub(crate) fn exit() {
     if let Some(ui) = ui() {
         save_position(&ui);
     }
     pill::save_pill_position();
     let _ = slint::quit_event_loop();
+}
+
+/// `--selftest` is running (src/selftest.rs).
+pub(crate) fn selftest_active() -> bool {
+    #[cfg(feature = "selftest")]
+    return selftest::active();
+    #[cfg(not(feature = "selftest"))]
+    false
 }
 
 /// Sets the theme without the fade (start, demo).

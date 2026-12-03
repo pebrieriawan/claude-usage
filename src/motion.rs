@@ -164,6 +164,8 @@ pub fn run(id: usize, channel: usize, from: f32, to: f32, span: i64, delay: i64,
     } else {
         from
     };
+    #[cfg(feature = "selftest")]
+    record::animated();
     let now = now_ms();
     DRIVER.with(|d| {
         d.borrow_mut().windows[id].runs[channel] = Some(Run {
@@ -217,7 +219,11 @@ fn start_timer() {
     DRIVER.with(|d| {
         let d = d.borrow();
         if !d.timer.running() && d.fake_now.is_none() {
+            #[cfg(feature = "selftest")]
+            record::skip_next();
             d.timer.start(slint::TimerMode::Repeated, FRAME, || {
+                #[cfg(feature = "selftest")]
+                record::tick();
                 if !tick() {
                     DRIVER.with(|d| d.borrow().timer.stop());
                 }
@@ -244,6 +250,10 @@ pub fn wake() {
 /// effects → Animation effects off (the setting behind the browsers'
 /// `prefers-reduced-motion`).
 pub fn reduce() -> bool {
+    #[cfg(feature = "selftest")]
+    if let Some(r) = record::REDUCE.with(|r| r.get()) {
+        return r;
+    }
     let mut enabled = windows::core::BOOL(1);
     let read = unsafe {
         SystemParametersInfoW(
@@ -354,9 +364,56 @@ pub fn set_fake_now(ms: i64) {
 }
 
 /// Whether the frame timer runs (something is animating).
-#[cfg(test)]
+#[cfg(any(test, feature = "selftest"))]
 pub fn running() -> bool {
     DRIVER.with(|d| d.borrow().timer.running())
+}
+
+/// `--selftest` (src/selftest.rs): when each frame ticked, and a reduce
+/// motion override that leaves the Windows setting alone.
+#[cfg(feature = "selftest")]
+pub mod record {
+    use std::cell::{Cell, RefCell};
+    use std::time::{Duration, Instant};
+
+    thread_local! {
+        /// Frame times; `true`: don't count the gap before it.
+        static TICKS: RefCell<Vec<(Instant, bool)>> = const { RefCell::new(Vec::new()) };
+        static SKIP: Cell<bool> = const { Cell::new(true) };
+        /// Animations started (not jumped to their end).
+        static ANIMATED: Cell<u32> = const { Cell::new(0) };
+        pub static REDUCE: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    pub fn tick() {
+        TICKS.with(|t| t.borrow_mut().push((Instant::now(), SKIP.with(|s| s.replace(false)))));
+    }
+
+    /// The next gap is not a frame: the timer was off, or the test itself
+    /// spent time (a snapshot).
+    pub fn skip_next() {
+        SKIP.with(|s| s.set(true));
+    }
+
+    pub(super) fn animated() {
+        ANIMATED.with(|a| a.set(a.get() + 1));
+    }
+
+    /// Frame gaps since the last call, and animations started.
+    pub fn take() -> (Vec<Duration>, u32) {
+        let ticks = TICKS.with(|t| std::mem::take(&mut *t.borrow_mut()));
+        let gaps = ticks
+            .windows(2)
+            .filter(|w| !w[1].1)
+            .map(|w| w[1].0 - w[0].0)
+            .collect();
+        skip_next();
+        (gaps, ANIMATED.with(|a| a.replace(0)))
+    }
+
+    pub fn set_reduce(r: Option<bool>) {
+        REDUCE.with(|c| c.set(r));
+    }
 }
 
 #[cfg(test)]

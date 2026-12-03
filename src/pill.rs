@@ -26,7 +26,7 @@ thread_local! {
     static FOLDED: Cell<bool> = const { Cell::new(false) };
 }
 
-fn pill() -> Option<PillWindow> {
+pub(crate) fn pill() -> Option<PillWindow> {
     PILL.with(|p| p.borrow().as_ref().map(|p| p.clone_strong()))
 }
 
@@ -94,6 +94,13 @@ fn anchor_of_pill(pill: &PillWindow, p: PhysicalPosition) -> (i32, i32) {
     let scale = window::scale_at(p.x, p.y);
     let (width, right, top) = geometry(pill, scale);
     (p.x + width - right, p.y + top)
+}
+
+/// The pill's top-right corner on screen now.
+#[cfg(feature = "selftest")]
+pub(crate) fn anchor() -> Option<(i32, i32)> {
+    let p = pill()?;
+    Some(anchor_of_pill(&p, p.window().position()))
 }
 
 /// Where to put the pill window so the pill's top-right corner is `anchor`.
