@@ -5,8 +5,9 @@ import { Header } from "header.slint";
 import { LimitData, RingView, BarView, AlertLine } from "limits.slint";
 import { ModelRowData, ChartData, ModelsCard } from "models.slint";
 import { StatsData, MonthData, StatsTab } from "stats.slint";
+import { MenuAction, Menu } from "menu.slint";
 
-export { Theme, LimitData, ModelRowData, ChartData, StatsData, MonthData }
+export { Theme, MenuAction, LimitData, ModelRowData, ChartData, StatsData, MonthData }
 export { ChartLineData, TickData } from "models.slint";
 
 export enum Tab { usage, stats }
@@ -147,7 +148,7 @@ export component AppWindow inherits Window {
     // Usage tab.
     in property <LimitData> session: { pct: 0, sub: "Waiting for Claude Code…", level: 0 };
     in property <LimitData> week: { pct: 0, sub: "Waiting for Claude Code…", level: 0 };
-    // Ring (false) or bar (true) view; switched from the menu later.
+    // Ring (false) or bar (true) view, switched from the menu.
     in property <bool> bar-view;
     in property <bool> show-models: true;
     // 0 none, 1 yellow, 2 red.
@@ -166,9 +167,16 @@ export component AppWindow inherits Window {
     in property <[int]> heat-cells;
     in property <[MonthData]> heat-months;
 
+    // ⋮ menu.
+    in-out property <bool> menu-open;
+    // Always on top.
+    in property <bool> pinned: true;
+    in property <bool> launch-at-startup: true;
+
     callback start-drag(length, length);
     callback theme-changed(bool);
-    callback open-menu();
+    callback tab-changed();
+    callback menu-action(MenuAction);
     callback cycle-range();
     callback toggle-focus(int);
 
@@ -177,7 +185,10 @@ export component AppWindow inherits Window {
         Anim.replay();
     }
 
-    changed tab => { Anim.replay(); }
+    changed tab => {
+        Anim.replay();
+        root.tab-changed();
+    }
 
     // Stop reading animation-tick() once the animation is done.
     property <float> anim-t: Anim.t;
@@ -190,7 +201,7 @@ export component AppWindow inherits Window {
     title: "Claude Usage";
     icon: @image-url("../assets/logo.svg");
     no-frame: true;
-    always-on-top: true;
+    always-on-top: root.pinned;
     // Transparent so the rounded corners of the panel below show through.
     background: transparent;
     default-font-family: Theme.font;
@@ -211,12 +222,13 @@ export component AppWindow inherits Window {
             spacing: 0px;
 
             Header {
+                menu-open: root.menu-open;
                 start-drag(x, y) => { root.start-drag(x, y); }
                 toggle-theme => {
                     Theme.dark = !Theme.dark;
                     root.theme-changed(Theme.dark);
                 }
-                open-menu => { root.open-menu(); }
+                open-menu => { root.menu-open = !root.menu-open; }
             }
 
             Rectangle { height: 12px; }
@@ -257,6 +269,29 @@ export component AppWindow inherits Window {
                 plan: root.plan;
                 last-updated: root.last-updated;
             }
+        }
+    }
+
+    // Open menu: a click anywhere outside it, ⋮ included, closes it.
+    if root.menu-open: TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.menu-open = false;
+            }
+        }
+    }
+
+    // Under the header, 16 px from the right edge, as in the design.
+    if root.menu-open: Menu {
+        x: root.width - self.width - 16px;
+        y: 56px;
+        bar-view: root.bar-view;
+        show-models: root.show-models;
+        pinned: root.pinned;
+        launch-at-startup: root.launch-at-startup;
+        activated(action) => {
+            root.menu-open = false;
+            root.menu-action(action);
         }
     }
 }

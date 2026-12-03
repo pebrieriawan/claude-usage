@@ -1,14 +1,17 @@
 //! Win32 pieces Slint does not offer: dragging a frameless window,
-//! placing it in the top-right corner and the console for `--summary`.
+//! placing it in the top-right corner or where it was left,
+//! bringing it to the front, and the console for `--summary`.
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::{
+    MonitorFromPoint, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
+};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    PostMessageW, SystemParametersInfoW, HTCAPTION, SPI_GETWORKAREA,
+    PostMessageW, SetForegroundWindow, SystemParametersInfoW, HTCAPTION, SPI_GETWORKAREA,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_NCLBUTTONDOWN,
 };
 
@@ -74,6 +77,33 @@ pub fn move_to_top_right(window: &slint::Window, width: f32) {
     let x = area.right - ((width + MARGIN) * scale).round() as i32;
     let y = area.top + (MARGIN * scale).round() as i32;
     window.set_position(slint::PhysicalPosition::new(x, y));
+}
+
+/// Whether a window whose top-left corner is at `(x, y)` (physical pixels)
+/// would show its header on some screen: a saved position may belong to a
+/// monitor that is no longer connected.
+pub fn header_on_screen(x: i32, y: i32) -> bool {
+    // A point inside the header, near the logo.
+    let p = POINT {
+        x: x + 40,
+        y: y + 24,
+    };
+    let monitor = unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONULL) };
+    !monitor.is_invalid()
+}
+
+/// Whether the left mouse button is held right now.
+pub fn left_button_down() -> bool {
+    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 }
+}
+
+/// Puts the window in front and gives it the focus (tray "Show").
+pub fn bring_to_front(window: &slint::Window) {
+    if let Some(hwnd) = hwnd(window) {
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
 }
 
 /// The widget is a GUI exe, so it has no console of its own. For command

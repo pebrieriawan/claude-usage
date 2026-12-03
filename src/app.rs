@@ -29,13 +29,14 @@ pub struct App {
 
 impl App {
     /// Sets up the window's callbacks. Data arrives with `set_store`.
-    pub fn new(ui: &AppWindow, limits: Option<Limits>) -> Rc<RefCell<App>> {
+    pub fn new(ui: &AppWindow, limits: Option<Limits>, range: Range) -> Rc<RefCell<App>> {
+        ui.set_range_label(range.label().into());
         let app = Rc::new(RefCell::new(App {
             ui: ui.as_weak(),
             store: None,
             palette: Palette::default(),
             limits,
-            range: Range::default(),
+            range,
             focus: None,
         }));
 
@@ -44,6 +45,8 @@ impl App {
             let mut app = a.borrow_mut();
             app.range = app.range.next();
             app.focus = None;
+            let range = app.range;
+            crate::prefs::update(|s| s.range = range);
             app.refresh(true);
         });
         let a = app.clone();

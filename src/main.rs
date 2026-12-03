@@ -4,11 +4,14 @@
 
 mod app;
 mod demo;
+mod prefs;
+mod tray;
 mod window;
 
 use claude_usage::cache;
 use claude_usage::collector::{jsonl::JsonlReader, limits, stats_cache};
 use claude_usage::format;
+use claude_usage::settings::{LimitView, Position, TabChoice, ThemeMode};
 use claude_usage::store::{Range, UsageStore};
 use slint::ComponentHandle;
 use std::time::Instant;
@@ -38,7 +41,7 @@ fn main() {
             let Some(demo) = args.get(1).and_then(|a| demo::parse(a)) else {
                 window::attach_parent_console();
                 eprintln!(
-                    "Usage: --demo <main|normal|near|session|both|many|focus|waiting>[,bar][,dark][,stats]"
+                    "Usage: --demo <main|normal|near|session|both|many|focus|waiting>[,bar][,dark][,stats][,hidden][,menu]"
                 );
                 std::process::exit(2);
             };
@@ -58,9 +61,44 @@ fn main() {
     }
 }
 
-/// The widget window. `demo`: made-up data instead of the real files.
+/// Page opened by "Open usage in browser".
+const USAGE_URL: &str = "https://claude.ai/settings/usage";
+
+thread_local! {
+    /// The window, for the tray's handlers (UI thread only).
+    static UI: std::cell::RefCell<Option<slint::Weak<AppWindow>>> = const { std::cell::RefCell::new(None) };
+    /// Whether the tray icon exists: without it, hiding the window would
+    /// leave no way back.
+    static HAS_TRAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn ui() -> Option<AppWindow> {
+    UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade()))
+}
+
+/// The widget window. `demo`: made-up data instead of the real files, and
+/// choices are not saved.
 fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
+    UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
+
+    // Saved choices. The first-run setup screen comes later.
+    let (settings, existed) = prefs::load(demo.is_some());
+    ui.global::<Theme>()
+        .set_dark(settings.theme == ThemeMode::Dark);
+    ui.set_bar_view(settings.view == LimitView::Bar);
+    ui.set_tab(match settings.tab {
+        TabChoice::Usage => Tab::Usage,
+        TabChoice::Stats => Tab::Stats,
+    });
+    ui.set_show_models(settings.show_models);
+    ui.set_pinned(settings.always_on_top);
+    ui.set_launch_at_startup(settings.launch_at_startup);
+    ui.set_plan(settings.plan.as_str().into());
+    // Keep the Run entry's path current, in case the exe was moved.
+    if existed && settings.launch_at_startup {
+        let _ = prefs::apply_startup(true);
+    }
 
     // Limits and the footer time come from the bridge's limits.json;
     // live updates arrive with the file watcher later.
@@ -68,18 +106,20 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         Some(d) => {
             ui.set_bar_view(d.bar_view);
             ui.global::<Theme>().set_dark(d.dark);
-            if d.stats {
-                ui.set_tab(Tab::Stats);
-            }
-            let state = app::App::new(&ui, d.limits);
+            ui.set_tab(if d.stats { Tab::Stats } else { Tab::Usage });
+            ui.set_show_models(!d.models_hidden);
+            let state = app::App::new(&ui, d.limits, settings.range);
             state.borrow_mut().set_store(d.store);
             if d.focus.is_some() {
                 state.borrow_mut().set_focus(d.focus);
             }
+            if d.menu {
+                ui.set_menu_open(true);
+            }
             state
         }
         None => {
-            let state = app::App::new(&ui, app::load_limits());
+            let state = app::App::new(&ui, app::load_limits(), settings.range);
             // The history can be large: read it off the UI thread.
             let weak = ui.as_weak();
             std::thread::spawn(move || {
@@ -100,19 +140,151 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         slint::Timer::single_shot(std::time::Duration::ZERO, move || {
             if let Some(ui) = weak.upgrade() {
                 window::start_drag(ui.window(), slint::LogicalPosition::new(x, y));
+                save_position_after_drag(weak);
             }
         });
     });
-    // Saving the theme comes with the settings file later.
-    ui.on_theme_changed(|_dark| {});
-    // The ⋮ menu arrives later.
-    ui.on_open_menu(|| {});
+    ui.on_theme_changed(|dark| {
+        prefs::update(|s| {
+            s.theme = if dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            }
+        });
+    });
+    let weak = ui.as_weak();
+    ui.on_tab_changed(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let tab = match ui.get_tab() {
+            Tab::Usage => TabChoice::Usage,
+            Tab::Stats => TabChoice::Stats,
+        };
+        prefs::update(|s| s.tab = tab);
+    });
+    let weak = ui.as_weak();
+    ui.on_menu_action(move |action| {
+        if let Some(ui) = weak.upgrade() {
+            menu_action(&ui, action);
+        }
+    });
+    // Alt+F4 exits, like the Exit item.
+    ui.window().on_close_requested(|| {
+        exit();
+        slint::CloseRequestResponse::HideWindow
+    });
+
+    // Keep it alive: dropping it removes the icon.
+    let tray = tray::create(on_tray);
+    HAS_TRAY.with(|h| h.set(tray.is_some()));
 
     // The window must exist first: before that Slint ignores the position.
     ui.show()?;
-    window::move_to_top_right(ui.window(), 380.0);
-    slint::run_event_loop()?;
+    match settings
+        .window
+        .filter(|p| window::header_on_screen(p.x, p.y))
+    {
+        Some(p) => ui
+            .window()
+            .set_position(slint::PhysicalPosition::new(p.x, p.y)),
+        None => window::move_to_top_right(ui.window(), 380.0),
+    }
+    // Hiding the window (Close to tray) must not end the app.
+    slint::run_event_loop_until_quit()?;
+    drop(tray);
     ui.hide()
+}
+
+/// Runs a ⋮ menu item. The menu has already closed.
+fn menu_action(ui: &AppWindow, action: MenuAction) {
+    match action {
+        MenuAction::OpenBrowser => {
+            let _ = open::that_detached(USAGE_URL);
+        }
+        MenuAction::ToggleView => {
+            let bar = !ui.get_bar_view();
+            ui.set_bar_view(bar);
+            ui.invoke_replay();
+            prefs::update(|s| s.view = if bar { LimitView::Bar } else { LimitView::Ring });
+        }
+        MenuAction::ToggleModels => {
+            let show = !ui.get_show_models();
+            ui.set_show_models(show);
+            ui.invoke_replay();
+            prefs::update(|s| s.show_models = show);
+        }
+        MenuAction::TogglePin => {
+            let pinned = !ui.get_pinned();
+            ui.set_pinned(pinned);
+            prefs::update(|s| s.always_on_top = pinned);
+        }
+        MenuAction::ToggleStartup => {
+            let enabled = !ui.get_launch_at_startup();
+            // The label keeps telling the truth if the registry refuses.
+            if prefs::apply_startup(enabled).is_ok() {
+                ui.set_launch_at_startup(enabled);
+                prefs::update(|s| s.launch_at_startup = enabled);
+            }
+        }
+        MenuAction::CloseToTray => {
+            if HAS_TRAY.with(|h| h.get()) {
+                save_position(ui);
+                let _ = ui.hide();
+            }
+        }
+        MenuAction::Exit => exit(),
+    }
+}
+
+fn on_tray(action: tray::Action) {
+    match action {
+        tray::Action::Show => {
+            let Some(ui) = ui() else { return };
+            let was_hidden = !ui.window().is_visible();
+            let _ = ui.show();
+            window::bring_to_front(ui.window());
+            if was_hidden {
+                ui.invoke_replay();
+            }
+        }
+        tray::Action::Exit => exit(),
+    }
+}
+
+/// Saves the window position and ends the event loop.
+fn exit() {
+    if let Some(ui) = ui() {
+        save_position(&ui);
+    }
+    let _ = slint::quit_event_loop();
+}
+
+/// Saves where the window is, while it is shown.
+fn save_position(ui: &AppWindow) {
+    if !ui.window().is_visible() {
+        return;
+    }
+    let p = ui.window().position();
+    prefs::update(|s| s.window = Some(Position { x: p.x, y: p.y }));
+}
+
+/// Windows moves the window while the button is held; save where it ends.
+fn save_position_after_drag(weak: slint::Weak<AppWindow>) {
+    let timer = std::rc::Rc::new(slint::Timer::default());
+    let keep = timer.clone();
+    timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(100),
+        move || {
+            if window::left_button_down() {
+                return;
+            }
+            if let Some(ui) = weak.upgrade() {
+                save_position(&ui);
+            }
+            keep.stop();
+        },
+    );
 }
 
 /// Prints totals from the local history (plus `cache.json` and days only in

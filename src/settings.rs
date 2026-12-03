@@ -1,0 +1,225 @@
+//! `settings.json`: the user's choices, kept between runs.
+//!
+//! ```json
+//! {"theme":"light","view":"ring","tab":"usage","range":"all",
+//!  "show_models":true,"always_on_top":true,"launch_at_startup":true,
+//!  "window":{"x":1520,"y":20},"plan":"Pro plan"}
+//! ```
+//!
+//! Missing fields take their defaults and unknown values fall back to them,
+//! so an old or hand-edited file never stops the widget. Fields this version
+//! does not know (written by a later one) are kept when saving.
+
+use crate::store::Range;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::io;
+use std::path::Path;
+
+pub const FILE_NAME: &str = "settings.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    #[default]
+    Light,
+    Dark,
+}
+
+/// How the limits are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LimitView {
+    #[default]
+    Ring,
+    Bar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabChoice {
+    #[default]
+    Usage,
+    Stats,
+}
+
+/// Top-left corner of the window, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Position {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    #[serde(deserialize_with = "or_default")]
+    pub theme: ThemeMode,
+    #[serde(deserialize_with = "or_default")]
+    pub view: LimitView,
+    #[serde(deserialize_with = "or_default")]
+    pub tab: TabChoice,
+    #[serde(serialize_with = "range_out", deserialize_with = "range_in")]
+    pub range: Range,
+    #[serde(deserialize_with = "or_true")]
+    pub show_models: bool,
+    #[serde(deserialize_with = "or_true")]
+    pub always_on_top: bool,
+    #[serde(deserialize_with = "or_true")]
+    pub launch_at_startup: bool,
+    /// `None`: the top-right corner of the primary screen.
+    #[serde(deserialize_with = "or_default")]
+    pub window: Option<Position>,
+    #[serde(deserialize_with = "or_default")]
+    pub plan: String,
+    /// Fields of later phases or versions, written back unchanged.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            theme: ThemeMode::Light,
+            view: LimitView::Ring,
+            tab: TabChoice::Usage,
+            range: Range::AllTime,
+            show_models: true,
+            always_on_top: true,
+            launch_at_startup: true,
+            window: None,
+            plan: "Pro plan".into(),
+            other: serde_json::Map::new(),
+        }
+    }
+}
+
+/// A value of the wrong type or an unknown name takes the default.
+fn or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(
+    d: D,
+) -> Result<T, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(T::deserialize(v).unwrap_or_default())
+}
+
+fn or_true<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_bool().unwrap_or(true))
+}
+
+fn range_out<S: Serializer>(r: &Range, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(match r {
+        Range::AllTime => "all",
+        Range::Last30Days => "30d",
+        Range::Last7Days => "7d",
+    })
+}
+
+fn range_in<'de, D: Deserializer<'de>>(d: D) -> Result<Range, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_str().and_then(Range::from_arg).unwrap_or_default())
+}
+
+impl Settings {
+    /// Reads `path`. `None` when the file does not exist (first run);
+    /// a file that cannot be read or parsed gives the defaults.
+    pub fn load(path: &Path) -> Option<Settings> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+            Err(_) => return Some(Settings::default()),
+        };
+        let mut s: Settings = serde_json::from_str(&text).unwrap_or_default();
+        if s.plan.trim().is_empty() {
+            s.plan = Settings::default().plan;
+        }
+        Some(s)
+    }
+
+    /// Writes `path` atomically, creating its folder if needed.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+        crate::write_atomic(path, &json)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_file_is_first_run() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Settings::load(&dir.path().join(FILE_NAME)), None);
+    }
+
+    #[test]
+    fn round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub").join(FILE_NAME);
+        let s = Settings {
+            theme: ThemeMode::Dark,
+            view: LimitView::Bar,
+            tab: TabChoice::Stats,
+            range: Range::Last7Days,
+            show_models: false,
+            always_on_top: false,
+            launch_at_startup: false,
+            window: Some(Position { x: -1200, y: 40 }),
+            plan: "Max plan".into(),
+            other: serde_json::Map::new(),
+        };
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), Some(s));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"range\": \"7d\""), "{text}");
+        assert!(text.contains("\"view\": \"bar\""), "{text}");
+    }
+
+    #[test]
+    fn bad_values_fall_back_and_unknown_fields_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(
+            &path,
+            r#"{"theme":"purple","view":3,"range":"90d","show_models":"no",
+                "always_on_top":false,"window":{"x":"a"},"plan":"",
+                "collapsed":true}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&path).unwrap();
+        assert_eq!(s.theme, ThemeMode::Light);
+        assert_eq!(s.view, LimitView::Ring);
+        assert_eq!(s.range, Range::AllTime);
+        assert!(s.show_models);
+        assert!(!s.always_on_top);
+        assert_eq!(s.window, None);
+        assert_eq!(s.plan, "Pro plan");
+        assert_eq!(
+            s.other.get("collapsed"),
+            Some(&serde_json::Value::Bool(true))
+        );
+
+        s.save(&path).unwrap();
+        let again = std::fs::read_to_string(&path).unwrap();
+        assert!(again.contains("\"collapsed\": true"), "{again}");
+    }
+
+    #[test]
+    fn broken_file_gives_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(&path, "{not json").unwrap();
+        assert_eq!(Settings::load(&path), Some(Settings::default()));
+    }
+
+    #[test]
+    fn empty_object_gives_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(Settings::load(&path), Some(Settings::default()));
+    }
+}

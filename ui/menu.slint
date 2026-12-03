@@ -1,0 +1,122 @@
+// The ⋮ menu. Labels name the action
+// that will happen, not a check mark. The open/close animation comes
+// later.
+
+import { Theme } from "theme.slint";
+
+export enum MenuAction { open-browser, toggle-view, toggle-models, toggle-pin, toggle-startup, close-to-tray, exit }
+
+component MenuItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> danger;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 8px;
+    background: area.has-hover ? Theme.hover : transparent;
+    animate background { duration: 160ms; easing: ease; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 16px;
+                height: 16px;
+                colorize: root.danger ? Theme.danger : Theme.text-secondary;
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-size: 13px;
+            color: root.danger ? Theme.danger : Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Menu inherits Rectangle {
+    in property <bool> bar-view;
+    in property <bool> show-models;
+    in property <bool> pinned;
+    in property <bool> launch-at-startup;
+    callback activated(MenuAction);
+
+    width: 216px;
+    height: list.preferred-height;
+    border-radius: 12px;
+    background: Theme.menu-bg;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.dark ? #00000066 : #0000001f;
+
+    // Clicks between the items must not reach the backdrop below.
+    TouchArea { }
+
+    list := VerticalLayout {
+        padding: 7px;  // 1 px border + 6 px.
+        spacing: 0px;
+
+        MenuItem {
+            icon: @image-url("../assets/external-link.svg");
+            label: "Open usage in browser";
+            clicked => { root.activated(MenuAction.open-browser); }
+        }
+        MenuItem {
+            icon: root.bar-view ? @image-url("../assets/circle.svg") : @image-url("../assets/bars.svg");
+            label: root.bar-view ? "Switch to ring view" : "Switch to bar view";
+            clicked => { root.activated(MenuAction.toggle-view); }
+        }
+        MenuItem {
+            icon: root.show-models ? @image-url("../assets/eye-off.svg") : @image-url("../assets/eye.svg");
+            label: root.show-models ? "Hide model usage" : "Show model usage";
+            clicked => { root.activated(MenuAction.toggle-models); }
+        }
+        MenuItem {
+            icon: root.pinned ? @image-url("../assets/pin-off.svg") : @image-url("../assets/pin.svg");
+            label: root.pinned ? "Unpin from top" : "Keep on top";
+            clicked => { root.activated(MenuAction.toggle-pin); }
+        }
+        MenuItem {
+            icon: root.launch-at-startup ? @image-url("../assets/power-off.svg") : @image-url("../assets/power.svg");
+            label: root.launch-at-startup ? "Don't launch at startup" : "Launch at startup";
+            clicked => { root.activated(MenuAction.toggle-startup); }
+        }
+
+        Rectangle {
+            height: 11px;
+            Rectangle {
+                x: 4px;
+                width: parent.width - 8px;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+
+        MenuItem {
+            icon: @image-url("../assets/tray.svg");
+            label: "Close to tray";
+            clicked => { root.activated(MenuAction.close-to-tray); }
+        }
+        MenuItem {
+            icon: @image-url("../assets/power.svg");
+            label: "Exit";
+            danger: true;
+            clicked => { root.activated(MenuAction.exit); }
+        }
+    }
+}

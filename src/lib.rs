@@ -8,6 +8,8 @@ pub mod cache;
 pub mod collector;
 pub mod colors;
 pub mod format;
+pub mod settings;
+pub mod startup;
 pub mod statusline;
 pub mod store;
 pub mod view;
