@@ -2,7 +2,7 @@
 // The status line bridge is a separate exe: src/bin/bridge.rs.
 
 use claude_usage::cache;
-use claude_usage::collector::{jsonl::JsonlReader, limits};
+use claude_usage::collector::{jsonl::JsonlReader, limits, stats_cache};
 use claude_usage::format;
 use claude_usage::store::{Range, UsageStore};
 use std::time::Instant;
@@ -31,7 +31,8 @@ fn main() {
     }
 }
 
-/// Prints totals from the local history (plus `cache.json`), to compare with
+/// Prints totals from the local history (plus `cache.json` and days only in
+/// Claude Code's `stats-cache.json`), to compare with
 /// Claude Code's `/stats`. Also updates `cache.json`.
 fn summary(ranges: &[Range]) {
     let Some(root) = claude_usage::projects_dir() else {
@@ -48,6 +49,9 @@ fn summary(ranges: &[Range]) {
     }
     let mut reader = JsonlReader::new();
     store.add(reader.scan_dir(&root));
+    let imported = claude_usage::claude_dir()
+        .map(|d| store.import_missing(stats_cache::load(&d.join(stats_cache::FILE_NAME))))
+        .unwrap_or(0);
     let elapsed = started.elapsed();
 
     let cache_note = match &cache_path {
@@ -68,9 +72,11 @@ fn summary(ranges: &[Range]) {
         elapsed
     );
     println!(
-        "Cache:   {} days, {} only in cache; {}",
+        "Cache:   {} days, {} only in cache ({} imported now from {}); {}",
         store.days().len(),
         store.cache_only_days(),
+        imported,
+        stats_cache::FILE_NAME,
         cache_note
     );
 
@@ -80,8 +86,15 @@ fn summary(ranges: &[Range]) {
         println!();
         println!("== {} ==", range.label());
         println!(
-            "  {:<26} {:>7} {:>16} {:>12} {:>12} {:>16} {:>14}",
-            "Model", "Share", "Total", "Input", "Output", "Cache read", "Cache write"
+            "  {:<26} {:>7} {:>16} {:>12} {:>12} {:>16} {:>14} {:>16}",
+            "Model",
+            "Share",
+            "Total",
+            "Input",
+            "Output",
+            "Cache read",
+            "Cache write",
+            "Total only*"
         );
         let totals = store.totals_by_model(range, today);
         let grand: u64 = totals.iter().map(|(_, t)| t.total()).sum();
@@ -92,15 +105,19 @@ fn summary(ranges: &[Range]) {
                 t.total() as f64 / grand as f64
             };
             println!(
-                "  {:<26} {:>7} {:>16} {:>12} {:>12} {:>16} {:>14}",
+                "  {:<26} {:>7} {:>16} {:>12} {:>12} {:>16} {:>14} {:>16}",
                 model,
                 format::share(share),
                 t.total(),
                 t.input,
                 t.output,
                 t.cache_read,
-                t.cache_write
+                t.cache_write,
+                t.unsplit
             );
+        }
+        if totals.iter().any(|(_, t)| t.unsplit > 0) {
+            println!("  * Days imported from stats-cache.json: total only, no split.");
         }
         println!();
         println!(

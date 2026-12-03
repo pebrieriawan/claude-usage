@@ -5,7 +5,7 @@
 use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
 use claude_usage::cache;
 use claude_usage::collector::jsonl::{JsonlReader, Usage, UsageEvent};
-use claude_usage::collector::limits;
+use claude_usage::collector::{limits, stats_cache};
 use claude_usage::format;
 use claude_usage::store::{Days, Range, Tokens, UsageStore, HEATMAP_DAYS};
 use std::io::Write;
@@ -66,7 +66,8 @@ fn reads_fixture_tree_recursively_and_dedupes() {
             input: 30,
             output: 340,
             cache_read: 6300,
-            cache_write: 460
+            cache_write: 460,
+            unsplit: 0
         }
     );
     let grand: u64 = totals.iter().map(|(_, t)| t.total()).sum();
@@ -148,7 +149,8 @@ fn snapshot_all_time_from_fixtures() {
             input: 54,
             output: 656,
             cache_read: 6800,
-            cache_write: 560
+            cache_write: 560,
+            unsplit: 0
         }
     );
     // session-a, session-b and session-c (which has no usage at all).
@@ -402,6 +404,96 @@ fn cache_file_round_trip_and_bad_files() {
     );
 }
 
+// ---------- stats-cache.json import ----------
+
+fn fixture_stats_cache() -> Days {
+    stats_cache::load(&fixtures().join(stats_cache::FILE_NAME))
+}
+
+fn fixture_store_with_stats_cache() -> UsageStore {
+    let mut store = fixture_store();
+    store.import_missing(fixture_stats_cache());
+    store
+}
+
+fn only_total(n: u64) -> Tokens {
+    Tokens {
+        unsplit: n,
+        ..Tokens::default()
+    }
+}
+
+#[test]
+fn stats_cache_parser_is_tolerant() {
+    let days = fixture_stats_cache();
+    // Kept: numbers, numeric strings, floats. Dropped: <synthetic>, negative,
+    // zero, null, bad dates, non-object entries, days left with no model.
+    let dates: Vec<NaiveDate> = days.keys().copied().collect();
+    assert_eq!(
+        dates,
+        [date(2026, 11, 20), date(2026, 11, 21), date(2026, 11, 28)]
+    );
+    let nov20 = &days[&date(2026, 11, 20)];
+    assert_eq!(nov20.models.len(), 2);
+    assert_eq!(nov20.models["claude-opus-5-5"], only_total(5000));
+    assert_eq!(nov20.models["claude-sonnet-5"], only_total(100));
+    assert_eq!(
+        days[&date(2026, 11, 21)].models["claude-opus-5-5"],
+        only_total(1000)
+    );
+    // No sessions or messages come from stats-cache.json.
+    assert!(days
+        .values()
+        .all(|d| d.sessions.is_empty() && d.messages == 0));
+
+    // Missing, broken or odd files give no days.
+    let dir = tempfile::tempdir().unwrap();
+    assert!(stats_cache::load(&dir.path().join("missing.json")).is_empty());
+    for bad in ["{not json", "[]", r#"{"dailyModelTokens":5}"#, ""] {
+        let p = dir.path().join("bad.json");
+        std::fs::write(&p, bad).unwrap();
+        assert!(stats_cache::load(&p).is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn stats_cache_fills_only_missing_days() {
+    let full = fixture_store();
+    let mut store = fixture_store();
+    // Nov 28 is in the JSONL, so its stats-cache value (999999) is ignored.
+    assert_eq!(store.import_missing(fixture_stats_cache()), 2);
+    assert_eq!(
+        store.days()[&date(2026, 11, 28)],
+        full.days()[&date(2026, 11, 28)]
+    );
+    assert_eq!(store.import_missing(fixture_stats_cache()), 0, "only once");
+    assert_eq!(store.cache_only_days(), 2);
+
+    let s = store.snapshot(None, Range::AllTime, now());
+    let st = &s.stats;
+    assert_eq!(st.tokens.total(), 8070 + 5000 + 100 + 1000);
+    assert_eq!(st.tokens.unsplit, 6100);
+    assert_eq!(st.tokens.input, 54); // the split itself is JSONL-only
+                                     // Sessions, longest session and most active day stay JSONL-only.
+    assert_eq!(st.sessions, 3);
+    assert_eq!(st.longest_session_secs, 26 * 3600 + 2 * 60);
+    assert_eq!(st.most_active_day, Some((date(2026, 11, 28), 9)));
+    // The imported days are active days (Nov 20 – Dec 3 = 14 days).
+    assert_eq!((st.active_days, st.span_days), (6, 14));
+    assert_eq!(s.models[0].tokens.total(), 7130 + 5000 + 1000);
+    let at = |d: NaiveDate| s.heatmap[(d - s.heatmap_start).num_days() as usize];
+    assert_eq!(at(date(2026, 11, 20)), 4); // 5100 / 6730 = 76%
+    assert_eq!(at(date(2026, 11, 21)), 1);
+
+    // Saved to cache.json and loaded again: kept, and not imported twice.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(cache::FILE_NAME);
+    cache::save(&path, store.days()).unwrap();
+    let mut again = store_with(cache::load(&path).unwrap(), &fixtures().join("projects"));
+    assert_eq!(again.import_missing(fixture_stats_cache()), 0);
+    assert_eq!(again.days(), store.days());
+}
+
 // ---------- --summary ----------
 
 fn run_summary(app_dir: &Path, args: &[&str]) -> std::process::Output {
@@ -423,16 +515,20 @@ fn summary_range_option_and_cache() {
     assert!(text.contains("== Last 7 days =="));
     assert!(!text.contains("== All time =="));
     assert!(text.contains("18 events"));
-    assert!(text.contains("4 days, 0 only in cache"));
+    // Nov 20 and Nov 21 come from tests/fixtures/stats-cache.json.
+    assert!(text.contains("6 days, 2 only in cache (2 imported now"));
     assert_eq!(
         cache::load(&dir.path().join(cache::FILE_NAME)).as_ref(),
-        Some(fixture_store().days())
+        Some(fixture_store_with_stats_cache().days())
     );
 
+    // Second run: the imported days are in cache.json now, nothing new.
     let text = String::from_utf8(run_summary(dir.path(), &[]).stdout).unwrap();
+    assert!(text.contains("6 days, 2 only in cache (0 imported now"));
     for label in ["== All time ==", "== Last 30 days ==", "== Last 7 days =="] {
         assert!(text.contains(label), "{label}");
     }
+    assert!(text.contains("* Days imported from stats-cache.json"));
 
     let out = run_summary(dir.path(), &["14d"]);
     assert_eq!(out.status.code(), Some(2));

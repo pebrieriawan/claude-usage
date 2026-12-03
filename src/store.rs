@@ -76,11 +76,19 @@ pub struct Tokens {
     pub cache_read: u64,
     #[serde(default)]
     pub cache_write: u64,
+    /// Tokens known only as a total, without the split above: days imported
+    /// from Claude Code's `stats-cache.json` (`collector::stats_cache`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unsplit: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Tokens {
     pub fn total(&self) -> u64 {
-        self.input + self.output + self.cache_read + self.cache_write
+        self.input + self.output + self.cache_read + self.cache_write + self.unsplit
     }
 
     fn add(&mut self, o: &Tokens) {
@@ -88,6 +96,7 @@ impl Tokens {
         self.output += o.output;
         self.cache_read += o.cache_read;
         self.cache_write += o.cache_write;
+        self.unsplit += o.unsplit;
     }
 
     fn add_usage(&mut self, u: &Usage) {
@@ -291,6 +300,22 @@ impl UsageStore {
     pub fn set_archive(&mut self, archive: Days) {
         self.archive = archive;
         self.days = merge(&self.archive, &self.live);
+    }
+
+    /// Adds days from Claude Code's `stats-cache.json` that neither the JSONL
+    /// nor `cache.json` know (call after both are in). They join the archive,
+    /// so `cache.json` keeps them. Returns how many days were added.
+    pub fn import_missing(&mut self, days: Days) -> usize {
+        let mut added = 0;
+        for (date, day) in days {
+            if self.days.contains_key(&date) || day.models.is_empty() {
+                continue;
+            }
+            self.archive.insert(date, day.clone());
+            self.days.insert(date, day);
+            added += 1;
+        }
+        added
     }
 
     /// The merged daily summary (what `cache.json` should hold next).

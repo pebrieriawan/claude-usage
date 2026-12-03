@@ -22,13 +22,18 @@ pub fn app_dir() -> Option<PathBuf> {
     dirs::data_local_dir().map(|d| d.join("ClaudeUsage"))
 }
 
-/// Claude Code's history folder: `%USERPROFILE%\.claude\projects`,
-/// or `$CLAUDE_CONFIG_DIR\projects` when Claude Code is configured that way.
-pub fn projects_dir() -> Option<PathBuf> {
+/// Claude Code's config folder: `%USERPROFILE%\.claude`, or
+/// `$CLAUDE_CONFIG_DIR` when Claude Code is configured that way.
+pub fn claude_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
-        return Some(PathBuf::from(dir).join("projects"));
+        return Some(PathBuf::from(dir));
     }
-    dirs::home_dir().map(|h| h.join(".claude").join("projects"))
+    dirs::home_dir().map(|h| h.join(".claude"))
+}
+
+/// Claude Code's history folder: `<claude_dir>\projects`.
+pub fn projects_dir() -> Option<PathBuf> {
+    claude_dir().map(|d| d.join("projects"))
 }
 
 /// Writes `bytes` to a temporary file next to `path`, then renames it over

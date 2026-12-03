@@ -1,0 +1,17 @@
+{
+  "version": 5,
+  "lastComputedDate": "2026-12-02",
+  "dailyModelTokens": [
+    { "date": "2026-11-20", "tokensByModel": { "claude-opus-5-5": 5000, "claude-sonnet-5": "100", "<synthetic>": 7 } },
+    { "date": "2026-11-21", "tokensByModel": { "claude-opus-5-5": 1e3, "claude-haiku-5-5": -5 } },
+    { "date": "2026-11-22", "tokensByModel": [] },
+    { "date": "2026-11-23", "tokensByModel": { "claude-opus-5-5": 0, "claude-sonnet-5": null } },
+    { "date": "2026-11-24" },
+    { "date": "not-a-date", "tokensByModel": { "claude-opus-5-5": 1 } },
+    "junk",
+    { "date": "2026-11-28", "tokensByModel": { "claude-opus-5-5": 999999 } }
+  ],
+  "dailyModelTokensVersion": 5,
+  "dailyActivity": [{ "date": "2026-11-20", "messageCount": 50, "sessionCount": 3, "toolCallCount": 9 }],
+  "futureField": { "x": 1 }
+}
