@@ -1,0 +1,16 @@
+[package]
+name = "claude-usage"
+version = "0.1.0"
+edition = "2021"
+description = "Windows desktop widget for Claude usage limits and token stats"
+publish = false
+
+# Dependencies are added with `cargo add`.
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

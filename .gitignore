@@ -1,0 +1,7 @@
+/target
+*.pdb
+*.log
+.vscode/
+.idea/
+# Never commit real chat history copied for testing
+tests/fixtures/private/
