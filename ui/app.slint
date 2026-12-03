@@ -1,5 +1,6 @@
 // Main window with the Usage tab, the Stats tab,
-// the ⋮ menu and the animations.
+// the ⋮ menu, the animations and
+// the Connect screen of the first run (connect.slint).
 // The collapsed pill is a window of its own: pill.slint.
 
 import { Theme, Anim, Motion, Clock, Channel, Curve } from "theme.slint";
@@ -9,6 +10,7 @@ import { ModelRowData, ChartData, ModelsCard } from "models.slint";
 import { StatsData, MonthData, StatsTab } from "stats.slint";
 import { MenuAction, Menu } from "menu.slint";
 import { PillWindow } from "pill.slint";
+import { ConnectScreen } from "connect.slint";
 
 export { Theme, Motion, Clock, MenuAction, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
 export { ChartLineData, TickData } from "models.slint";
@@ -176,6 +178,17 @@ export component AppWindow inherits Window {
     in property <bool> pinned: true;
     in property <bool> launch-at-startup: true;
 
+    // Connect screen instead of the tabs, until Connect or Skip.
+    in-out property <bool> setup;
+    // Claude Code's status line runs the bridge.
+    in property <bool> connected;
+    // The screen's "Launch at startup" box.
+    in-out property <bool> setup-startup: true;
+    // Why Connect failed; empty when it did not.
+    in property <string> setup-error;
+    callback setup-connect();
+    callback setup-skip();
+
     callback start-drag(length, length);
     callback theme-changed(bool);
     callback tab-changed();
@@ -243,7 +256,11 @@ export component AppWindow inherits Window {
         // Under everything: a double-click on any part without its own
         // click (cards, text, empty space) collapses the window.
         TouchArea {
-            double-clicked => { root.collapse(); }
+            double-clicked => {
+                if (!root.setup) {
+                    root.collapse();
+                }
+            }
         }
 
         // Laid out at full size whatever the panel's size, so nothing
@@ -260,25 +277,37 @@ export component AppWindow inherits Window {
 
             Header {
                 menu-open: root.menu-open;
+                show-menu: !root.setup;
                 start-drag(x, y) => { root.start-drag(x, y); }
                 toggle-theme => {
                     Theme.toggle();
                     root.theme-changed(Theme.dark);
                 }
                 open-menu => { root.menu-open = !root.menu-open; }
-                collapse => { root.collapse(); }
+                collapse => {
+                    if (!root.setup) {
+                        root.collapse();
+                    }
+                }
             }
 
-            Rectangle { height: 12px; }
+            if root.setup: ConnectScreen {
+                error: root.setup-error;
+                launch <=> root.setup-startup;
+                connect => { root.setup-connect(); }
+                skip => { root.setup-skip(); }
+            }
 
-            Tabs {
+            if !root.setup: Rectangle { height: 12px; }
+
+            if !root.setup: Tabs {
                 current <=> root.tab;
             }
 
             // As in the design: 20 px above the limits, 16 px above Activity.
-            Rectangle { height: root.tab == Tab.usage ? 20px : 16px; }
+            if !root.setup: Rectangle { height: root.tab == Tab.usage ? 20px : 16px; }
 
-            if root.tab == Tab.usage: UsageTab {
+            if !root.setup && root.tab == Tab.usage: UsageTab {
                 session: root.session;
                 week: root.week;
                 bar-view: root.bar-view;
@@ -293,7 +322,7 @@ export component AppWindow inherits Window {
                 cycle-range => { root.cycle-range(); }
                 toggle-focus(i) => { root.toggle-focus(i); }
             }
-            if root.tab == Tab.stats: StatsTab {
+            if !root.setup && root.tab == Tab.stats: StatsTab {
                 stats: root.stats;
                 heat-cells: root.heat-cells;
                 heat-months: root.heat-months;
@@ -301,9 +330,9 @@ export component AppWindow inherits Window {
                 cycle-range => { root.cycle-range(); }
             }
 
-            Rectangle { height: 16px; }
+            if !root.setup: Rectangle { height: 16px; }
 
-            Footer {
+            if !root.setup: Footer {
                 plan: root.plan;
                 last-updated: root.last-updated;
             }
@@ -330,6 +359,7 @@ export component AppWindow inherits Window {
         show-models: root.show-models;
         pinned: root.pinned;
         launch-at-startup: root.launch-at-startup;
+        connected: root.connected;
         activated(action) => {
             if (root.menu-open) {
                 root.menu-open = false;

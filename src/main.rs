@@ -4,7 +4,9 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod app;
+mod connect;
 mod demo;
+mod instance;
 mod motion;
 #[cfg(test)]
 mod offscreen;
@@ -49,7 +51,7 @@ fn main() {
             let Some(demo) = args.get(1).and_then(|a| demo::parse(a)) else {
                 window::attach_parent_console();
                 eprintln!(
-                    "Usage: --demo <main|normal|near|session|both|many|focus|waiting>[,bar][,dark][,stats][,hidden][,menu][,pill]"
+                    "Usage: --demo <main|normal|near|session|both|many|focus|waiting>[,bar][,dark][,stats][,hidden][,menu][,pill][,setup]"
                 );
                 std::process::exit(2);
             };
@@ -66,6 +68,10 @@ fn main() {
             let Some(mode) = selftest::prepare(args.get(1).map(String::as_str)) else {
                 std::process::exit(2);
             };
+            // Single instance, as a normal start.
+            if instance::claim(show_requested) == instance::Start::Second {
+                std::process::exit(2);
+            }
             let demo = if mode.real_files() {
                 None
             } else {
@@ -74,7 +80,12 @@ fn main() {
             let opened = run_window(demo);
             std::process::exit(selftest::exit_code(opened.is_ok()));
         }
+        // A normal start; also `--minimized`, the Run entry's argument (it
+        // shows the widget as it was left: window or pill).
         _ => {
+            if instance::claim(show_requested) == instance::Start::Second {
+                return;
+            }
             if let Err(e) = run_window(None) {
                 window::attach_parent_console();
                 eprintln!("Claude Usage could not open its window: {e}");
@@ -106,8 +117,13 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     motion::wire!(&ui);
 
-    // Saved choices. The first-run setup screen comes later.
-    let (settings, existed) = prefs::load(demo.is_some() && !selftest_active());
+    // Saved choices.
+    let settings = prefs::load(demo.is_some() && !selftest_active());
+    // First run: the Connect screen. `--demo …,setup` shows it too.
+    let first_run = match &demo {
+        Some(d) if !selftest_active() => d.setup,
+        _ => !settings.setup_done,
+    };
     set_dark(&ui, settings.theme == ThemeMode::Dark);
     ui.set_bar_view(settings.view == LimitView::Bar);
     ui.set_tab(match settings.tab {
@@ -119,9 +135,11 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     ui.set_launch_at_startup(settings.launch_at_startup);
     ui.set_plan(settings.plan.as_str().into());
     // Keep the Run entry's path current, in case the exe was moved.
-    if existed && settings.launch_at_startup {
+    // Not before the setup is done: Connect or Skip decides.
+    if settings.setup_done && settings.launch_at_startup {
         let _ = prefs::apply_startup(true);
     }
+    connect::init(&ui, &settings, first_run);
 
     // Limits and the footer time come from the bridge's limits.json,
     // kept current by the file watcher. `demo` is used up below.
@@ -227,7 +245,8 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     let saved = settings
         .window
         .filter(|p| window::header_on_screen(p.x, p.y));
-    let start_folded = demo_folded.unwrap_or(settings.collapsed);
+    // The Connect screen needs the main window.
+    let start_folded = demo_folded.unwrap_or(settings.collapsed) && !first_run;
     if start_folded {
         // Only the pill: at its saved place, else at the main
         // window's top-right corner.
@@ -287,6 +306,7 @@ fn menu_action(ui: &AppWindow, action: MenuAction) {
             pill::update(ui);
             prefs::update(|s| s.always_on_top = pinned);
         }
+        MenuAction::ToggleConnect => connect::toggle(ui),
         MenuAction::ToggleStartup => {
             let enabled = !ui.get_launch_at_startup();
             // The label keeps telling the truth if the registry refuses.
@@ -303,6 +323,11 @@ fn menu_action(ui: &AppWindow, action: MenuAction) {
         }
         MenuAction::Exit => exit(),
     }
+}
+
+/// Another start of the exe asked for the widget: as the tray's Show.
+fn show_requested() {
+    on_tray(tray::Action::Show);
 }
 
 fn on_tray(action: tray::Action) {

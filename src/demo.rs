@@ -1,4 +1,4 @@
-//! `--demo <scenario>[,bar][,dark][,stats][,hidden][,menu][,pill]`: the window with made-up data matching
+//! `--demo <scenario>[,bar][,dark][,stats][,hidden][,menu][,pill][,setup]`: the window with made-up data matching
 //! the design pictures, to compare the two side by side.
 //! Reads and writes no files.
 //!
@@ -6,7 +6,8 @@
 //! 82 %), `session` (session 92 %), `both` (both near the limit), `many`
 //! (7 models, top 3 shown), `focus` (7 models, Sonnet 5 focused),
 //! `waiting` (no limit data yet). `stats` opens on the Stats tab, `hidden`
-//! hides Models, `menu` opens the ⋮ menu, `pill` starts collapsed.
+//! hides Models, `menu` opens the ⋮ menu, `pill` starts collapsed, `setup`
+//! opens on the Connect screen (its Connect writes nothing).
 
 use chrono::{Duration, Local, TimeZone};
 use claude_usage::collector::jsonl::{Usage, UsageEvent};
@@ -28,6 +29,8 @@ pub struct Demo {
     pub menu: bool,
     /// Start collapsed to the pill.
     pub collapsed: bool,
+    /// Open on the Connect screen.
+    pub setup: bool,
 }
 
 /// Tokens per day in millions, 63 days (Oct 1 – Dec 2 in the design).
@@ -71,6 +74,7 @@ pub fn parse(arg: &str) -> Option<Demo> {
     let scenario = parts.next()?;
     let (mut bar_view, mut dark, mut stats) = (false, false, false);
     let (mut models_hidden, mut menu, mut collapsed) = (false, false, false);
+    let mut setup = false;
     for p in parts {
         match p {
             "bar" => bar_view = true,
@@ -78,6 +82,7 @@ pub fn parse(arg: &str) -> Option<Demo> {
             "stats" => stats = true,
             "hidden" => models_hidden = true,
             "menu" => menu = true,
+            "setup" => setup = true,
             "pill" => collapsed = true,
             _ => return None,
         }
@@ -178,5 +183,6 @@ pub fn parse(arg: &str) -> Option<Demo> {
         models_hidden,
         menu,
         collapsed,
+        setup,
     })
 }

@@ -4,7 +4,8 @@
 //! {"theme":"light","view":"ring","tab":"usage","range":"all",
 //!  "show_models":true,"always_on_top":true,"launch_at_startup":true,
 //!  "window":{"x":1520,"y":20},"collapsed":false,"pill":{"x":1690,"y":8},
-//!  "plan":"Pro plan"}
+//!  "plan":"Pro plan","setup_done":true,
+//!  "previous_status_line":{"type":"command","command":"…"}}
 //! ```
 //!
 //! Missing fields take their defaults and unknown values fall back to them,
@@ -79,6 +80,14 @@ pub struct Settings {
     pub pill: Option<Position>,
     #[serde(deserialize_with = "or_default")]
     pub plan: String,
+    /// The first-run setup (Connect or Skip) is over. Until then the
+    /// widget opens on the Connect screen and leaves the Run entry alone.
+    #[serde(deserialize_with = "or_default")]
+    pub setup_done: bool,
+    /// Claude Code's `statusLine` from before Connect, kept whole: the bridge
+    /// still runs its command, and Disconnect puts it back.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Option::is_none")]
+    pub previous_status_line: Option<serde_json::Value>,
     /// Fields of later phases or versions, written back unchanged.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -98,6 +107,8 @@ impl Default for Settings {
             collapsed: false,
             pill: None,
             plan: "Pro plan".into(),
+            setup_done: false,
+            previous_status_line: None,
             other: serde_json::Map::new(),
         }
     }
@@ -181,6 +192,8 @@ mod tests {
             collapsed: true,
             pill: Some(Position { x: -1020, y: 28 }),
             plan: "Max plan".into(),
+            setup_done: true,
+            previous_status_line: Some(serde_json::json!({"type":"command","command":"echo hi","padding":0})),
             other: serde_json::Map::new(),
         };
         s.save(&path).unwrap();
@@ -198,7 +211,8 @@ mod tests {
             &path,
             r#"{"theme":"purple","view":3,"range":"90d","show_models":"no",
                 "always_on_top":false,"window":{"x":"a"},"plan":"",
-                "collapsed":"yes","pill":"top right","setup_done":true}"#,
+                "collapsed":"yes","pill":"top right","setup_done":"yes",
+                "later_field":{"a":1}}"#,
         )
         .unwrap();
         let s = Settings::load(&path).unwrap();
@@ -211,14 +225,14 @@ mod tests {
         assert!(!s.collapsed);
         assert_eq!(s.pill, None);
         assert_eq!(s.plan, "Pro plan");
-        assert_eq!(
-            s.other.get("setup_done"),
-            Some(&serde_json::Value::Bool(true))
-        );
+        assert!(!s.setup_done);
+        assert_eq!(s.previous_status_line, None);
+        assert_eq!(s.other.get("later_field"), Some(&serde_json::json!({"a":1})));
 
         s.save(&path).unwrap();
         let again = std::fs::read_to_string(&path).unwrap();
-        assert!(again.contains("\"setup_done\": true"), "{again}");
+        assert!(again.contains("\"later_field\""), "{again}");
+        assert!(!again.contains("previous_status_line"), "{again}");
     }
 
     #[test]

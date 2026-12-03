@@ -1,0 +1,219 @@
+// First-run setup: "Connect to Claude Code". Shown in the
+// main window in place of the tabs until Connect or Skip is pressed, and
+// again from the menu's "Connect Claude Code".
+//
+// The buttons and the check box share the last row, so their places are
+// fixed from the window's bottom edge (src/selftest.rs relies on it):
+// Connect 96 px and Skip 72 px wide, right-aligned, 8 px apart.
+
+import { Theme, Tween } from "theme.slint";
+
+component Bullet inherits HorizontalLayout {
+    in property <string> text;
+
+    spacing: 10px;
+
+    VerticalLayout {
+        padding-top: 1px;
+        alignment: start;
+        Image {
+            source: @image-url("../assets/check-circle.svg");
+            width: 16px;
+            height: 16px;
+            colorize: Theme.blue;
+        }
+    }
+
+    Text {
+        text: root.text;
+        font-size: 13px;
+        color: Theme.text;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+component Button inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 8px;
+    background: root.primary
+        ? Theme.blue.darker(0.12 * lit.value)
+        : Theme.hover.with-alpha(lit.value);
+    border-width: root.primary ? 0px : 1px;
+    border-color: Theme.border;
+
+    lit := Tween { on: area.has-hover; }
+
+    Text {
+        text: root.label;
+        font-size: 13px;
+        font-weight: 600;
+        color: root.primary ? Theme.on-blue : Theme.text;
+    }
+
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component CheckBox inherits Rectangle {
+    in-out property <bool> checked;
+    in property <string> label;
+
+    width: row.preferred-width;
+    height: 34px;
+
+    row := HorizontalLayout {
+        spacing: 8px;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 4px;
+                background: root.checked ? Theme.blue : Theme.window-bg;
+                border-width: root.checked ? 0px : 1.5px;
+                border-color: Theme.track;
+
+                if root.checked: Path {
+                    width: 16px;
+                    height: 16px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M 6 12.5 L 10 16.5 L 18 8";
+                    stroke: Theme.on-blue;
+                    stroke-width: 2px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+            }
+        }
+
+        Text {
+            text: root.label;
+            font-size: 13px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.checked = !root.checked; }
+    }
+}
+
+export component ConnectScreen inherits VerticalLayout {
+    // Why the last Connect failed; empty when it did not.
+    in property <string> error;
+    in-out property <bool> launch: true;
+    callback connect();
+    callback skip();
+
+    spacing: 16px;
+    padding-top: 12px;
+    padding-bottom: 20px;
+
+    Rectangle {
+        background: Theme.card;
+        border-radius: Theme.radius-card;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 10px;
+                    background: Theme.blue.with-alpha(0.14);
+                    Image {
+                        source: @image-url("../assets/link.svg");
+                        width: 18px;
+                        height: 18px;
+                        colorize: Theme.blue;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: "Connect to Claude Code";
+                        font-size: 16px;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: "For your session and weekly limits";
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                    }
+                }
+            }
+
+            Text {
+                text: "Your limits come from Claude Code's status line. Connect sets claude-usage-bridge.exe as the status line in ~/.claude/settings.json.";
+                font-size: 13px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+
+            VerticalLayout {
+                spacing: 10px;
+                Bullet { text: "Reads files on this computer only. Nothing is sent anywhere, and your Claude login is never read."; }
+                Bullet { text: "settings.json is backed up first. A status line you already have keeps running."; }
+                Bullet { text: "Skip to go without limits: Models and Stats still work."; }
+            }
+        }
+    }
+
+    if root.error != "": Rectangle {
+        border-radius: 10px;
+        background: Theme.info-red-bg;
+        HorizontalLayout {
+            padding: 10px;
+            Text {
+                text: root.error;
+                font-size: 12px;
+                color: Theme.info-red-text;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        CheckBox {
+            label: "Launch at startup";
+            checked <=> root.launch;
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        Button {
+            width: 72px;
+            label: "Skip";
+            clicked => { root.skip(); }
+        }
+
+        Button {
+            width: 96px;
+            label: "Connect";
+            primary: true;
+            clicked => { root.connect(); }
+        }
+    }
+}

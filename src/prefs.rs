@@ -2,7 +2,7 @@
 //! change. UI thread only.
 
 use claude_usage::settings::{self, Settings};
-use claude_usage::startup;
+use claude_usage::startup::{self, RunEntry};
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -16,24 +16,22 @@ thread_local! {
     static PREFS: RefCell<Option<Prefs>> = const { RefCell::new(None) };
 }
 
-/// Reads `settings.json`. `demo`: defaults, never saved. Also returns
-/// whether the file existed.
-pub fn load(demo: bool) -> (Settings, bool) {
+/// Reads `settings.json` (defaults when it does not exist yet). `demo`:
+/// defaults, never saved.
+pub fn load(demo: bool) -> Settings {
     let path = if demo {
         None
     } else {
         claude_usage::app_dir().map(|d| d.join(settings::FILE_NAME))
     };
-    let loaded = path.as_deref().and_then(Settings::load);
-    let existed = loaded.is_some();
-    let settings = loaded.unwrap_or_default();
+    let settings = path.as_deref().and_then(Settings::load).unwrap_or_default();
     PREFS.with(|p| {
         *p.borrow_mut() = Some(Prefs {
             settings: settings.clone(),
             path,
         })
     });
-    (settings, existed)
+    settings
 }
 
 /// Whether choices are saved (not `--demo`).
@@ -41,28 +39,66 @@ pub fn persistent() -> bool {
     PREFS.with(|p| p.borrow().as_ref().is_some_and(|p| p.path.is_some()))
 }
 
-/// Changes the choices and saves them if anything changed.
-pub fn update(f: impl FnOnce(&mut Settings)) {
-    PREFS.with(|p| {
-        let mut p = p.borrow_mut();
-        let Some(p) = p.as_mut() else { return };
-        let before = p.settings.clone();
-        f(&mut p.settings);
-        if p.settings == before {
-            return;
-        }
-        if let Some(path) = &p.path {
-            // Not saved: the choice still applies until the widget closes.
-            let _ = p.settings.save(path);
-        }
-    });
+/// The choices now.
+pub fn get() -> Settings {
+    PREFS.with(|p| p.borrow().as_ref().map(|p| p.settings.clone()).unwrap_or_default())
 }
 
-/// Writes or removes the Run entry. Not in `--demo` or `--selftest`.
+/// Changes the choices and saves them if anything changed.
+pub fn update(f: impl FnOnce(&mut Settings)) {
+    // Not saved: the choice still applies until the widget closes.
+    let _ = change(f, true);
+}
+
+/// Like `update`, but tells whether the file was written; when it was not,
+/// nothing changes in memory either.
+pub fn try_update(f: impl FnOnce(&mut Settings)) -> std::io::Result<()> {
+    change(f, false)
+}
+
+fn change(f: impl FnOnce(&mut Settings), keep_unsaved: bool) -> std::io::Result<()> {
+    PREFS.with(|p| {
+        let mut p = p.borrow_mut();
+        let Some(p) = p.as_mut() else { return Ok(()) };
+        let mut next = p.settings.clone();
+        f(&mut next);
+        if next == p.settings {
+            return Ok(());
+        }
+        let saved = match &p.path {
+            Some(path) => next.save(path),
+            None => Ok(()),
+        };
+        if saved.is_ok() || keep_unsaved {
+            p.settings = next;
+        }
+        saved
+    })
+}
+
+/// The Run entry this process uses: the real one, or the test key named by
+/// `CLAUDE_USAGE_RUN_KEY`. A self-test never gets the real one.
+fn run_entry() -> Option<RunEntry> {
+    let entry = RunEntry::from_env();
+    if crate::selftest_active() && entry.key.eq_ignore_ascii_case(startup::RUN_KEY) {
+        return None;
+    }
+    Some(entry)
+}
+
+/// Writes or removes the Run entry. Not in `--demo`.
 pub fn apply_startup(enabled: bool) -> std::io::Result<()> {
-    if !persistent() || crate::selftest_active() {
+    if !persistent() {
         return Ok(());
     }
+    let Some(entry) = run_entry() else {
+        return Ok(());
+    };
     let exe = std::env::current_exe()?;
-    startup::set(enabled, &exe)
+    entry.set(enabled, &exe)
+}
+
+/// Whether the Run entry exists now.
+pub fn startup_registered() -> bool {
+    persistent() && run_entry().is_some_and(|e| e.current().is_some())
 }

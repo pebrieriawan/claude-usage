@@ -7,7 +7,7 @@
 
 import { Theme, Tween } from "theme.slint";
 
-export enum MenuAction { open-browser, toggle-view, toggle-models, toggle-pin, toggle-startup, close-to-tray, exit }
+export enum MenuAction { open-browser, toggle-view, toggle-models, toggle-pin, toggle-startup, toggle-connect, close-to-tray, exit }
 
 component MenuItem inherits Rectangle {
     in property <image> icon;
@@ -57,6 +57,8 @@ export component Menu inherits Rectangle {
     in property <bool> show-models;
     in property <bool> pinned;
     in property <bool> launch-at-startup;
+    // Claude Code's status line runs the bridge.
+    in property <bool> connected;
     in property <float> scale: 1;
     callback activated(MenuAction);
 
@@ -106,6 +108,12 @@ export component Menu inherits Rectangle {
             icon: root.launch-at-startup ? @image-url("../assets/power-off.svg") : @image-url("../assets/power.svg");
             label: root.launch-at-startup ? "Don't launch at startup" : "Launch at startup";
             clicked => { root.activated(MenuAction.toggle-startup); }
+        }
+        MenuItem {
+            scale: root.scale;
+            icon: root.connected ? @image-url("../assets/unlink.svg") : @image-url("../assets/link.svg");
+            label: root.connected ? "Disconnect Claude Code" : "Connect Claude Code";
+            clicked => { root.activated(MenuAction.toggle-connect); }
         }
 
         Rectangle {

@@ -27,9 +27,23 @@
 //!   (read only) for `SELFTEST_LIVE_SECS` seconds (default 60) while
 //!   Claude Code is used, and times every batch of new lines from the
 //!   file's write to the window.
+//! - `setup` (steps 22–28): first run on a made-up Claude folder
+//!   in `target/selftest/setup`: the Connect screen, Connect (backup,
+//!   chaining of an old status line, Run entry), the real bridge run the
+//!   way Claude Code runs the status line (cmd.exe and Git Bash),
+//!   Disconnect, Skip, and a second start of the exe from the Run entry's
+//!   command (single instance).
+//! - `boot` (step 29), run after `setup`: a start as after
+//!   signing in to Windows: no Connect screen, the data and the limits show,
+//!   the Run entry's path is written again.
+//!
+//! The Run entry is written only under `HKCU\Software\ClaudeUsageSelftest`
+//! (`CLAUDE_USAGE_RUN_KEY`), which every run deletes at its start and end.
+//! `setup` and `boot` also check that the real `~/.claude/settings.json`,
+//! the real app `settings.json` and the real Run entry did not change.
 //!
 //! Choices are saved in `target/selftest/appdir` (`CLAUDE_USAGE_DIR`); the
-//! Run entry in the registry is never touched. The data is the "Main"
+//! real Run entry in the registry is never touched. The data is the "Main"
 //! demo's (`--demo main`), except for `realtime` and `live`, whose app
 //! folders are `target/selftest/{realtime,live}/appdir`.
 
@@ -51,12 +65,14 @@ pub enum Mode {
     Cpu,
     Realtime,
     Live,
+    Setup,
+    Boot,
 }
 
 impl Mode {
     /// Runs on files through the watcher, not on the demo data.
     pub fn real_files(self) -> bool {
-        matches!(self, Mode::Realtime | Mode::Live)
+        matches!(self, Mode::Realtime | Mode::Live | Mode::Setup | Mode::Boot)
     }
 }
 
@@ -122,8 +138,14 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         Some("cpu") => Mode::Cpu,
         Some("realtime") => Mode::Realtime,
         Some("live") => Mode::Live,
+        Some("setup") => Mode::Setup,
+        Some("boot") => Mode::Boot,
         _ => return None,
     };
+    // The Run entry goes to the test key only, empty at the start.
+    std::env::set_var(startup::KEY_VAR, startup::TEST_KEY);
+    let _ = startup::delete_test_key(startup::TEST_KEY);
+    record_real_files();
     if mode.real_files() {
         prepare_files(mode)?;
         MODE.with(|m| m.set(Some(mode)));
@@ -139,6 +161,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         std::fs::create_dir_all(&app).ok()?;
         let s = Settings {
             launch_at_startup: false,
+            setup_done: true,
             ..Default::default()
         };
         s.save(&settings_path()).ok()?;
@@ -306,7 +329,15 @@ fn finish() {
         Mode::Cpu => "cpu",
         Mode::Realtime => "realtime",
         Mode::Live => "live",
+        Mode::Setup => "setup",
+        Mode::Boot => "boot",
     };
+    // Never leave a test Run entry behind.
+    let _ = startup::delete_test_key(startup::TEST_KEY);
+    if startup::key_exists(startup::TEST_KEY) {
+        begin(99, "Clean-up");
+        check(false, "the test registry key is still there");
+    }
     let mut out = format!("# Self-test: {name}\n\n");
     let mut all = true;
     STEPS.with(|s| {
@@ -419,6 +450,8 @@ pub fn start() {
         Mode::Cpu => cpu(),
         Mode::Realtime => realtime(),
         Mode::Live => live(),
+        Mode::Setup => setup(),
+        Mode::Boot => boot(),
     }
 }
 
@@ -759,6 +792,7 @@ fn cpu() {
 use crate::LimitData;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use claude_usage::collector::limits::{self, LimitsFile, WindowFile};
+use claude_usage::{setup as claude_setup, startup};
 
 /// Folder of a `realtime` or `live` run.
 fn files_dir(mode: Mode) -> PathBuf {
@@ -776,12 +810,16 @@ fn history_file() -> PathBuf {
 /// A fresh app folder; for `realtime` also a made-up Claude folder with a
 /// short history and a `limits.json`, as the bridge leaves it.
 fn prepare_files(mode: Mode) -> Option<()> {
+    if matches!(mode, Mode::Setup | Mode::Boot) {
+        return prepare_setup(mode);
+    }
     let base = files_dir(mode);
     let _ = std::fs::remove_dir_all(&base);
     let app = base.join("appdir");
     std::fs::create_dir_all(&app).ok()?;
     let s = Settings {
         launch_at_startup: false,
+        setup_done: true,
         ..Default::default()
     };
     s.save(&app.join(settings::FILE_NAME)).ok()?;
@@ -1232,6 +1270,487 @@ fn live() {
             note(format!("each (ms): {:?}", ms.iter().map(|m| m.round() as i64).collect::<Vec<_>>()));
             check(!ms.is_empty(), "no new lines: use Claude Code while it runs");
             check(max < 1000.0, "a batch took 1 s or more");
+            finish();
+        })
+        .play();
+}
+
+// --- Setup and startup ---------------------------------------------------
+
+/// The made-up Claude Code settings of `setup`: a status line of its own
+/// (to be chained), in Claude Code's own format.
+const CLAUDE_SETTINGS: &str = "{\n  \"cleanupPeriodDays\": 3650,\n  \"model\": \"opus\",\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"echo OLD-STATUS\",\n    \"padding\": 0\n  },\n  \"theme\": \"dark-ansi\"\n}\n";
+
+/// An app `settings.json` from an older version (no `setup_done`), left
+/// collapsed: the Connect screen must still show in the main window.
+const OLD_APP_SETTINGS: &str = "{\n  \"theme\": \"light\",\n  \"launch_at_startup\": true,\n  \"collapsed\": true\n}\n";
+
+/// The real files and Run entry, read (never written) at the start.
+#[derive(Clone, PartialEq, Debug, Default)]
+struct RealFiles {
+    claude_settings: Option<Vec<u8>>,
+    app_settings: Option<Vec<u8>>,
+    run_entry: Option<String>,
+}
+
+thread_local! {
+    static REAL: RefCell<RealFiles> = RefCell::new(RealFiles::default());
+    static STARTED: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+fn read_real() -> RealFiles {
+    let home = dirs::home_dir().unwrap_or_default();
+    let local = dirs::data_local_dir().unwrap_or_default();
+    RealFiles {
+        claude_settings: std::fs::read(home.join(".claude").join("settings.json")).ok(),
+        app_settings: std::fs::read(local.join("ClaudeUsage").join(settings::FILE_NAME)).ok(),
+        run_entry: startup::RunEntry {
+            key: startup::RUN_KEY.into(),
+            value: startup::VALUE_NAME.into(),
+        }
+        .current(),
+    }
+}
+
+fn record_real_files() {
+    STARTED.with(|s| s.set(Some(Instant::now())));
+    REAL.with(|r| *r.borrow_mut() = read_real());
+}
+
+/// The real files and Run entry are as they were at the start.
+fn check_real_untouched() {
+    let (before, now) = (REAL.with(|r| r.borrow().clone()), read_real());
+    check(before.claude_settings == now.claude_settings, "the real ~/.claude/settings.json changed");
+    check(before.app_settings == now.app_settings, "the real app settings.json changed");
+    check(before.run_entry == now.run_entry, "the real Run entry changed");
+    note(format!(
+        "real files unchanged: ~/.claude/settings.json ({} bytes), app settings.json ({} bytes), Run entry {}",
+        now.claude_settings.map_or(0, |b| b.len()),
+        now.app_settings.map_or(0, |b| b.len()),
+        if now.run_entry.is_some() { "present" } else { "absent" }
+    ));
+}
+
+fn setup_base() -> PathBuf {
+    dir().join("setup")
+}
+
+fn claude_file() -> PathBuf {
+    setup_base().join("claude").join("settings.json")
+}
+
+fn setup_app_dir() -> PathBuf {
+    setup_base().join("appdir")
+}
+
+fn app_settings() -> Settings {
+    Settings::load(&setup_app_dir().join(settings::FILE_NAME)).unwrap_or_default()
+}
+
+fn backups() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(setup_app_dir().join(claude_setup::BACKUP_DIR))
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn test_entry() -> startup::RunEntry {
+    startup::RunEntry::from_env()
+}
+
+fn this_exe() -> PathBuf {
+    std::env::current_exe().unwrap_or_default()
+}
+
+fn bridge_path() -> PathBuf {
+    claude_setup::bridge_next_to(&this_exe())
+}
+
+/// `setup`: fresh folders. `boot`: the folders `setup` left.
+fn prepare_setup(mode: Mode) -> Option<()> {
+    let base = setup_base();
+    let app = setup_app_dir();
+    if mode == Mode::Setup {
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&app).ok()?;
+        std::fs::write(app.join(settings::FILE_NAME), OLD_APP_SETTINGS).ok()?;
+        let claude = base.join("claude");
+        std::fs::create_dir_all(&claude).ok()?;
+        std::fs::write(claude.join("settings.json"), CLAUDE_SETTINGS).ok()?;
+        let now = Utc::now();
+        let text = usage_line("b1", "claude-opus-5-5", 90_000, now - chrono::Duration::hours(3));
+        let file = claude.join("projects").join("p1").join("s1.jsonl");
+        std::fs::create_dir_all(file.parent()?).ok()?;
+        std::fs::write(file, text).ok()?;
+    } else if !app.join(settings::FILE_NAME).exists() {
+        eprintln!("Run --selftest setup first.");
+        return None;
+    }
+    std::env::set_var("CLAUDE_USAGE_DIR", &app);
+    std::env::set_var("CLAUDE_CONFIG_DIR", base.join("claude"));
+    Some(())
+}
+
+/// Main window height, logical pixels.
+fn height() -> f32 {
+    let ui = ui();
+    let w = ui.window();
+    w.size().height as f32 / w.scale_factor()
+}
+
+// The Connect screen's last row (ui/connect.slint), from the bottom edge.
+fn row_y() -> f32 {
+    height() - 20.0 - 17.0
+}
+fn connect_button() -> (f32, f32) {
+    (380.0 - 20.0 - 48.0, row_y())
+}
+fn skip_button() -> (f32, f32) {
+    (380.0 - 20.0 - 96.0 - 8.0 - 36.0, row_y())
+}
+fn startup_box() -> (f32, f32) {
+    (20.0 + 8.0, row_y())
+}
+// ⋮ menu items (ui/menu.slint): 34 px rows from y = 56 + 7.
+const MENU_CONNECT: (f32, f32) = (256.0, 56.0 + 7.0 + 5.0 * 34.0 + 17.0);
+const MENU_TRAY: (f32, f32) = (256.0, 56.0 + 7.0 + 6.0 * 34.0 + 11.0 + 17.0);
+
+fn open_menu() {
+    click(ui().window(), MORE);
+}
+
+/// The status line JSON of Claude Code with these limits (session and week
+/// in %, both resetting later).
+fn status_json(session: f64, week: f64) -> String {
+    format!(
+        r#"{{"session_id":"selftest","model":{{"id":"claude-opus-5-5","display_name":"Opus 5.5"}},"rate_limits":{{"five_hour":{{"used_percentage":{session},"resets_at":{}}},"seven_day":{{"used_percentage":{week},"resets_at":{}}}}}}}"#,
+        from_now(2 * 3600),
+        from_now(3 * 86_400)
+    )
+}
+
+/// The shells Claude Code may run the status line in: cmd.exe, Git Bash,
+/// Windows PowerShell. Session/week sent through each: 33/52, 34/53, 35/54.
+fn shells() -> [(&'static str, PathBuf); 3] {
+    let sys = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_default().join("System32");
+    let git = std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_default();
+    [
+        ("cmd.exe", sys.join("cmd.exe")),
+        ("Git Bash", git.join("Git").join("bin").join("bash.exe")),
+        ("PowerShell", sys.join("WindowsPowerShell").join("v1.0").join("powershell.exe")),
+    ]
+}
+
+/// Runs the status line in shell `i` and checks its output.
+fn status_line_in(i: usize) {
+    let (name, path) = shells()[i].clone();
+    let (s, w) = (33.0 + i as f64, 52.0 + i as f64);
+    if !path.exists() {
+        check(false, format!("{name} not found at {}", path.display()));
+        return;
+    }
+    match run_status_line(&path, &status_line_command(), &status_json(s, w)) {
+        Some((out, took)) => {
+            note(format!("{name}: \"{}\" in {:.0} ms", out.trim_end(), ms(took)));
+            let want = format!("OLD-STATUS | Session {s}% · Week {w}%");
+            check(out == want, format!("{name} output {out:?}"));
+        }
+        None => check(false, format!("could not run the status line in {name}")),
+    }
+}
+
+fn shown_in(i: usize, t: Option<Duration>) {
+    shown(&format!("{} status line to window", shells()[i].0), t);
+    check(week().pct == 52 + i as i32, format!("week not {}%", 52 + i));
+}
+
+/// Runs the configured `statusLine.command` the way Claude Code (Node)
+/// would in that shell: the command as one argument, quoted as Node quotes
+/// it, the JSON on stdin. Returns stdout and the time taken.
+fn run_status_line(shell: &Path, command: &str, json: &str) -> Option<(String, Duration)> {
+    use claude_usage::statusline::{quote_arg, Shell};
+    use std::io::Write as _;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let name = shell.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let mut c = Command::new(shell);
+    match Shell::from_exe_name(&name) {
+        Shell::Bash => c.arg("-c").raw_arg(quote_arg(command)),
+        Shell::PowerShell => c.args(["-NoProfile", "-Command"]).raw_arg(quote_arg(command)),
+        Shell::Cmd => c.raw_arg(format!("/d /s /c \"{command}\"")),
+    };
+    mark();
+    let start = Instant::now();
+    let mut child = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(json.as_bytes()).ok()?;
+    let out = child.wait_with_output().ok()?;
+    Some((String::from_utf8_lossy(&out.stdout).to_string(), start.elapsed()))
+}
+
+fn status_line_command() -> String {
+    std::fs::read_to_string(claude_file())
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["statusLine"]["command"].as_str().map(String::from))
+        .unwrap_or_default()
+}
+
+fn original_line() -> serde_json::Value {
+    serde_json::from_str::<serde_json::Value>(CLAUDE_SETTINGS).unwrap()["statusLine"].clone()
+}
+
+/// The file after Connect: only `statusLine.command` differs, key order kept.
+fn check_connected_file() {
+    let text = std::fs::read_to_string(claude_file()).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    let keys: Vec<String> = v.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+    check(keys == ["cleanupPeriodDays", "model", "statusLine", "theme"], format!("key order {keys:?}"));
+    let want = claude_setup::bridge_command(&bridge_path());
+    check(v["statusLine"]["command"] == want.as_str(), format!("statusLine.command {}", v["statusLine"]["command"]));
+    check(v["statusLine"]["type"] == "command" && v["statusLine"]["padding"] == 0, "statusLine type/padding changed");
+    let expected = CLAUDE_SETTINGS.replace(
+        "\"echo OLD-STATUS\"",
+        &serde_json::to_string(&want).unwrap_or_default(),
+    );
+    check(text == expected, "the file differs elsewhere than statusLine.command");
+    note(format!("statusLine.command = {want}"));
+}
+
+fn setup() {
+    let s = Script::new()
+        // 22. First run: the Connect screen.
+        .then(1500, || {
+            begin(22, "First run: Connect screen");
+            let ui = ui();
+            check(ui.get_setup(), "no Connect screen");
+            check(ui.window().is_visible(), "main window not shown");
+            check(!pill::folded(), "started collapsed (settings said so, setup must win)");
+            check(!ui.get_connected(), "menu says connected");
+            check(test_entry().current().is_none(), "Run entry written before the setup");
+            check(
+                std::fs::read_to_string(claude_file()).ok().as_deref() == Some(CLAUDE_SETTINGS),
+                "Claude settings changed before Connect",
+            );
+            check(!app_settings().setup_done, "setup_done already set");
+            note(format!("window {:.0} px high", height()));
+            snap("22-connect-light", ui.window());
+            // No ⋮ here: the theme button sits where ⋮ would be.
+            click(ui.window(), MORE);
+        })
+        .then(800, || {
+            check(ui().global::<Theme>().get_dark(), "theme button did not switch to dark");
+            snap("22-connect-dark", ui().window());
+            click(ui().window(), MORE);
+        })
+        .then(800, || check(!ui().global::<Theme>().get_dark(), "theme not back to light"))
+        // 23. Connect.
+        .then(800, || {
+            begin(23, "Connect");
+            click(ui().window(), connect_button());
+        })
+        .then(400, || {
+            let ui = ui();
+            check(!ui.get_setup(), "still on the Connect screen");
+            check(ui.get_setup_error().is_empty(), format!("error: {}", ui.get_setup_error()));
+            check(ui.get_connected(), "menu does not say Disconnect");
+            check_connected_file();
+            let b = backups();
+            check(b.len() == 1, format!("{} backups", b.len()));
+            if let Some(f) = b.first() {
+                check(
+                    std::fs::read_to_string(f).ok().as_deref() == Some(CLAUDE_SETTINGS),
+                    "backup differs from the file before Connect",
+                );
+                note(format!("backup {}", f.file_name().unwrap_or_default().to_string_lossy()));
+            }
+            let s = app_settings();
+            check(s.setup_done, "setup_done not saved");
+            check(s.previous_status_line == Some(original_line()), "old status line not stored");
+            check(s.launch_at_startup && !s.collapsed, "launch/collapsed not saved");
+            let want = startup::command(&this_exe());
+            let got = test_entry().current();
+            check(got.as_deref() == Some(want.as_str()), format!("test Run entry {got:?}"));
+            note(format!("test Run entry (HKCU\\{}\\{}) = {want}", startup::TEST_KEY, startup::VALUE_NAME));
+            check(ui.get_tab() == Tab::Usage, "not on the Usage tab");
+            snap("23-connected", ui.window());
+        })
+        // 24. Claude Code runs the status line: cmd.exe, then Git Bash.
+        .then(300, || {
+            begin(24, "Status line: bridge + chained old line, three shells");
+            status_line_in(0);
+        })
+        .until(2000, || session().pct == 33, |t| shown_in(0, t))
+        .then(200, || status_line_in(1))
+        .until(2000, || session().pct == 34, |t| shown_in(1, t))
+        .then(200, || status_line_in(2))
+        .until(2000, || session().pct == 35, |t| {
+            shown_in(2, t);
+            snap("24-limits", ui().window());
+        })
+        // 25. Disconnect from the menu.
+        .then(300, || {
+            begin(25, "Disconnect from the menu");
+            click(ui().window(), MORE);
+        })
+        .then(400, || {
+            snap("25-menu-disconnect", ui().window());
+            click(ui().window(), MENU_CONNECT);
+        })
+        .then(500, || {
+            check(!ui().get_connected(), "menu still says Disconnect");
+            check(
+                std::fs::read_to_string(claude_file()).ok().as_deref() == Some(CLAUDE_SETTINGS),
+                "file not back to the original, byte for byte",
+            );
+            check(backups().len() == 2, format!("{} backups", backups().len()));
+            check(app_settings().previous_status_line.is_none(), "old line still stored");
+            check(test_entry().current().is_some(), "Disconnect removed the Run entry");
+            note("settings.json back to the original, byte for byte".into());
+        })
+        // 26. The screen again from the menu: Skip with the box off, then
+        // Connect with it on.
+        .then(300, || {
+            begin(26, "Connect screen from the menu: Skip, then Connect");
+            open_menu();
+        })
+        .then(400, || click(ui().window(), MENU_CONNECT))
+        .then(500, || {
+            let ui = ui();
+            check(ui.get_setup(), "menu did not open the Connect screen");
+            check(ui.get_setup_startup(), "box not checked (launch is on)");
+            click(ui.window(), startup_box());
+        })
+        .then(300, || {
+            check(!ui().get_setup_startup(), "box did not uncheck");
+            snap("26-box-off", ui().window());
+            click(ui().window(), skip_button());
+        })
+        .then(500, || {
+            let ui = ui();
+            check(!ui.get_setup(), "Skip did not close the screen");
+            check(
+                std::fs::read_to_string(claude_file()).ok().as_deref() == Some(CLAUDE_SETTINGS),
+                "Skip changed Claude's settings",
+            );
+            check(test_entry().current().is_none(), "Run entry still there with the box off");
+            check(!ui.get_launch_at_startup() && !app_settings().launch_at_startup, "launch still on");
+            check(backups().len() == 2, "Skip made a backup");
+            open_menu();
+        })
+        .then(400, || click(ui().window(), MENU_CONNECT))
+        .then(500, || {
+            check(!ui().get_setup_startup(), "box not unchecked (launch is off)");
+            click(ui().window(), startup_box());
+        })
+        .then(300, || click(ui().window(), connect_button()))
+        .then(500, || {
+            let ui = ui();
+            check(!ui.get_setup() && ui.get_connected(), "not connected again");
+            check_connected_file();
+            check(app_settings().previous_status_line == Some(original_line()), "old line not stored again");
+            check(test_entry().current().is_some() && ui.get_launch_at_startup(), "Run entry not back");
+            check(backups().len() == 3, format!("{} backups", backups().len()));
+        })
+        // 27. A second start, from the Run entry's command, while hidden.
+        .then(300, || {
+            begin(27, "Second start (Run entry's command) shows this widget");
+            open_menu();
+        })
+        .then(400, || click(ui().window(), MENU_TRAY))
+        .then(500, || {
+            check(!ui().window().is_visible(), "Close to tray did not hide the window");
+            let cmd = test_entry().current().unwrap_or_default();
+            // `"<exe>" --minimized`, as Windows runs it at sign-in.
+            let mut parts = cmd.splitn(3, '"');
+            let exe = parts.nth(1).unwrap_or_default().to_string();
+            let args: Vec<String> = parts.next().unwrap_or_default().split_whitespace().map(String::from).collect();
+            note(format!("started: {cmd}"));
+            mark();
+            match std::process::Command::new(&exe).args(&args).spawn() {
+                Ok(child) => SECOND.with(|s| *s.borrow_mut() = Some(child)),
+                Err(e) => check(false, format!("could not start {exe}: {e}")),
+            }
+        })
+        .until(5000, || ui().window().is_visible(), |t| {
+            match t {
+                Some(d) => note(format!("window shown {:.0} ms after the second start", ms(d))),
+                None => check(false, "the running widget did not show"),
+            }
+        })
+        .until(5000, second_exited, |t| {
+            let code = SECOND.with(|s| s.borrow_mut().as_mut().and_then(|c| c.try_wait().ok().flatten()));
+            match (t, code) {
+                (Some(d), Some(c)) => {
+                    note(format!("second process had ended {:.0} ms after the window showed, exit code {:?}", ms(d), c.code()));
+                    check(c.success(), "second process failed");
+                }
+                _ => {
+                    SECOND.with(|s| {
+                        if let Some(c) = s.borrow_mut().as_mut() {
+                            let _ = c.kill();
+                        }
+                    });
+                    check(false, "second process still running (killed)");
+                }
+            }
+            snap("27-shown", ui().window());
+        })
+        // 28. Nothing real was touched; the test key goes.
+        .then(300, || {
+            begin(28, "Real files untouched, test key removed");
+            check_real_untouched();
+            check(startup::delete_test_key(startup::TEST_KEY).is_ok(), "could not delete the test key");
+            check(!startup::key_exists(startup::TEST_KEY), "test key still there");
+            note(format!("HKCU\\{} deleted", startup::TEST_KEY));
+            finish();
+        });
+    s.play();
+}
+
+thread_local! {
+    static SECOND: RefCell<Option<std::process::Child>> = const { RefCell::new(None) };
+}
+
+fn second_exited() -> bool {
+    SECOND.with(|s| {
+        s.borrow_mut()
+            .as_mut()
+            .is_none_or(|c| matches!(c.try_wait(), Ok(Some(_))))
+    })
+}
+
+/// A start as after signing in, on the folders `setup` left.
+fn boot() {
+    Script::new()
+        .until(10_000, || !ui().get_loading(), |t| {
+            begin(29, "Start after sign-in");
+            check(t.is_some(), "history not loaded");
+            let since = STARTED.with(|s| s.get()).map(|s| s.elapsed());
+            note(format!(
+                "history loaded {:.0} ms after the process started",
+                since.map_or(0.0, ms)
+            ));
+        })
+        .then(300, || {
+            let ui = ui();
+            check(!ui.get_setup(), "Connect screen again");
+            check(ui.window().is_visible() && !pill::folded(), "window not shown");
+            check(ui.get_connected(), "not connected");
+            check(session().pct == 35 && week().pct == 54, format!("limits {}% / {}%", session().pct, week().pct));
+            check(has_model("Opus 5.5"), "history not shown");
+            let want = startup::command(&this_exe());
+            check(test_entry().current().as_deref() == Some(want.as_str()), "Run entry not written again");
+            note(format!("limits {}% / {}%, models {:?}, footer \"{}\"", session().pct, week().pct, names(), ui.get_last_updated()));
+            snap("29-boot", ui.window());
+            check_real_untouched();
             finish();
         })
         .play();

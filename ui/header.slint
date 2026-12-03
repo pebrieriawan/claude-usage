@@ -89,6 +89,8 @@ export component IconButton inherits Rectangle {
 
 export component Header inherits Rectangle {
     in property <bool> menu-open;
+    // No ⋮ on the Connect screen.
+    in property <bool> show-menu: true;
     // Pointer position in window coordinates.
     callback start-drag(length, length);
     callback toggle-theme();
@@ -152,7 +154,7 @@ export component Header inherits Rectangle {
                 clicked => { root.toggle-theme(); }
             }
 
-            IconButton {
+            if root.show-menu: IconButton {
                 icon: @image-url("../assets/kebab.svg");
                 active: root.menu-open;
                 clicked => { root.open-menu(); }
