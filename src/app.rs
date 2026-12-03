@@ -1,20 +1,57 @@
-//! Glue between the data layer and the window: loads the history on a
-//! background thread, keeps the range and model focus, and fills the
-//! Usage and Stats tabs from a `Snapshot`.
+//! Glue between the data layer and the window: takes the history and
+//! limits from the watcher thread, keeps the range and
+//! model focus, and fills the Usage and Stats tabs from a `Snapshot`.
+//!
+//! Live parts: new history lines and `limits.json` arrive as
+//! `watcher::Change`s; one single-shot timer wakes the window only when
+//! something on screen changes with time: the next countdown minute, the
+//! end of the green "… has reset" line, or midnight.
 
 use crate::{
     AppWindow, ChartData, ChartLineData, LimitData, ModelRowData, MonthData, StatsData, TickData,
 };
-use chrono::Local;
+use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
 use claude_usage::cache;
 use claude_usage::collector::limits::{self, Limits};
 use claude_usage::collector::{jsonl::JsonlReader, stats_cache};
 use claude_usage::colors::{Palette, ThemeColor};
 use claude_usage::store::{Range, UsageStore};
-use claude_usage::view::{self, Level};
+use claude_usage::view::{self, Level, ResetTracker, Resets};
+use claude_usage::watcher::Change;
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Instant, SystemTime};
+
+/// Alert level of the green "… has reset" line (1 yellow, 2 red).
+const LEVEL_RESET: i32 = 3;
+/// `cache.json` is saved at most this often while data comes in, and on exit.
+const CACHE_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// Longest sleep of the timer: wakes at least hourly, so a missed midnight
+/// (computer asleep) is caught up.
+const MAX_SLEEP_MS: i64 = 3_600_000;
+
+/// Counters for the self-test.
+#[derive(Debug, Clone, Default)]
+pub struct Probe {
+    /// Changes from the watcher that altered what is shown.
+    pub updates: u32,
+    /// Timer wakes.
+    pub wakes: u32,
+    /// For each batch of new lines: time from the file's last write to the
+    /// window having it (self-test runs only).
+    pub latencies: Vec<std::time::Duration>,
+    /// When the last such change was shown.
+    pub last_apply: Option<Instant>,
+}
+
+/// `cache.json` while the widget runs.
+struct CacheSaver {
+    path: PathBuf,
+    dirty: bool,
+    saved_at: Instant,
+}
 
 /// What the window shows and the choices that shape it.
 pub struct App {
@@ -25,12 +62,39 @@ pub struct App {
     range: Range,
     /// Focused model, as an index into the current snapshot's models.
     focus: Option<usize>,
+    /// Newest line of the history, for the footer.
+    last_event: Option<DateTime<Local>>,
+    /// Day the shown snapshot was made on; a new day makes a new one.
+    day: NaiveDate,
+    resets: ResetTracker,
+    /// Green "… has reset" line: which limits, shown until when.
+    reset_info: Option<(Resets, DateTime<Local>)>,
+    /// Wakes the window when the screen changes with time.
+    timer: slint::Timer,
+    /// `None` for `--demo`: nothing saved.
+    cache: Option<CacheSaver>,
+    pub probe: Probe,
 }
 
 impl App {
-    /// Sets up the window's callbacks. Data arrives with `set_store`.
-    pub fn new(ui: &AppWindow, limits: Option<Limits>, range: Range) -> Rc<RefCell<App>> {
+    /// Sets up the window's callbacks. Data arrives with `set_store` or
+    /// `apply`. `save_cache`: keep `cache.json` up to date (not for demos).
+    pub fn new(
+        ui: &AppWindow,
+        limits: Option<Limits>,
+        range: Range,
+        save_cache: bool,
+    ) -> Rc<RefCell<App>> {
         ui.set_range_label(range.label().into());
+        let now = Local::now();
+        let cache = save_cache
+            .then(claude_usage::app_dir)
+            .flatten()
+            .map(|d| CacheSaver {
+                path: d.join(cache::FILE_NAME),
+                dirty: false,
+                saved_at: Instant::now(),
+            });
         let app = Rc::new(RefCell::new(App {
             ui: ui.as_weak(),
             store: None,
@@ -38,6 +102,13 @@ impl App {
             limits,
             range,
             focus: None,
+            last_event: None,
+            day: now.date_naive(),
+            resets: ResetTracker::new(limits.as_ref(), now),
+            reset_info: None,
+            timer: slint::Timer::default(),
+            cache,
+            probe: Probe::default(),
         }));
 
         let a = app.clone();
@@ -57,8 +128,114 @@ impl App {
             app.refresh(true);
         });
 
-        app.borrow().show_limits();
+        app.borrow_mut().show_limits();
         app
+    }
+
+    /// Takes a change from the watcher thread.
+    pub fn apply(&mut self, change: Change) {
+        match change {
+            Change::Limits(l) => {
+                if l != self.limits {
+                    self.limits = l;
+                    self.probe.updates += 1;
+                    self.probe.last_apply = Some(Instant::now());
+                    self.show_limits();
+                }
+            }
+            Change::Store(store) => self.set_store(store),
+            Change::Events { events, written } => {
+                let Some(store) = self.store.as_mut() else {
+                    return;
+                };
+                if !store.add(events) {
+                    return;
+                }
+                // A new model takes the next colour; the others keep theirs.
+                self.palette = Palette::new(store.model_ids());
+                if let Some(c) = &mut self.cache {
+                    c.dirty = true;
+                }
+                // New data does not replay the charts.
+                self.refresh(false);
+                self.probe.updates += 1;
+                self.probe.last_apply = Some(Instant::now());
+                // Only the self-test reads them; kept out of normal runs.
+                if crate::selftest_active() {
+                    if let Some(d) = written.and_then(|w| SystemTime::now().duration_since(w).ok())
+                    {
+                        self.probe.latencies.push(d);
+                    }
+                }
+                self.save_cache_if_due();
+            }
+        }
+    }
+
+    /// Saves `cache.json` in the background if new data came in and the
+    /// last save is `CACHE_EVERY` ago.
+    fn save_cache_if_due(&mut self) {
+        let (Some(c), Some(store)) = (&mut self.cache, &self.store) else {
+            return;
+        };
+        if !c.dirty || c.saved_at.elapsed() < CACHE_EVERY {
+            return;
+        }
+        c.dirty = false;
+        c.saved_at = Instant::now();
+        let (path, days) = (c.path.clone(), store.days().clone());
+        std::thread::spawn(move || {
+            let _ = cache::save(&path, &days);
+        });
+    }
+
+    /// Saves `cache.json` now if new data came in (on exit).
+    pub fn save_cache(&mut self) {
+        let (Some(c), Some(store)) = (&mut self.cache, &self.store) else {
+            return;
+        };
+        if c.dirty {
+            c.dirty = false;
+            let _ = cache::save(&c.path, store.days());
+        }
+    }
+
+    /// The timer went off: a countdown minute passed, the reset line ends,
+    /// or a new day began.
+    fn wake(&mut self) {
+        self.probe.wakes += 1;
+        if Local::now().date_naive() != self.day && self.store.is_some() {
+            // Today, the 7/30-day ranges, streaks and the heatmap move on.
+            self.refresh(false);
+        }
+        self.show_limits();
+    }
+
+    /// Starts the timer for the next change on screen.
+    fn schedule(&mut self, now: DateTime<Local>) {
+        let mut next = view::next_countdown_change(self.limits.as_ref(), now);
+        let mut sooner = |d: Duration| next = Some(next.map_or(d, |n| n.min(d)));
+        if let Some((_, until)) = self.reset_info {
+            sooner(until - now);
+        }
+        if self.store.is_some() {
+            let midnight = (now.date_naive() + Duration::days(1)).and_hms_opt(0, 0, 0);
+            if let Some(t) = midnight.and_then(|m| Local.from_local_datetime(&m).earliest()) {
+                sooner(t - now);
+            }
+        }
+        let Some(next) = next else {
+            self.timer.stop();
+            return;
+        };
+        let ms = next.num_milliseconds().clamp(1, MAX_SLEEP_MS) as u64;
+        self.timer.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(ms),
+            || {
+                with_app(App::wake);
+            },
+        );
     }
 
     /// Takes the loaded history and shows it.
@@ -81,6 +258,8 @@ impl App {
         let Some(store) = &self.store else { return };
         let now = Local::now();
         let snapshot = store.snapshot(self.limits, self.range, now);
+        self.day = now.date_naive();
+        self.last_event = snapshot.last_event;
         if self.focus.is_some_and(|f| f >= snapshot.models.len()) {
             self.focus = None;
         }
@@ -179,29 +358,60 @@ impl App {
             tokens: model(st.tokens.into_iter().map(SharedString::from).collect()),
         });
         ui.set_loading(false);
+        self.show_footer(&ui);
         if replay {
             ui.invoke_replay();
         }
+        // Midnight is a wake time once there is history.
+        self.schedule(now);
     }
 
-    /// Limits, warning line and footer time.
-    fn show_limits(&self) {
+    /// Limits, warning or reset line, footer time; then the timer.
+    fn show_limits(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let now = Local::now();
+        let resets = self.resets.update(self.limits.as_ref(), now);
+        if resets.any() {
+            let shown = self
+                .reset_info
+                .filter(|(_, until)| now < *until)
+                .map(|(r, _)| r)
+                .unwrap_or_default();
+            let until = now + Duration::seconds(view::RESET_INFO_SECS);
+            self.reset_info = Some((shown.or(resets), until));
+        }
+        if self.reset_info.is_some_and(|(_, until)| now >= until) {
+            self.reset_info = None;
+        }
+
         let (session, week) = view::limits(self.limits.as_ref(), now);
         ui.set_session(limit_data(&session));
         ui.set_week(limit_data(&week));
         crate::pill::update(&ui);
-        match view::alert(session.pct, week.pct) {
-            Some(a) => {
+        // A warning wins over the green reset line.
+        let reset = self.reset_info.and_then(|(r, _)| view::reset_text(r));
+        match (view::alert(session.pct, week.pct), reset) {
+            (Some(a), _) => {
                 ui.set_alert_level(level(a.level));
                 ui.set_alert_text(a.text.into());
             }
-            None => ui.set_alert_level(0),
+            (None, Some(text)) => {
+                ui.set_alert_level(LEVEL_RESET);
+                ui.set_alert_text(text.into());
+            }
+            (None, None) => ui.set_alert_level(0),
         }
+        self.show_footer(&ui);
+        self.schedule(now);
+    }
+
+    /// "Last updated": the newer of the bridge's last limits and the newest
+    /// history line.
+    fn show_footer(&self, ui: &AppWindow) {
+        let newest = self.limits.map(|l| l.updated_at).max(self.last_event);
         ui.set_last_updated(
-            self.limits
-                .map(|l| l.updated_at.format("%-I:%M %p").to_string())
+            newest
+                .map(|t| t.format("%-I:%M %p").to_string())
                 .unwrap_or_default()
                 .into(),
         );
@@ -218,24 +428,25 @@ pub fn install(app: Rc<RefCell<App>>) {
 }
 
 /// Runs `f` on the app state, for work handed back to the UI thread.
-pub fn with_app(f: impl FnOnce(&mut App)) {
-    let app = APP.with(|a| a.borrow().clone());
-    if let Some(app) = app {
-        f(&mut app.borrow_mut());
-    }
+/// Skipped if the state is in use (a nested call).
+pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    let app = APP.with(|a| a.borrow().clone())?;
+    let mut app = app.try_borrow_mut().ok()?;
+    Some(f(&mut app))
 }
 
-/// Reads `cache.json`, the JSONL history and old days from Claude Code's
+/// Reads `cache.json`, the JSONL history (with `reader`, which remembers
+/// how far each file was read) and old days from Claude Code's
 /// `stats-cache.json`, and saves the merged summary back to `cache.json`.
 /// Slow with a large history: call it off the UI thread.
-pub fn load_store() -> UsageStore {
+pub fn load_store(reader: &mut JsonlReader) -> UsageStore {
     let mut store = UsageStore::new();
     let cache_path = claude_usage::app_dir().map(|d| d.join(cache::FILE_NAME));
     if let Some(days) = cache_path.as_deref().and_then(cache::load) {
         store.set_archive(days);
     }
     if let Some(root) = claude_usage::projects_dir() {
-        store.add(JsonlReader::new().scan_dir(&root));
+        store.add(reader.scan_dir(&root));
     }
     if let Some(dir) = claude_usage::claude_dir() {
         store.import_missing(stats_cache::load(&dir.join(stats_cache::FILE_NAME)));

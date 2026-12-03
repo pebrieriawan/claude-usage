@@ -13,6 +13,7 @@ pub mod startup;
 pub mod statusline;
 pub mod store;
 pub mod view;
+pub mod watcher;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

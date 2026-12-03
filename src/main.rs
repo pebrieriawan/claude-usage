@@ -20,6 +20,7 @@ use claude_usage::collector::{jsonl::JsonlReader, limits, stats_cache};
 use claude_usage::format;
 use claude_usage::settings::{LimitView, Position, TabChoice, ThemeMode};
 use claude_usage::store::{Range, UsageStore};
+use claude_usage::watcher;
 use slint::ComponentHandle;
 use std::time::Instant;
 
@@ -60,11 +61,17 @@ fn main() {
         }
         #[cfg(feature = "selftest")]
         Some("--selftest") => {
-            // The "Main" demo's data, choices saved to a test folder.
-            if selftest::prepare(args.get(1).map(String::as_str)).is_none() {
+            // The "Main" demo's data, or files watched for real;
+            // choices saved to a test folder.
+            let Some(mode) = selftest::prepare(args.get(1).map(String::as_str)) else {
                 std::process::exit(2);
-            }
-            let opened = run_window(demo::parse("main"));
+            };
+            let demo = if mode.real_files() {
+                None
+            } else {
+                demo::parse("main")
+            };
+            let opened = run_window(demo);
             std::process::exit(selftest::exit_code(opened.is_ok()));
         }
         _ => {
@@ -116,9 +123,8 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         let _ = prefs::apply_startup(true);
     }
 
-    // Limits and the footer time come from the bridge's limits.json;
-    // live updates arrive with the file watcher later.
-    // `demo` is used up below.
+    // Limits and the footer time come from the bridge's limits.json,
+    // kept current by the file watcher. `demo` is used up below.
     let demo_folded = demo
         .as_ref()
         .filter(|_| !selftest_active())
@@ -129,7 +135,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
             set_dark(&ui, d.dark);
             ui.set_tab(if d.stats { Tab::Stats } else { Tab::Usage });
             ui.set_show_models(!d.models_hidden);
-            let state = app::App::new(&ui, d.limits, settings.range);
+            let state = app::App::new(&ui, d.limits, settings.range, false);
             state.borrow_mut().set_store(d.store);
             if d.focus.is_some() {
                 state.borrow_mut().set_focus(d.focus);
@@ -140,15 +146,26 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
             state
         }
         None => {
-            let state = app::App::new(&ui, app::load_limits(), settings.range);
-            // The history can be large: read it off the UI thread.
+            let state = app::App::new(&ui, app::load_limits(), settings.range, true);
+            // The watcher thread reads the history (it can be large: off
+            // the UI thread), then brings every new line and every
+            // new limits.json.
             let weak = ui.as_weak();
-            std::thread::spawn(move || {
-                let store = app::load_store();
+            let send = move |change: watcher::Change| {
                 let _ = weak.upgrade_in_event_loop(move |_| {
-                    app::with_app(|a| a.set_store(store));
+                    app::with_app(|a| a.apply(change));
                 });
-            });
+            };
+            let watching = watcher::Sources::from_env()
+                .map(|sources| watcher::spawn(sources, app::load_store, send.clone()).is_ok())
+                .unwrap_or(false);
+            if !watching {
+                // No live updates, but still the data as it is now.
+                std::thread::spawn(move || {
+                    let store = app::load_store(&mut JsonlReader::new());
+                    send(watcher::Change::Store(store));
+                });
+            }
             state
         }
     };
@@ -312,6 +329,7 @@ pub(crate) fn exit() {
     if let Some(ui) = ui() {
         save_position(&ui);
     }
+    app::with_app(app::App::save_cache);
     pill::save_pill_position();
     let _ = slint::quit_event_loop();
 }

@@ -50,13 +50,28 @@ impl LimitView {
 pub const WAITING: &str = "Waiting for Claude Code…";
 pub const NOT_STARTED: &str = "Not started yet";
 
+/// Milliseconds until `resets_at`, rounded up: a timer that wakes a few
+/// microseconds early still sees time left, not 0.
+fn ms_left(resets_at: DateTime<Local>, now: DateTime<Local>) -> i64 {
+    let us = (resets_at - now)
+        .num_microseconds()
+        .unwrap_or(i64::MAX - 999);
+    (us + 999).div_euclid(1000)
+}
+
+/// Whole seconds until `resets_at`, rounded up: the last second before a
+/// reset still reads "1m", never "0m".
+fn secs_left(resets_at: DateTime<Local>, now: DateTime<Local>) -> i64 {
+    (ms_left(resets_at, now) + 999).div_euclid(1000)
+}
+
 fn limit_view(w: Option<Window>, now: DateTime<Local>) -> LimitView {
     match w {
         Some(w) if !w.is_expired(now) => LimitView {
             pct: format::percent(w.used_pct),
             sub: format!(
                 "Resets in {}",
-                format::countdown((w.resets_at - now).num_seconds())
+                format::countdown(secs_left(w.resets_at, now))
             ),
         },
         // Reset and no newer data yet, or the window is missing.
@@ -78,6 +93,93 @@ pub fn limits(limits: Option<&Limits>, now: DateTime<Local>) -> (LimitView, Limi
             };
             (waiting.clone(), waiting)
         }
+    }
+}
+
+/// Time until a countdown text ("Resets in 12m") next changes, or `None`
+/// when no limit is counting down. The text shows whole minutes rounded
+/// up, so it changes exactly when the time left reaches a whole minute; a
+/// window's last change is its reset ("Not started yet"). Waking only then
+/// replaces a 1-second timer: one wake per minute at most.
+pub fn next_countdown_change(limits: Option<&Limits>, now: DateTime<Local>) -> Option<Duration> {
+    let l = limits?;
+    [l.five_hour, l.seven_day]
+        .into_iter()
+        .flatten()
+        .filter(|w| !w.is_expired(now))
+        .map(|w| {
+            let left = ms_left(w.resets_at, now).max(1);
+            let mins = (left + 59_999) / 60_000;
+            Duration::milliseconds(left - (mins - 1) * 60_000)
+        })
+        .min()
+}
+
+/// Limits that have just reset.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Resets {
+    pub session: bool,
+    pub week: bool,
+}
+
+impl Resets {
+    pub fn any(self) -> bool {
+        self.session || self.week
+    }
+
+    pub fn or(self, o: Resets) -> Resets {
+        Resets {
+            session: self.session || o.session,
+            week: self.week || o.week,
+        }
+    }
+}
+
+/// Notices when a limit resets: a window that was counting down has
+/// reached its `resets_at`. Seen by the countdown timer at that moment, or
+/// with the next data when the computer was asleep. A window that is
+/// already over when the widget starts is not a reset it saw.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ResetTracker {
+    session: Option<DateTime<Local>>,
+    week: Option<DateTime<Local>>,
+}
+
+impl ResetTracker {
+    pub fn new(limits: Option<&Limits>, now: DateTime<Local>) -> Self {
+        let mut t = Self::default();
+        t.update(limits, now);
+        t
+    }
+
+    /// Takes the current limits; returns which windows have reset since
+    /// the last call.
+    pub fn update(&mut self, limits: Option<&Limits>, now: DateTime<Local>) -> Resets {
+        let active = |w: Option<Window>| w.filter(|w| !w.is_expired(now)).map(|w| w.resets_at);
+        let (session, week) = limits
+            .map(|l| (active(l.five_hour), active(l.seven_day)))
+            .unwrap_or_default();
+        let ended = |prev: Option<DateTime<Local>>| prev.is_some_and(|t| now >= t);
+        let resets = Resets {
+            session: ended(self.session),
+            week: ended(self.week),
+        };
+        self.session = session;
+        self.week = week;
+        resets
+    }
+}
+
+/// How long the green "… has reset" line stays.
+pub const RESET_INFO_SECS: i64 = 8;
+
+/// Text of the green line after a reset.
+pub fn reset_text(r: Resets) -> Option<&'static str> {
+    match (r.session, r.week) {
+        (true, true) => Some("Session & weekly limits have reset"),
+        (true, false) => Some("Session limit has reset"),
+        (false, true) => Some("Weekly limit has reset"),
+        (false, false) => None,
     }
 }
 
@@ -454,6 +556,124 @@ mod tests {
 
         let (s, w) = limits(None, now());
         assert_eq!((s.sub.as_str(), w.sub.as_str()), (WAITING, WAITING));
+    }
+
+    #[test]
+    fn countdown_rounds_up_to_the_reset() {
+        let ms = |ms: i64| Limits {
+            five_hour: Some(Window {
+                used_pct: 10.0,
+                resets_at: now() + Duration::milliseconds(ms),
+            }),
+            seven_day: None,
+            updated_at: now(),
+        };
+        let sub = |l: &Limits| limits(Some(l), now()).0.sub;
+        assert_eq!(sub(&ms(61_000)), "Resets in 2m");
+        assert_eq!(sub(&ms(60_001)), "Resets in 2m");
+        assert_eq!(sub(&ms(60_000)), "Resets in 1m");
+        // Last moments before the reset: never "0m".
+        assert_eq!(sub(&ms(400)), "Resets in 1m");
+        let us = |us: i64| Limits {
+            five_hour: Some(Window {
+                used_pct: 10.0,
+                resets_at: now() + Duration::microseconds(us),
+            }),
+            seven_day: None,
+            updated_at: now(),
+        };
+        // A timer that wakes 0.5 ms early: still "1m", and it wakes again
+        // in 1 ms, not a minute later.
+        assert_eq!(sub(&us(500)), "Resets in 1m");
+        assert_eq!(
+            next_countdown_change(Some(&us(500)), now()).map(|d| d.num_milliseconds()),
+            Some(1)
+        );
+        assert_eq!(sub(&ms(0)), NOT_STARTED);
+    }
+
+    #[test]
+    fn next_countdown_change_is_the_next_whole_minute() {
+        let at = |s: i64, w: i64| Limits {
+            five_hour: Some(Window {
+                used_pct: 10.0,
+                resets_at: now() + Duration::milliseconds(s),
+            }),
+            seven_day: Some(Window {
+                used_pct: 10.0,
+                resets_at: now() + Duration::milliseconds(w),
+            }),
+            updated_at: now(),
+        };
+        let next = |l: &Limits| next_countdown_change(Some(l), now()).map(|d| d.num_milliseconds());
+        // 2m 1.5s left: "3m" until 2m 0s, then "2m".
+        assert_eq!(next(&at(121_500, 7 * 86_400_000)), Some(1_500));
+        // The sooner of the two windows.
+        assert_eq!(next(&at(7_200_000, 3_000)), Some(3_000));
+        // On a whole minute: the text just changed, next change in 60 s.
+        assert_eq!(next(&at(120_000, 7_200_000)), Some(60_000));
+        // Both over: nothing counts down.
+        assert_eq!(next(&at(-1, 0)), None);
+        assert_eq!(next_countdown_change(None, now()), None);
+
+        // Waking at the given time changes the text.
+        let l = at(121_500, 7 * 86_400_000);
+        let wake = now() + Duration::milliseconds(1_500);
+        assert_eq!(limits(Some(&l), now()).0.sub, "Resets in 3m");
+        assert_eq!(limits(Some(&l), wake).0.sub, "Resets in 2m");
+    }
+
+    #[test]
+    fn resets_are_seen_once() {
+        let l = |s: i64, w: i64| Limits {
+            five_hour: window(30.0, s),
+            seven_day: window(45.0, w),
+            updated_at: now(),
+        };
+        let later = |secs: i64| now() + Duration::seconds(secs);
+        let none = Resets::default();
+        let session = Resets {
+            session: true,
+            week: false,
+        };
+
+        // Already over at start: not a reset the widget saw.
+        let mut t = ResetTracker::new(Some(&l(-10, 3600)), now());
+        assert_eq!(t.update(Some(&l(-10, 3600)), later(5)), none);
+
+        // Counting down, then the time is reached: once.
+        let data = l(3, 3600);
+        let mut t = ResetTracker::new(Some(&data), now());
+        assert_eq!(t.update(Some(&data), later(2)), none);
+        assert_eq!(t.update(Some(&data), later(3)), session);
+        assert_eq!(t.update(Some(&data), later(4)), none);
+        // New data with the next window: not a second reset.
+        assert_eq!(t.update(Some(&l(5 * 3600, 3600)), later(10)), none);
+
+        // Asleep through the reset, then new data with the next window.
+        let mut t = ResetTracker::new(Some(&l(3, 3600)), now());
+        assert_eq!(t.update(Some(&l(5 * 3600, 3600)), later(600)), session);
+
+        // The week resets while the data stays the same; both at once.
+        let mut t = ResetTracker::new(Some(&l(3, 3)), now());
+        let both = t.update(Some(&l(3, 3)), later(3));
+        assert_eq!(reset_text(both), Some("Session & weekly limits have reset"));
+        assert_eq!(reset_text(session), Some("Session limit has reset"));
+        assert_eq!(
+            reset_text(Resets {
+                session: false,
+                week: true
+            }),
+            Some("Weekly limit has reset")
+        );
+        assert_eq!(reset_text(none), None);
+
+        // The resets_at moves a little before the end: no reset.
+        let mut t = ResetTracker::new(Some(&l(3600, 7200)), now());
+        assert_eq!(t.update(Some(&l(3590, 7200)), later(1)), none);
+        // Waiting for data: nothing.
+        let mut t = ResetTracker::new(None, now());
+        assert_eq!(t.update(None, later(10)), none);
     }
 
     #[test]

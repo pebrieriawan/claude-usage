@@ -154,7 +154,7 @@ export component AppWindow inherits Window {
     // Ring (false) or bar (true) view, switched from the menu.
     in property <bool> bar-view;
     in property <bool> show-models: true;
-    // 0 none, 1 yellow, 2 red.
+    // 0 none, 1 yellow, 2 red (warnings), 3 green (a limit has reset).
     in property <int> alert-level;
     in property <string> alert-text;
     in property <[ModelRowData]> models;

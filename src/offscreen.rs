@@ -126,7 +126,7 @@ fn offscreen() {
 
     // Data of the "Main" demo: session 10 %, week 98 %.
     let d = demo::parse("main").unwrap();
-    let state = app::App::new(&ui, d.limits, Default::default());
+    let state = app::App::new(&ui, d.limits, Default::default(), false);
     state.borrow_mut().set_store(d.store);
     pill.set_session(ui.get_session());
     pill.set_week(ui.get_week());

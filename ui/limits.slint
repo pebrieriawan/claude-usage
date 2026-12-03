@@ -253,16 +253,19 @@ export component BarView inherits Rectangle {
     }
 }
 
-// Warning line: level 1 yellow, 2 red.
+// Info line under Models: warning, level 1 yellow, 2 red;
+// or level 3, the green line after a reset.
 export component AlertLine inherits Rectangle {
     in property <int> level;
     in property <string> text;
 
-    property <color> fg: root.level >= 2 ? Theme.info-red-text : Theme.info-yellow-text;
+    property <color> fg: root.level == 3 ? Theme.info-green-text
+        : root.level == 2 ? Theme.info-red-text : Theme.info-yellow-text;
 
     height: 36px;
     border-radius: 10px;
-    background: root.level >= 2 ? Theme.info-red-bg : Theme.info-yellow-bg;
+    background: root.level == 3 ? Theme.info-green-bg
+        : root.level == 2 ? Theme.info-red-bg : Theme.info-yellow-bg;
 
     HorizontalLayout {
         padding-left: 12px;
@@ -272,7 +275,7 @@ export component AlertLine inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Image {
-                source: @image-url("../assets/alert.svg");
+                source: root.level == 3 ? @image-url("../assets/check-circle.svg") : @image-url("../assets/alert.svg");
                 width: 14px;
                 height: 14px;
                 colorize: root.fg;
