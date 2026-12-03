@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Windows desktop widget for Claude usage limits and token stats"
 publish = false
+default-run = "claude-usage"
 
 # Widget: src/main.rs (claude-usage.exe).
 # Status line bridge: a separate console exe, run by Claude Code.
@@ -18,7 +19,7 @@ dirs = "7.0.0"
 raw-window-handle = "0.6.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-slint = { version = "1.19.1", features = ["raw-window-handle-06"] }
+slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "accessibility", "compat-1-2", "raw-window-handle-06"] }
 windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Console", "Win32_UI_HiDpi", "Win32_Graphics_Gdi"] }
 
 [profile.release]
