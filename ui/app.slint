@@ -1,0 +1,171 @@
+// Main window. Usage and Stats content arrive later.
+
+import { Theme } from "theme.slint";
+import { Header } from "header.slint";
+
+export { Theme }
+
+export enum Tab { usage, stats }
+
+component TabButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    border-radius: 8px;
+    background: active ? Theme.tab-active : transparent;
+    border-width: active ? 1px : 0px;
+    border-color: Theme.tab-active-border;
+    drop-shadow-blur: active && !Theme.dark ? 2px : 0px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: #0000000f;
+
+    Text {
+        text: root.label;
+        font-size: 13px;
+        font-weight: root.active ? 600 : 500;
+        color: root.active ? Theme.text : Theme.text-secondary;
+    }
+
+    TouchArea {
+        mouse-cursor: root.active ? default : pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Segmented control: "Usage" | "Stats".
+component Tabs inherits Rectangle {
+    in-out property <Tab> current;
+
+    height: 34px;
+    border-radius: 10px;
+    background: Theme.tab-track;
+
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 3px;
+
+        TabButton {
+            label: "Usage";
+            active: root.current == Tab.usage;
+            clicked => { root.current = Tab.usage; }
+        }
+
+        TabButton {
+            label: "Stats";
+            active: root.current == Tab.stats;
+            clicked => { root.current = Tab.stats; }
+        }
+    }
+}
+
+// Stand-in for the tab body for now.
+component Placeholder inherits Rectangle {
+    in property <string> label;
+
+    height: 220px;
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    Text {
+        text: root.label;
+        font-size: 13px;
+        color: Theme.text-secondary;
+    }
+}
+
+// Footer: plan label left, "Last updated h:mm AM/PM" right.
+component Footer inherits VerticalLayout {
+    in property <string> plan;
+    in property <string> last-updated;
+
+    spacing: 0px;
+
+    Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        padding-top: 13px;
+        padding-bottom: 16px;
+
+        Text {
+            text: root.plan;
+            font-size: 13px;
+            color: Theme.text-secondary;
+            horizontal-stretch: 1;
+        }
+
+        Text {
+            text: root.last-updated == "" ? "" : "Last updated " + root.last-updated;
+            font-size: 13px;
+            color: Theme.text-secondary;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    in property <string> plan: "Pro plan";
+    in property <string> last-updated;
+    in-out property <Tab> tab: Tab.usage;
+
+    callback start-drag(length, length);
+    callback theme-changed(bool);
+    callback open-menu();
+
+    title: "Claude Usage";
+    icon: @image-url("../assets/logo.svg");
+    no-frame: true;
+    always-on-top: true;
+    // Transparent so the rounded corners of the panel below show through.
+    background: transparent;
+    default-font-family: Theme.font;
+    width: 380px;
+    height: layout.preferred-height;
+
+    Rectangle {
+        border-radius: Theme.radius-window;
+        background: Theme.window-bg;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        layout := VerticalLayout {
+            padding-left: Theme.pad;
+            padding-right: Theme.pad;
+            padding-top: 16px;
+            spacing: 0px;
+
+            Header {
+                start-drag(x, y) => { root.start-drag(x, y); }
+                toggle-theme => {
+                    Theme.dark = !Theme.dark;
+                    root.theme-changed(Theme.dark);
+                }
+                open-menu => { root.open-menu(); }
+            }
+
+            Rectangle { height: 12px; }
+
+            Tabs {
+                current <=> root.tab;
+            }
+
+            Rectangle { height: 20px; }
+
+            if root.tab == Tab.usage: Placeholder { label: "Usage"; }
+            if root.tab == Tab.stats: Placeholder { label: "Stats"; }
+
+            Rectangle { height: 18px; }
+
+            Footer {
+                plan: root.plan;
+                last-updated: root.last-updated;
+            }
+        }
+    }
+}

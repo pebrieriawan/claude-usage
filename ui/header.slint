@@ -1,0 +1,97 @@
+// Header: logo, title, theme button, ⋮ menu button.
+// The empty part of the header drags the window.
+
+import { Theme } from "theme.slint";
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> tooltip;
+    callback clicked();
+
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: area.has-hover ? Theme.hover : transparent;
+    animate background { duration: 160ms; easing: ease; }
+
+    Image {
+        source: root.icon;
+        width: 16px;
+        height: 16px;
+        colorize: Theme.text-secondary;
+    }
+
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Header inherits Rectangle {
+    // Pointer position in window coordinates.
+    callback start-drag(length, length);
+    callback toggle-theme();
+    callback open-menu();
+
+    height: 40px;
+
+    // Behind the buttons, so they still get their own clicks. The native move
+    // starts only once the pointer has moved more than 4px with the button
+    // held: started on press, a quick click would release the button before
+    // Windows begins the move, leaving the window stuck to the cursor.
+    drag-area := TouchArea {
+        property <bool> dragging;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.dragging = false;
+            }
+        }
+        moved => {
+            if (self.pressed && !self.dragging
+                && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px)) {
+                self.dragging = true;
+                root.start-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: stretch;
+
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("../assets/logo.svg");
+                width: 24px;
+                height: 24px;
+            }
+        }
+
+        Text {
+            text: "Claude Usage";
+            font-size: 16px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            padding-top: 6px;
+            padding-bottom: 6px;
+
+            IconButton {
+                icon: Theme.dark ? @image-url("../assets/sun.svg") : @image-url("../assets/moon.svg");
+                clicked => { root.toggle-theme(); }
+            }
+
+            IconButton {
+                icon: @image-url("../assets/kebab.svg");
+                clicked => { root.open-menu(); }
+            }
+        }
+    }
+}

@@ -1,1 +1,3 @@
 tests/fixtures/** text eol=lf
+# Assets are used byte for byte: no line-ending conversion.
+assets/** -text

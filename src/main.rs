@@ -1,5 +1,8 @@
-// `#![windows_subsystem = "windows"]` comes once the window exists.
-// The status line bridge is a separate exe: src/bin/bridge.rs.
+// GUI exe: no console window. The status line bridge is a separate console
+// exe: src/bin/bridge.rs.
+#![windows_subsystem = "windows"]
+
+mod window;
 
 use claude_usage::cache;
 use claude_usage::collector::{jsonl::JsonlReader, limits, stats_cache};
@@ -7,12 +10,15 @@ use claude_usage::format;
 use claude_usage::store::{Range, UsageStore};
 use std::time::Instant;
 
+slint::include_modules!();
+
 const ALL_RANGES: [Range; 3] = [Range::AllTime, Range::Last30Days, Range::Last7Days];
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--summary") => {
+            window::attach_parent_console();
             let ranges: Vec<Range> = match args.get(1) {
                 None => ALL_RANGES.to_vec(),
                 Some(a) => match Range::from_arg(a) {
@@ -25,10 +31,47 @@ fn main() {
             };
             summary(&ranges);
         }
-        _ => println!(
-            "Claude Usage Widget: no window yet. Try --summary [7d|30d|all]."
-        ),
+        _ => {
+            if let Err(e) = run_window() {
+                window::attach_parent_console();
+                eprintln!("Claude Usage could not open its window: {e}");
+                std::process::exit(1);
+            }
+        }
     }
+}
+
+/// The widget window (frame, header, tabs, footer).
+fn run_window() -> Result<(), slint::PlatformError> {
+    let ui = AppWindow::new()?;
+
+    // Footer: time of the last limit data from the bridge.
+    // Live updates arrive with the file watcher later.
+    if let Some(l) = claude_usage::app_dir().and_then(|d| limits::load(&d.join(limits::FILE_NAME)))
+    {
+        ui.set_last_updated(l.updated_at.format("%-I:%M %p").to_string().into());
+    }
+
+    let weak = ui.as_weak();
+    ui.on_start_drag(move |x, y| {
+        // Leave Slint's event handling first: the drag sends it an event.
+        let weak = weak.clone();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if let Some(ui) = weak.upgrade() {
+                window::start_drag(ui.window(), slint::LogicalPosition::new(x, y));
+            }
+        });
+    });
+    // Saving the theme comes with the settings file later.
+    ui.on_theme_changed(|_dark| {});
+    // The ⋮ menu arrives later.
+    ui.on_open_menu(|| {});
+
+    // The window must exist first: before that Slint ignores the position.
+    ui.show()?;
+    window::move_to_top_right(ui.window(), 380.0);
+    slint::run_event_loop()?;
+    ui.hide()
 }
 
 /// Prints totals from the local history (plus `cache.json` and days only in

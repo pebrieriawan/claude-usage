@@ -1,0 +1,27 @@
+// Colour tokens and type scale.
+
+export global Theme {
+    in-out property <bool> dark: false;
+
+    out property <color> window-bg: dark ? #1B1B1D : #FFFFFF;
+    out property <color> card: dark ? #232326 : #F7F7F5;
+    out property <color> border: dark ? #313135 : #ECECE8;
+    out property <color> text: dark ? #F4F4F5 : #18181B;
+    out property <color> text-secondary: dark ? #A1A1AA : #6B6B70;
+    out property <color> track: dark ? #4A4A52 : #D6D6D0;
+    out property <color> blue: dark ? #60A5FA : #3B82F6;
+    out property <color> logo: #D97757;
+
+    // Segmented tab control.
+    out property <color> tab-track: dark ? #232326 : #EFEFEB;
+    out property <color> tab-active: dark ? #3A3A3F : #FFFFFF;
+    out property <color> tab-active-border: dark ? #45454B : #E2E2DD;
+
+    // Icon button hover.
+    out property <color> hover: dark ? #2C2C30 : #F0F0EC;
+
+    out property <string> font: "Segoe UI Variable";
+    out property <length> radius-window: 16px;
+    out property <length> radius-card: 14px;
+    out property <length> pad: 20px;
+}
