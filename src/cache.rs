@@ -6,8 +6,9 @@
 //! conversation content.
 //!
 //! ```json
-//! {"version":1,"days":{"2026-11-28":{
+//! {"version":2,"days":{"2026-11-28":{
 //!   "models":{"claude-opus-5-5":{"input":15,"output":150,"cache_read":3000,"cache_write":200}},
+//!   "messages":42,
 //!   "sessions":{"<sessionId>":{"first":1795867200000,"last":1795876200000}}}}}
 //! ```
 //!
@@ -25,7 +26,8 @@ pub const FILE_NAME: &str = "cache.json";
 pub const BROKEN_NAME: &str = "cache.broken.json";
 /// Bump when the meaning of the numbers changes (for example a parser fix):
 /// a cache with another version is ignored and rebuilt from the JSONL.
-pub const VERSION: u32 = 1;
+/// 1: first format. 2: tokens counted per line as `/stats` does, `messages`.
+pub const VERSION: u32 = 2;
 
 #[derive(Deserialize)]
 struct CacheIn {

@@ -6,7 +6,7 @@
 //! `cache.json` (see `crate::cache`) and merged back on the next start, so
 //! totals survive when Claude Code deletes old JSONL files.
 
-use crate::collector::jsonl::UsageEvent;
+use crate::collector::jsonl::{Usage, UsageEvent};
 use crate::collector::limits::Limits;
 use crate::format;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone};
@@ -90,11 +90,11 @@ impl Tokens {
         self.cache_write += o.cache_write;
     }
 
-    fn add_event(&mut self, e: &UsageEvent) {
-        self.input += e.input;
-        self.output += e.output;
-        self.cache_read += e.cache_read;
-        self.cache_write += e.cache_write;
+    fn add_usage(&mut self, u: &Usage) {
+        self.input += u.input;
+        self.output += u.output;
+        self.cache_read += u.cache_read;
+        self.cache_write += u.cache_write;
     }
 }
 
@@ -119,14 +119,18 @@ impl Span {
     }
 }
 
-/// Usage on one local calendar day.
+/// Activity on one local calendar day.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Day {
     /// Tokens per model id.
     #[serde(default)]
     pub models: BTreeMap<String, Tokens>,
-    /// Span per `sessionId`. Events without one are kept under `""`, which
-    /// counts for times but not as a session.
+    /// Message lines (`user`, `assistant`, `attachment`, `system`), as `/stats`
+    /// counts them. Picks the most active day.
+    #[serde(default)]
+    pub messages: u64,
+    /// Span per `sessionId`, from every timestamped line. Lines without a
+    /// `sessionId` still count for tokens, messages and active days.
     #[serde(default)]
     pub sessions: BTreeMap<String, Span>,
 }
@@ -137,7 +141,15 @@ impl Day {
     }
 
     fn add_event(&mut self, e: &UsageEvent) {
-        self.models.entry(e.model.clone()).or_default().add_event(e);
+        if let Some(u) = &e.usage {
+            self.models.entry(u.model.clone()).or_default().add_usage(u);
+        }
+        if e.message {
+            self.messages += 1;
+        }
+        if e.session_id.is_empty() {
+            return;
+        }
         let at = Span::at(e.ts.timestamp_millis());
         self.sessions
             .entry(e.session_id.clone())
@@ -153,10 +165,11 @@ pub type Days = BTreeMap<NaiveDate, Day>;
 ///
 /// Each side can only miss data, never add any: the cache misses what came
 /// after it was saved, the JSONL misses files Claude Code has deleted. So per
-/// model the larger total is right (a tie keeps `live`), and session spans are
-/// joined.
+/// model the larger total is right (a tie keeps `live`), so is the larger
+/// message count, and session spans are joined.
 pub fn merge_day(archive: Option<&Day>, live: &Day) -> Day {
     let mut out = archive.cloned().unwrap_or_default();
+    out.messages = out.messages.max(live.messages);
     for (model, t) in &live.models {
         let e = out.models.entry(model.clone()).or_default();
         if t.total() >= e.total() {
@@ -205,15 +218,17 @@ pub struct Stats {
     /// Display name of the model with the most tokens.
     pub favorite_model: Option<String>,
     pub tokens: Tokens,
-    /// Unique `sessionId`s.
+    /// Unique `sessionId`s with any line in the range.
     pub sessions: usize,
-    /// Days with at least one event.
+    /// Days with at least one line.
     pub active_days: u32,
-    /// Days from the first event in the range up to today (inclusive).
+    /// Length of the range in days (7 or 30); for All time, days from the
+    /// first event up to today (inclusive).
     pub span_days: u32,
-    /// Day with the most tokens, and its token count.
+    /// Day with the most messages (as `/stats`), and its message count.
     pub most_active_day: Option<(NaiveDate, u64)>,
-    /// Time between the first and last event of the longest session, seconds.
+    /// Time between the first and last line of the longest session inside
+    /// the range, seconds.
     pub longest_session_secs: i64,
     pub longest_streak: u32,
     /// Streak that ends today or yesterday, else 0.
@@ -237,7 +252,7 @@ pub struct Snapshot {
     /// Date of `heatmap[0]` (a Sunday).
     pub heatmap_start: NaiveDate,
     pub stats: Stats,
-    /// Time of the newest usage event, if any.
+    /// Time of the newest line (with a `sessionId`) in the history, if any.
     pub last_event: Option<DateTime<Local>>,
 }
 
@@ -283,7 +298,7 @@ impl UsageStore {
         &self.days
     }
 
-    /// Number of usage events added from the JSONL.
+    /// Number of timestamped lines added from the JSONL.
     pub fn event_count(&self) -> usize {
         self.events
     }
@@ -314,7 +329,7 @@ impl UsageStore {
         let (models, model_count) = model_rows(&in_range);
         let daily = daily_points(&in_range, &models, range.start(today), today);
         let (heatmap, heatmap_start) = heatmap(&self.days, today);
-        let stats = stats(&in_range, &models, today);
+        let stats = stats(&in_range, &models, range.start(today), today);
         let last_event = self
             .days
             .values()
@@ -445,7 +460,12 @@ fn heatmap(days: &Days, today: NaiveDate) -> ([u8; HEATMAP_DAYS], NaiveDate) {
     (levels, start)
 }
 
-fn stats(days: &[(NaiveDate, &Day)], models: &[ModelRow], today: NaiveDate) -> Stats {
+fn stats(
+    days: &[(NaiveDate, &Day)],
+    models: &[ModelRow],
+    start: Option<NaiveDate>,
+    today: NaiveDate,
+) -> Stats {
     let Some(&(first_day, _)) = days.first() else {
         return Stats::default();
     };
@@ -465,11 +485,12 @@ fn stats(days: &[(NaiveDate, &Day)], models: &[ModelRow], today: NaiveDate) -> S
         }
     }
 
-    let span_days = ((today - first_day).num_days() + 1).max(1) as u32;
-    // Ties go to the most recent day.
+    // As `/stats`: "19 / 30" for a range, first day to today for All time.
+    let span_days = ((today - start.unwrap_or(first_day)).num_days() + 1).max(1) as u32;
+    // Most messages, as `/stats`. Ties go to the most recent day.
     let most_active_day = days
         .iter()
-        .map(|(d, day)| (*d, day.total()))
+        .map(|(d, day)| (*d, day.messages))
         .max_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
     let longest_session_secs = sessions
         .values()

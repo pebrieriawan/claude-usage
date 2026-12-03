@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
 use claude_usage::cache;
-use claude_usage::collector::jsonl::{JsonlReader, UsageEvent};
+use claude_usage::collector::jsonl::{JsonlReader, Usage, UsageEvent};
 use claude_usage::collector::limits;
 use claude_usage::format;
 use claude_usage::store::{Days, Range, Tokens, UsageStore, HEATMAP_DAYS};
@@ -44,9 +44,11 @@ fn fixture_store() -> UsageStore {
 #[test]
 fn reads_fixture_tree_recursively_and_dedupes() {
     let store = fixture_store();
-    // 6 unique responses: 2 repeated lines, 1 copy in another file, 1 synthetic,
-    // 1 broken line and 1 line without usage are skipped.
-    assert_eq!(store.event_count(), 6);
+    // 18 timestamped lines. Skipped: 1 line copied into another file (same
+    // uuid), 1 broken line, and the mode / snapshot lines (no timestamp).
+    // Content-block lines of one response (msg_a1, msg_a2) each count, as in
+    // `/stats`.
+    assert_eq!(store.event_count(), 18);
     let totals = store.totals_by_model(Range::AllTime, now().date_naive());
     let names: Vec<&str> = totals.iter().map(|(m, _)| m.as_str()).collect();
     assert_eq!(
@@ -61,14 +63,14 @@ fn reads_fixture_tree_recursively_and_dedupes() {
     assert_eq!(
         totals[0].1,
         Tokens {
-            input: 15,
-            output: 190,
-            cache_read: 3300,
-            cache_write: 260
+            input: 30,
+            output: 340,
+            cache_read: 6300,
+            cache_write: 460
         }
     );
     let grand: u64 = totals.iter().map(|(_, t)| t.total()).sum();
-    assert_eq!(grand, 4705);
+    assert_eq!(grand, 8070);
 }
 
 #[test]
@@ -77,7 +79,7 @@ fn reads_only_new_complete_lines() {
     let path = dir.path().join("s.jsonl");
     let line = |id: &str, out: u64| {
         format!(
-            r#"{{"type":"assistant","timestamp":"2026-12-01T12:00:00Z","sessionId":"s","requestId":"r{id}","message":{{"id":"m{id}","model":"claude-opus-5-5","usage":{{"input_tokens":1,"output_tokens":{out},"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#
+            r#"{{"type":"assistant","uuid":"u{id}","timestamp":"2026-12-01T12:00:00Z","sessionId":"s","requestId":"r{id}","message":{{"id":"m{id}","model":"claude-opus-5-5","usage":{{"input_tokens":1,"output_tokens":{out},"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#
         )
     };
     let mut f = std::fs::File::create(&path).unwrap();
@@ -100,7 +102,7 @@ fn reads_only_new_complete_lines() {
     f.flush().unwrap();
     let new = reader.read_file(&path).unwrap();
     assert_eq!(new.len(), 1);
-    assert_eq!(new[0].output, 30);
+    assert_eq!(new[0].usage.as_ref().unwrap().output, 30);
     assert_eq!(
         reader.offset(&path),
         Some(std::fs::metadata(&path).unwrap().len())
@@ -111,7 +113,7 @@ fn reads_only_new_complete_lines() {
     std::fs::write(&path, format!("{}\n{}\n", line("1", 10), line("4", 40))).unwrap();
     let new = reader.read_file(&path).unwrap();
     assert_eq!(new.len(), 1);
-    assert_eq!(new[0].output, 40);
+    assert_eq!(new[0].usage.as_ref().unwrap().output, 40);
 }
 
 #[test]
@@ -130,37 +132,39 @@ fn snapshot_all_time_from_fixtures() {
     assert_eq!(s.model_count, 4);
     let names: Vec<&str> = s.models.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(names, ["Opus 5.5", "Sonnet 5", "Fable 5.2"]);
-    assert_eq!(format::share(s.models[0].share), "80%"); // 3765 / 4705
-    assert_eq!(format::share(s.models[1].share), "20%"); // 920 / 4705
-    assert_eq!(format::share(s.models[2].share), "0.2%"); // 10 / 4705
+    assert_eq!(format::share(s.models[0].share), "88%"); // 7130 / 8070
+    assert_eq!(format::share(s.models[1].share), "11%"); // 920 / 8070
+    assert_eq!(format::share(s.models[2].share), "0.1%"); // 10 / 8070
                                                           // Shares are taken from all four models, not only the three shown.
     let shown: f64 = s.models.iter().map(|m| m.share).sum();
-    assert!((shown - (4695.0 / 4705.0)).abs() < 1e-9);
+    assert!((shown - (8060.0 / 8070.0)).abs() < 1e-9);
 
     let st = &s.stats;
     assert_eq!(st.favorite_model.as_deref(), Some("Opus 5.5"));
-    assert_eq!(st.tokens.total(), 4705);
+    assert_eq!(st.tokens.total(), 8070);
     assert_eq!(
         st.tokens,
         Tokens {
-            input: 39,
-            output: 506,
-            cache_read: 3800,
-            cache_write: 360
+            input: 54,
+            output: 656,
+            cache_read: 6800,
+            cache_write: 560
         }
     );
-    assert_eq!(st.sessions, 2);
+    // session-a, session-b and session-c (which has no usage at all).
+    assert_eq!(st.sessions, 3);
     assert_eq!((st.active_days, st.span_days), (4, 6)); // Nov 28 – Dec 3
-    assert_eq!(st.most_active_day, Some((date(2026, 11, 28), 3365)));
-    // session-b: Dec 1 12:00 → Dec 2 13:00.
-    assert_eq!(st.longest_session_secs, 25 * 3600);
-    assert_eq!(format::duration(st.longest_session_secs), "1d 1h 0m");
+                                                        // Most messages: user, assistant (incl. synthetic / no usage), attachment.
+    assert_eq!(st.most_active_day, Some((date(2026, 11, 28), 9)));
+    // session-b: Dec 1 11:58 (user line) → Dec 2 14:00 (queue-operation line).
+    assert_eq!(st.longest_session_secs, 26 * 3600 + 2 * 60);
+    assert_eq!(format::duration(st.longest_session_secs), "1d 2h 2m");
     assert_eq!((st.longest_streak, st.current_streak), (2, 2));
 
     // Line chart: one point per day from the first event to today, per top model.
     assert_eq!(s.daily.len(), 6);
     assert_eq!(s.daily[0].date, date(2026, 11, 28));
-    assert_eq!(s.daily[0].tokens, vec![3365, 0, 0]);
+    assert_eq!(s.daily[0].tokens, vec![6730, 0, 0]);
     assert_eq!(s.daily[1].tokens, vec![0, 920, 0]);
     assert_eq!(s.daily[3].tokens, vec![0, 0, 10]);
     assert_eq!(s.daily[4].tokens, vec![400, 0, 0]); // haiku is not in the top 3
@@ -170,11 +174,15 @@ fn snapshot_all_time_from_fixtures() {
     assert_eq!(s.heatmap_start, date(2026, 8, 23));
     let at = |d: NaiveDate| s.heatmap[(d - s.heatmap_start).num_days() as usize];
     assert_eq!(at(date(2026, 11, 28)), 4); // busiest day
-    assert_eq!(at(date(2026, 11, 29)), 2); // 920 / 3365 = 27%
+    assert_eq!(at(date(2026, 11, 29)), 1); // 920 / 6730 = 14%
     assert_eq!(at(date(2026, 12, 1)), 1);
     assert_eq!(at(date(2026, 12, 2)), 1);
     assert_eq!(at(date(2026, 12, 3)), 0);
     assert_eq!(s.heatmap.iter().filter(|l| **l > 0).count(), 4);
+
+    // 30 days: active days are out of the whole range, as in `/stats`.
+    let s30 = fixture_store().snapshot(None, Range::Last30Days, now());
+    assert_eq!((s30.stats.active_days, s30.stats.span_days), (4, 30));
 }
 
 #[test]
@@ -186,24 +194,61 @@ fn snapshot_last_7_days_filters_range() {
     assert_eq!(s.daily[0].date, date(2026, 11, 29));
     assert_eq!(s.stats.tokens.total(), 920 + 10 + 400 + 10);
     assert_eq!(s.models[0].name, "Sonnet 5");
-    assert_eq!(s.stats.sessions, 2);
+    assert_eq!(s.stats.sessions, 3);
     assert_eq!((s.stats.active_days, s.stats.span_days), (3, 7));
+    assert_eq!(s.stats.most_active_day, Some((date(2026, 11, 29), 4)));
     assert_eq!(s.stats.current_streak, 0); // last active Dec 2, today Dec 5
     assert_eq!(s.stats.longest_streak, 2);
-    // session-a only has Nov 29 inside the range.
-    assert_eq!(s.stats.longest_session_secs, 25 * 3600);
+    // session-a only has Nov 29 12:00:00–12:00:30 inside the range.
+    assert_eq!(s.stats.longest_session_secs, 26 * 3600 + 2 * 60);
 }
 
 fn ev(ts: DateTime<Local>, session: &str, model: &str, total: u64) -> UsageEvent {
     UsageEvent {
         ts,
         session_id: session.into(),
-        model: model.into(),
-        input: 0,
-        output: total,
-        cache_read: 0,
-        cache_write: 0,
+        message: true,
+        usage: Some(Usage {
+            model: model.into(),
+            input: 0,
+            output: total,
+            cache_read: 0,
+            cache_write: 0,
+        }),
     }
+}
+
+#[test]
+fn most_active_day_counts_messages_not_tokens() {
+    let at = |d: u32, h: u32| local(2026, 12, d, h, 0);
+    let mut store = UsageStore::new();
+    store.add([
+        ev(at(1, 9), "s1", "claude-opus-5-5", 1_000_000),
+        ev(at(2, 9), "s2", "claude-opus-5-5", 10),
+        ev(at(2, 10), "s2", "claude-opus-5-5", 10),
+        // A line that is not a message still counts for the session.
+        UsageEvent {
+            ts: at(2, 15),
+            session_id: "s2".into(),
+            message: false,
+            usage: None,
+        },
+        // A line without sessionId counts as a message, never as a session.
+        UsageEvent {
+            ts: at(3, 8),
+            session_id: String::new(),
+            message: true,
+            usage: None,
+        },
+    ]);
+    let st = store.snapshot(None, Range::AllTime, now()).stats;
+    assert_eq!(st.most_active_day, Some((date(2026, 12, 2), 2)));
+    assert_eq!(st.longest_session_secs, 6 * 3600);
+    assert_eq!(st.sessions, 2);
+    assert_eq!(st.active_days, 3);
+    let dec3 = &store.days()[&date(2026, 12, 3)];
+    assert_eq!(dec3.messages, 1);
+    assert!(dec3.sessions.is_empty());
 }
 
 #[test]
@@ -283,28 +328,24 @@ fn cache_keeps_all_time_when_jsonl_is_deleted() {
     let path = dir.path().join(cache::FILE_NAME);
     cache::save(&path, full.days()).unwrap();
 
-    // Claude Code deletes proj-a (session-a, Nov 28–29). proj-b still holds a
-    // copy of one Nov 28 line, so Nov 28 is in both, with fewer tokens live.
-    let store = store_with(
-        cache::load(&path).unwrap(),
-        &fixtures().join("projects").join("proj-b"),
-    );
-    assert_eq!(store.cache_only_days(), 1); // Nov 29
-    for range in [Range::AllTime, Range::Last30Days] {
-        assert_eq!(
-            store.snapshot(None, range, now()),
-            full.snapshot(None, range, now()),
-            "{range:?}"
-        );
+    // Claude Code deletes one project folder; the other one is still there.
+    // - proj-a gone: proj-b holds a copy of one Nov 28 line, so Nov 28 is in
+    //   both, with fewer tokens and messages live; session-c keeps Nov 29 live.
+    // - proj-b gone: Dec 1 and Dec 2 (and session-c) exist only in the cache.
+    let projects = fixtures().join("projects");
+    for (left, cache_only) in [("proj-b", 0), ("proj-a", 2)] {
+        let store = store_with(cache::load(&path).unwrap(), &projects.join(left));
+        assert_eq!(store.cache_only_days(), cache_only, "{left}");
+        for range in [Range::AllTime, Range::Last30Days, Range::Last7Days] {
+            assert_eq!(
+                store.snapshot(None, range, now()),
+                full.snapshot(None, range, now()),
+                "{left} {range:?}"
+            );
+        }
+        let st = store.snapshot(None, Range::AllTime, now()).stats;
+        assert_eq!((st.tokens.total(), st.sessions), (8070, 3), "{left}");
     }
-    assert_eq!(
-        store
-            .snapshot(None, Range::AllTime, now())
-            .stats
-            .tokens
-            .total(),
-        4705
-    );
 }
 
 #[test]
@@ -321,7 +362,7 @@ fn stale_cache_is_not_counted_twice() {
             .stats
             .tokens
             .total(),
-        4705
+        8070
     );
     // Same cache and same JSONL again (a normal restart): nothing changes.
     let again = store_with(full.days().clone(), &projects);
@@ -339,7 +380,7 @@ fn cache_file_round_trip_and_bad_files() {
     cache::save(&path, &days).unwrap();
     assert_eq!(cache::load(&path), Some(days));
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with(r#"{"version":1,"days":{"2026-11-28":{"models":"#));
+    assert!(text.starts_with(r#"{"version":2,"days":{"2026-11-28":{"models":"#));
     // No temp files left behind.
     assert_eq!(
         std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
@@ -381,7 +422,7 @@ fn summary_range_option_and_cache() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("== Last 7 days =="));
     assert!(!text.contains("== All time =="));
-    assert!(text.contains("6 events"));
+    assert!(text.contains("18 events"));
     assert!(text.contains("4 days, 0 only in cache"));
     assert_eq!(
         cache::load(&dir.path().join(cache::FILE_NAME)).as_ref(),

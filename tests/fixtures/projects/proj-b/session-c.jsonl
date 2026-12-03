@@ -1,0 +1,2 @@
+{"type":"user","uuid":"c-u1","sessionId":"session-c","timestamp":"2026-11-29T13:00:00.000Z","message":{"role":"user"}}
+{"type":"system","uuid":"c-s1","sessionId":"session-c","timestamp":"2026-11-29T13:00:10.000Z"}

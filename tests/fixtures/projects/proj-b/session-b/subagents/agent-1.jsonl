@@ -1,1 +1,1 @@
-{"type":"assistant","timestamp":"2026-12-02T13:00:00.000Z","sessionId":"session-b","requestId":"req_c1","isSidechain":true,"message":{"id":"msg_c1","model":"claude-haiku-5-5","usage":{"input_tokens":3,"output_tokens":7,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
+{"type":"assistant","uuid":"g-1","timestamp":"2026-12-02T13:00:00.000Z","sessionId":"session-b","requestId":"req_c1","isSidechain":true,"message":{"id":"msg_c1","model":"claude-haiku-5-5","usage":{"input_tokens":3,"output_tokens":7,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
