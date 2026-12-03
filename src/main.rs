@@ -2,12 +2,15 @@
 // exe: src/bin/bridge.rs.
 #![windows_subsystem = "windows"]
 
+mod app;
+mod demo;
 mod window;
 
 use claude_usage::cache;
 use claude_usage::collector::{jsonl::JsonlReader, limits, stats_cache};
 use claude_usage::format;
 use claude_usage::store::{Range, UsageStore};
+use slint::ComponentHandle;
 use std::time::Instant;
 
 slint::include_modules!();
@@ -31,8 +34,22 @@ fn main() {
             };
             summary(&ranges);
         }
+        Some("--demo") => {
+            let Some(demo) = args.get(1).and_then(|a| demo::parse(a)) else {
+                window::attach_parent_console();
+                eprintln!(
+                    "Usage: --demo <main|normal|near|session|both|many|focus|waiting>[,bar][,dark]"
+                );
+                std::process::exit(2);
+            };
+            if let Err(e) = run_window(Some(demo)) {
+                window::attach_parent_console();
+                eprintln!("Claude Usage could not open its window: {e}");
+                std::process::exit(1);
+            }
+        }
         _ => {
-            if let Err(e) = run_window() {
+            if let Err(e) = run_window(None) {
                 window::attach_parent_console();
                 eprintln!("Claude Usage could not open its window: {e}");
                 std::process::exit(1);
@@ -41,16 +58,37 @@ fn main() {
     }
 }
 
-/// The widget window (frame, header, tabs, footer).
-fn run_window() -> Result<(), slint::PlatformError> {
+/// The widget window. `demo`: made-up data instead of the real files.
+fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
 
-    // Footer: time of the last limit data from the bridge.
-    // Live updates arrive with the file watcher later.
-    if let Some(l) = claude_usage::app_dir().and_then(|d| limits::load(&d.join(limits::FILE_NAME)))
-    {
-        ui.set_last_updated(l.updated_at.format("%-I:%M %p").to_string().into());
-    }
+    // Limits and the footer time come from the bridge's limits.json;
+    // live updates arrive with the file watcher later.
+    let state = match demo {
+        Some(d) => {
+            ui.set_bar_view(d.bar_view);
+            ui.global::<Theme>().set_dark(d.dark);
+            let state = app::App::new(&ui, d.limits);
+            state.borrow_mut().set_store(d.store);
+            if d.focus.is_some() {
+                state.borrow_mut().set_focus(d.focus);
+            }
+            state
+        }
+        None => {
+            let state = app::App::new(&ui, app::load_limits());
+            // The history can be large: read it off the UI thread.
+            let weak = ui.as_weak();
+            std::thread::spawn(move || {
+                let store = app::load_store();
+                let _ = weak.upgrade_in_event_loop(move |_| {
+                    app::with_app(|a| a.set_store(store));
+                });
+            });
+            state
+        }
+    };
+    app::install(state);
 
     let weak = ui.as_weak();
     ui.on_start_drag(move |x, y| {

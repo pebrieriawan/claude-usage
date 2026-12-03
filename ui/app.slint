@@ -1,9 +1,12 @@
-// Main window. Usage and Stats content arrive later.
+// Main window with the Usage tab. Stats arrives later.
 
-import { Theme } from "theme.slint";
+import { Theme, Anim } from "theme.slint";
 import { Header } from "header.slint";
+import { LimitData, RingView, BarView, AlertLine } from "limits.slint";
+import { ModelRowData, ChartData, ModelsCard } from "models.slint";
 
-export { Theme }
+export { Theme, LimitData, ModelRowData, ChartData }
+export { ChartLineData, TickData } from "models.slint";
 
 export enum Tab { usage, stats }
 
@@ -59,7 +62,7 @@ component Tabs inherits Rectangle {
     }
 }
 
-// Stand-in for the tab body for now.
+// Stand-in for the Stats tab for now.
 component Placeholder inherits Rectangle {
     in property <string> label;
 
@@ -89,22 +92,66 @@ component Footer inherits VerticalLayout {
     }
 
     HorizontalLayout {
-        padding-top: 13px;
-        padding-bottom: 16px;
+        padding-top: 12px;
+        padding-bottom: 20px;
 
         Text {
             text: root.plan;
-            font-size: 13px;
+            font-size: 12px;
             color: Theme.text-secondary;
             horizontal-stretch: 1;
         }
 
         Text {
             text: root.last-updated == "" ? "" : "Last updated " + root.last-updated;
-            font-size: 13px;
+            font-size: 12px;
             color: Theme.text-secondary;
             horizontal-alignment: right;
         }
+    }
+}
+
+// Tab Usage.
+component UsageTab inherits VerticalLayout {
+    in property <LimitData> session;
+    in property <LimitData> week;
+    in property <bool> bar-view;
+    in property <bool> show-models;
+    in property <int> alert-level;
+    in property <string> alert-text;
+    in property <[ModelRowData]> models;
+    in property <ChartData> chart;
+    in property <int> focused-model;
+    in property <string> range-label;
+    in property <bool> loading;
+    callback cycle-range();
+    callback toggle-focus(int);
+
+    spacing: 12px;
+
+    if !root.bar-view: RingView {
+        session: root.session;
+        week: root.week;
+    }
+
+    if root.bar-view: BarView {
+        session: root.session;
+        week: root.week;
+    }
+
+    if root.show-models: ModelsCard {
+        models: root.models;
+        chart: root.chart;
+        focused-model: root.focused-model;
+        range-label: root.range-label;
+        loading: root.loading;
+        cycle-range => { root.cycle-range(); }
+        toggle-focus(i) => { root.toggle-focus(i); }
+    }
+
+    if root.alert-level > 0: AlertLine {
+        level: root.alert-level;
+        text: root.alert-text;
     }
 }
 
@@ -113,9 +160,42 @@ export component AppWindow inherits Window {
     in property <string> last-updated;
     in-out property <Tab> tab: Tab.usage;
 
+    // Usage tab.
+    in property <LimitData> session: { pct: 0, sub: "Waiting for Claude Code…", level: 0 };
+    in property <LimitData> week: { pct: 0, sub: "Waiting for Claude Code…", level: 0 };
+    // Ring (false) or bar (true) view; switched from the menu later.
+    in property <bool> bar-view;
+    in property <bool> show-models: true;
+    // 0 none, 1 yellow, 2 red.
+    in property <int> alert-level;
+    in property <string> alert-text;
+    in property <[ModelRowData]> models;
+    in property <ChartData> chart;
+    in property <int> focused-model: -1;
+    in property <string> range-label: "All time";
+    // Usage history is still being read.
+    in property <bool> loading: true;
+
     callback start-drag(length, length);
     callback theme-changed(bool);
     callback open-menu();
+    callback cycle-range();
+    callback toggle-focus(int);
+
+    // Restarts the chart, ring and bar animations.
+    public function replay() {
+        Anim.replay();
+    }
+
+    changed tab => { Anim.replay(); }
+
+    // Stop reading animation-tick() once the animation is done.
+    property <float> anim-t: Anim.t;
+    changed anim-t => {
+        if (self.anim-t >= 1) {
+            Anim.running = false;
+        }
+    }
 
     title: "Claude Usage";
     icon: @image-url("../assets/logo.svg");
@@ -157,10 +237,24 @@ export component AppWindow inherits Window {
 
             Rectangle { height: 20px; }
 
-            if root.tab == Tab.usage: Placeholder { label: "Usage"; }
+            if root.tab == Tab.usage: UsageTab {
+                session: root.session;
+                week: root.week;
+                bar-view: root.bar-view;
+                show-models: root.show-models;
+                alert-level: root.alert-level;
+                alert-text: root.alert-text;
+                models: root.models;
+                chart: root.chart;
+                focused-model: root.focused-model;
+                range-label: root.range-label;
+                loading: root.loading;
+                cycle-range => { root.cycle-range(); }
+                toggle-focus(i) => { root.toggle-focus(i); }
+            }
             if root.tab == Tab.stats: Placeholder { label: "Stats"; }
 
-            Rectangle { height: 18px; }
+            Rectangle { height: 16px; }
 
             Footer {
                 plan: root.plan;

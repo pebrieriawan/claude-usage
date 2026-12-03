@@ -1,0 +1,292 @@
+// Session and weekly limits: ring view, bar view and the
+// one-line warning under Models.
+
+import { Theme, Anim } from "theme.slint";
+
+export struct LimitData {
+    // Rounded percentage used, 0–100.
+    pct: int,
+    // "Resets in 4m", "Not started yet", "Waiting for Claude Code…".
+    sub: string,
+    // 0 normal (blue), 1 high (yellow), 2 critical (red).
+    level: int,
+}
+
+// "10%": number with a smaller, quieter percent sign on the same baseline.
+component Percent inherits Rectangle {
+    in property <int> value;
+    in property <length> size;
+    in property <length> sign-size;
+    in property <int> weight: 700;
+
+    width: num.preferred-width + sign.preferred-width;
+    height: num.preferred-height;
+
+    num := Text {
+        x: 0;
+        y: 0;
+        text: root.value;
+        font-size: root.size;
+        font-weight: root.weight;
+        letter-spacing: root.size * -0.03;
+        color: Theme.text;
+    }
+
+    sign := Text {
+        x: num.preferred-width;
+        y: num.font-metrics.ascent - self.font-metrics.ascent;
+        text: "%";
+        font-size: root.sign-size;
+        font-weight: 600;
+        color: Theme.text-secondary;
+    }
+}
+
+// 112 px ring, 8 px stroke, filled clockwise from the top.
+component Ring inherits Rectangle {
+    in property <LimitData> data;
+
+    // Percentage drawn now (animates up from 0).
+    property <float> shown: root.data.pct * Anim.e;
+    property <angle> sweep: root.shown / 100 * 360deg;
+
+    width: 112px;
+    height: 112px;
+
+    Path {
+        width: 112px;
+        height: 112px;
+        viewbox-width: 112;
+        viewbox-height: 112;
+        stroke: Theme.track;
+        stroke-width: 8px;
+        commands: "M 56 6 A 50 50 0 1 1 56 106 A 50 50 0 1 1 56 6 Z";
+    }
+
+    if root.shown > 0.05: Path {
+        width: 112px;
+        height: 112px;
+        viewbox-width: 112;
+        viewbox-height: 112;
+        stroke: Theme.level-color(root.data.level);
+        stroke-width: 8px;
+        stroke-line-cap: round;
+        commands: root.sweep >= 359.9deg
+            ? "M 56 6 A 50 50 0 1 1 56 106 A 50 50 0 1 1 56 6"
+            : "M 56 6 A 50 50 0 " + (root.sweep > 180deg ? "1" : "0") + " 1 "
+                + (56 + 50 * sin(root.sweep)) + " " + (56 - 50 * cos(root.sweep));
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 0px;
+
+        HorizontalLayout {
+            alignment: center;
+            Percent {
+                value: round(root.shown);
+                size: 28px;
+                sign-size: 16px;
+            }
+        }
+
+        Text {
+            text: "used";
+            font-size: 11px;
+            color: Theme.text-secondary;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component RingCard inherits Rectangle {
+    in property <string> title;
+    in property <LimitData> data;
+
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding-top: 17px;
+        padding-bottom: 15px;
+        padding-left: 13px;
+        padding-right: 13px;
+        spacing: 0px;
+
+        HorizontalLayout {
+            alignment: center;
+            Ring { data: root.data; }
+        }
+
+        Rectangle { height: 14px; }
+
+        Text {
+            text: root.title;
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+
+        Rectangle { height: 2px; }
+
+        Text {
+            text: root.data.sub;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// Ring view: two cards side by side.
+export component RingView inherits HorizontalLayout {
+    in property <LimitData> session;
+    in property <LimitData> week;
+
+    spacing: 12px;
+
+    RingCard {
+        title: "Current session";
+        data: root.session;
+        horizontal-stretch: 1;
+    }
+
+    RingCard {
+        title: "This week";
+        data: root.week;
+        horizontal-stretch: 1;
+    }
+}
+
+component Bar inherits VerticalLayout {
+    in property <string> title;
+    in property <LimitData> data;
+
+    property <float> shown: root.data.pct * Anim.e;
+
+    spacing: 0px;
+
+    HorizontalLayout {
+        height: 18px;
+
+        Text {
+            text: root.title;
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Percent {
+                value: round(root.shown);
+                size: 15px;
+                sign-size: 12px;
+            }
+        }
+    }
+
+    Rectangle { height: 10px; }
+
+    track := Rectangle {
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.track;
+        clip: true;
+
+        Rectangle {
+            x: 0;
+            width: track.width * root.shown / 100;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.level-color(root.data.level);
+            visible: root.shown > 0.05;
+        }
+    }
+
+    Rectangle { height: 8px; }
+
+    Text {
+        text: root.data.sub;
+        font-size: 12px;
+        color: Theme.text-secondary;
+        overflow: elide;
+    }
+}
+
+// Bar view: one card, session above week.
+export component BarView inherits Rectangle {
+    in property <LimitData> session;
+    in property <LimitData> week;
+
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 17px;
+        spacing: 0px;
+
+        Bar {
+            title: "Current session";
+            data: root.session;
+        }
+
+        Rectangle { height: 14px; }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        Rectangle { height: 14px; }
+
+        Bar {
+            title: "This week";
+            data: root.week;
+        }
+    }
+}
+
+// Warning line: level 1 yellow, 2 red.
+export component AlertLine inherits Rectangle {
+    in property <int> level;
+    in property <string> text;
+
+    property <color> fg: root.level >= 2 ? Theme.info-red-text : Theme.info-yellow-text;
+
+    height: 36px;
+    border-radius: 10px;
+    background: root.level >= 2 ? Theme.info-red-bg : Theme.info-yellow-bg;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("../assets/alert.svg");
+                width: 14px;
+                height: 14px;
+                colorize: root.fg;
+            }
+        }
+
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: 500;
+            color: root.fg;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+}

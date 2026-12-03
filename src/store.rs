@@ -323,6 +323,19 @@ impl UsageStore {
         &self.days
     }
 
+    /// Every model id, in order of first use (for `colors::Palette`).
+    pub fn model_ids(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = Vec::new();
+        for day in self.days.values() {
+            for id in day.models.keys() {
+                if !ids.contains(&id.as_str()) {
+                    ids.push(id);
+                }
+            }
+        }
+        ids
+    }
+
     /// Number of timestamped lines added from the JSONL.
     pub fn event_count(&self) -> usize {
         self.events

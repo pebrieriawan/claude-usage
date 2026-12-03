@@ -6,9 +6,11 @@
 
 pub mod cache;
 pub mod collector;
+pub mod colors;
 pub mod format;
 pub mod statusline;
 pub mod store;
+pub mod view;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

@@ -1,0 +1,342 @@
+// Models card: line chart of tokens per day, the top 3
+// models, focus on one model, and the range button.
+// Geometry matches src/view.rs (CHART_* and PLOT_* constants).
+
+import { Theme, Anim } from "theme.slint";
+
+export struct ModelRowData {
+    name: string,
+    // "58%", "<0.1%".
+    share: string,
+    // "In 68.6K · Out 33.4M · Cache 7.3B / 96.8M".
+    detail: string,
+    light: color,
+    dark: color,
+}
+
+export struct ChartLineData {
+    // SVG path commands in chart pixels (310 × 96).
+    commands: string,
+    light: color,
+    dark: color,
+}
+
+export struct TickData {
+    label: string,
+    // Centre of the label.
+    x: length,
+}
+
+export struct ChartData {
+    // Drawn in order; the biggest model is last, on top.
+    lines: [ChartLineData],
+    // Area under the leading line.
+    area: string,
+    area-light: color,
+    area-dark: color,
+    y-max: string,
+    y-mid: string,
+    ticks: [TickData],
+}
+
+// Tooltip with the widget's own colours.
+export component Tip inherits Rectangle {
+    in property <string> text;
+
+    border-radius: 6px;
+    background: Theme.tooltip-bg;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 4px;
+        padding-bottom: 5px;
+
+        Text {
+            text: root.text;
+            font-size: 12px;
+            color: Theme.tooltip-text;
+        }
+    }
+}
+
+// "All time ▾". Also used by the Stats tab.
+export component RangeButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    height: 18px;
+    border-radius: 6px;
+    background: area.has-hover ? Theme.hover : transparent;
+    animate background { duration: 160ms; easing: ease; }
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+
+        Text {
+            text: root.label;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("../assets/chevron-down.svg");
+                width: 12px;
+                height: 12px;
+                colorize: Theme.text-secondary;
+            }
+        }
+    }
+
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Dotted grid line across the plot.
+component DottedLine inherits Rectangle {
+    height: 1px;
+    for i in 55: Rectangle {
+        x: i * 5px;
+        width: 2px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+component Chart inherits Rectangle {
+    in property <ChartData> data;
+
+    width: 310px;
+    height: 114px;
+
+    DottedLine { x: 34px; y: 6px; width: 276px; }
+    DottedLine { x: 34px; y: 48px; width: 276px; }
+    Rectangle {
+        x: 34px;
+        y: 90px;
+        width: 276px;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    // Y labels, right-aligned left of the plot.
+    for label[i] in [root.data.y-max, root.data.y-mid, "0"]: Text {
+        x: 0;
+        y: i * 42px;
+        width: 28px;
+        height: 12px;
+        text: label;
+        font-size: 10px;
+        color: Theme.text-secondary;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+
+    // Lines draw in from left to right;
+    // the area fades in after 40 %.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 34px + 276px * Anim.e + 2px;
+        height: 96px;
+        clip: true;
+
+        Path {
+            x: 0;
+            y: 0;
+            width: 310px;
+            height: 96px;
+            viewbox-width: 310;
+            viewbox-height: 96;
+            commands: root.data.area;
+            fill: (Theme.dark ? root.data.area-dark : root.data.area-light)
+                .with-alpha(0.12 * max(0, (Anim.t - 0.4) / 0.6));
+            visible: root.data.area != "";
+        }
+
+        for line in root.data.lines: Path {
+            x: 0;
+            y: 0;
+            width: 310px;
+            height: 96px;
+            viewbox-width: 310;
+            viewbox-height: 96;
+            commands: line.commands;
+            stroke: Theme.dark ? line.dark : line.light;
+            stroke-width: 1.75px;
+            stroke-line-join: round;
+            stroke-line-cap: round;
+        }
+    }
+
+    for tick in root.data.ticks: Text {
+        x: tick.x - self.preferred-width / 2;
+        y: 100px;
+        height: 14px;
+        text: tick.label;
+        font-size: 10px;
+        color: Theme.text-secondary;
+        vertical-alignment: center;
+    }
+}
+
+component ModelRow inherits Rectangle {
+    in property <ModelRowData> data;
+    // This row is the focused model.
+    in property <bool> focused;
+    // Another row is focused.
+    in property <bool> dimmed;
+    callback clicked();
+
+    border-radius: 8px;
+    background: area.has-hover || root.focused ? Theme.hover : transparent;
+    border-width: 1px;
+    border-color: area.has-hover ? Theme.border : transparent;
+    opacity: root.dimmed && !area.has-hover ? 0.45 : 1;
+    animate background, border-color, opacity { duration: 160ms; easing: ease; }
+
+    VerticalLayout {
+        padding-top: 4px;
+        padding-bottom: 4px;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 2px;
+
+        HorizontalLayout {
+            height: 18px;
+            spacing: 8px;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.dark ? root.data.dark : root.data.light;
+                }
+            }
+
+            Text {
+                text: root.data.name;
+                font-size: 13px;
+                font-weight: 500;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.data.share;
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 16px;
+            Text {
+                text: root.data.detail;
+                font-size: 11.5px;
+                color: Theme.text-secondary;
+                overflow: elide;
+            }
+        }
+    }
+
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Tooltip {
+        Tip { text: root.focused ? "Show all models" : "Show only " + root.data.name; }
+    }
+}
+
+export component ModelsCard inherits Rectangle {
+    in property <[ModelRowData]> models;
+    in property <ChartData> chart;
+    // Index of the focused model, -1 for all.
+    in property <int> focused-model: -1;
+    in property <string> range-label;
+    in property <bool> loading;
+    callback cycle-range();
+    callback toggle-focus(int);
+
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    // Rows reach 6 px past the card's 14 px padding, so the layout pads 8 px
+    // (+1 border) and the other parts add 6 px back.
+    VerticalLayout {
+        padding-top: 15px;
+        padding-bottom: 11px;
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 0px;
+
+        HorizontalLayout {
+            padding-left: 6px;
+            height: 18px;
+
+            Text {
+                text: "Models";
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            RangeButton {
+                label: root.range-label;
+                clicked => { root.cycle-range(); }
+            }
+        }
+
+        if root.models.length > 0: VerticalLayout {
+            spacing: 0px;
+
+            Rectangle { height: 12px; }
+
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                Chart { data: root.chart; }
+            }
+
+            Rectangle { height: 10px; }
+
+            for m[i] in root.models: VerticalLayout {
+                padding-top: i == 0 ? 0 : 2px;
+                ModelRow {
+                    data: m;
+                    focused: root.focused-model == i;
+                    dimmed: root.focused-model >= 0 && root.focused-model != i;
+                    clicked => { root.toggle-focus(i); }
+                }
+            }
+        }
+
+        if root.models.length == 0: Text {
+            height: 80px;
+            text: root.loading ? "Loading…" : "No Claude Code usage in this range";
+            font-size: 12px;
+            color: Theme.text-secondary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

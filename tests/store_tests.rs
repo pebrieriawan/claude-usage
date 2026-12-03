@@ -597,3 +597,18 @@ fn statusline_bad_input_prints_nothing() {
     assert_eq!(run_statusline(dir.path(), ""), "");
     assert!(!dir.path().join(limits::FILE_NAME).exists());
 }
+
+#[test]
+fn model_ids_in_order_of_first_use() {
+    let mut store = UsageStore::new();
+    store.add([
+        ev(local(2026, 11, 2, 9, 0), "s1", "claude-sonnet-5", 10),
+        ev(local(2026, 11, 1, 9, 0), "s1", "claude-opus-5-5", 10),
+        ev(local(2026, 11, 1, 10, 0), "s1", "claude-fable-5-2", 10),
+        ev(local(2026, 11, 3, 9, 0), "s2", "claude-opus-5-5", 10),
+    ]);
+    assert_eq!(
+        store.model_ids(),
+        ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5"]
+    );
+}

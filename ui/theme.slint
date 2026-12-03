@@ -10,18 +10,53 @@ export global Theme {
     out property <color> text-secondary: dark ? #A1A1AA : #6B6B70;
     out property <color> track: dark ? #4A4A52 : #D6D6D0;
     out property <color> blue: dark ? #60A5FA : #3B82F6;
+    out property <color> yellow: dark ? #FBBF24 : #F5A524;
+    out property <color> red: dark ? #F97066 : #E5484D;
     out property <color> logo: #D97757;
+
+    // Info line under Models: yellow, red, green (background / text).
+    out property <color> info-yellow-bg: dark ? #3A2E14 : #FEF6E3;
+    out property <color> info-yellow-text: dark ? #FCD34D : #8A5A00;
+    out property <color> info-red-bg: dark ? #3A1F1D : #FDEEEC;
+    out property <color> info-red-text: dark ? #FDA29B : #B42318;
+    out property <color> info-green-bg: dark ? #16301F : #E9F7EF;
+    out property <color> info-green-text: dark ? #6EE7A0 : #17663A;
 
     // Segmented tab control.
     out property <color> tab-track: dark ? #232326 : #EFEFEB;
     out property <color> tab-active: dark ? #3A3A3F : #FFFFFF;
     out property <color> tab-active-border: dark ? #45454B : #E2E2DD;
 
-    // Icon button hover.
-    out property <color> hover: dark ? #2C2C30 : #F0F0EC;
+    // Hover on icon buttons, the range button and model rows.
+    out property <color> hover: dark ? #2E2E32 : #EFEFEB;
+
+    // Tooltips.
+    out property <color> tooltip-bg: dark ? #3A3A3F : #18181B;
+    out property <color> tooltip-text: dark ? #F4F4F5 : #FFFFFF;
 
     out property <string> font: "Segoe UI Variable";
     out property <length> radius-window: 16px;
     out property <length> radius-card: 14px;
     out property <length> pad: 20px;
+
+    // Colour for a limit level (0 normal, 1 high, 2 critical).
+    public pure function level-color(level: int) -> color {
+        level >= 2 ? red : level == 1 ? yellow : blue
+    }
+}
+
+// Chart and number animations (basic form).
+// `replay()` restarts them; `e` runs 0 → 1 over 900 ms, ease-out
+// cubic. While nothing plays, `t` does not read animation-tick(), so the
+// window does not redraw every frame.
+export global Anim {
+    in-out property <bool> running;
+    in-out property <duration> start;
+    out property <float> t: running ? clamp((animation-tick() - start) / 900ms, 0, 1) : 1;
+    out property <float> e: 1 - pow(1 - t, 3);
+
+    public function replay() {
+        start = animation-tick();
+        running = true;
+    }
 }
