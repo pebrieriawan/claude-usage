@@ -110,6 +110,8 @@ struct Driver {
     /// Tests set the time by hand.
     fake_now: Option<i64>,
     windows: Vec<Window>,
+    /// Work for a later moment of the clock (`after`).
+    later: Vec<(i64, Box<dyn FnOnce()>)>,
     timer: slint::Timer,
 }
 
@@ -118,6 +120,7 @@ thread_local! {
         epoch: Instant::now(),
         fake_now: None,
         windows: Vec::new(),
+        later: Vec::new(),
         timer: slint::Timer::default(),
     });
 }
@@ -180,6 +183,18 @@ pub fn run(id: usize, channel: usize, from: f32, to: f32, span: i64, delay: i64,
     start_timer();
 }
 
+/// Runs `f` once the animation clock is `ms` further: at the end of an
+/// animation started now. At once under reduce motion.
+pub fn after(ms: i64, f: impl FnOnce() + 'static) {
+    if reduce() {
+        slint::Timer::single_shot(Duration::ZERO, f);
+        return;
+    }
+    let due = now_ms() + ms;
+    DRIVER.with(|d| d.borrow_mut().later.push((due, Box::new(f))));
+    start_timer();
+}
+
 /// One frame: every running channel and hover clock to the time now.
 /// True while something still moves.
 pub fn tick() -> bool {
@@ -212,7 +227,21 @@ pub fn tick() -> bool {
             busy |= until > now;
         }
     }
-    busy
+    let due: Vec<(i64, Box<dyn FnOnce()>)> = DRIVER.with(|d| {
+        let mut d = d.borrow_mut();
+        let (due, later) = d.later.drain(..).partition(|(t, _)| *t <= now);
+        d.later = later;
+        busy |= !d.later.is_empty();
+        due
+    });
+    for (_, f) in due {
+        f();
+    }
+    // What just ran may have started something.
+    busy || DRIVER.with(|d| {
+        let d = d.borrow();
+        !d.later.is_empty() || d.windows.iter().any(|w| w.runs.iter().any(Option::is_some))
+    })
 }
 
 fn start_timer() {
@@ -264,15 +293,6 @@ pub fn reduce() -> bool {
         )
     };
     read.is_ok() && !enabled.as_bool()
-}
-
-/// How long an animation of `ms` really takes: none under reduce motion.
-pub fn length(ms: u64) -> Duration {
-    if reduce() {
-        Duration::ZERO
-    } else {
-        Duration::from_millis(ms)
-    }
 }
 
 /// Connects a window's `Clock` and `Motion` globals to the driver; returns
@@ -358,9 +378,25 @@ macro_rules! wire {
 pub(crate) use wire;
 
 /// Tests: run the clock by hand at `ms` (no timer).
-#[cfg(test)]
+#[cfg(any(test, feature = "selftest"))]
 pub fn set_fake_now(ms: i64) {
     DRIVER.with(|d| d.borrow_mut().fake_now = Some(ms));
+}
+
+/// Self-test: stops the clock where it is, to look at single frames; returns
+/// its time. `tick` then shows the moment set with `set_fake_now`.
+#[cfg(feature = "selftest")]
+pub fn freeze() -> i64 {
+    let now = now_ms();
+    DRIVER.with(|d| d.borrow().timer.stop());
+    set_fake_now(now);
+    now
+}
+
+#[cfg(feature = "selftest")]
+pub fn unfreeze() {
+    DRIVER.with(|d| d.borrow_mut().fake_now = None);
+    start_timer();
 }
 
 /// Whether the frame timer runs (something is animating).

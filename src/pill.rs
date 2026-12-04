@@ -5,25 +5,26 @@
 //! animation runs. Both animations are drawn inside the windows:
 //!
 //! - Collapse: the pill window is placed so the pill's top-right corner is
-//!   the main window's, and shown; the main panel folds into its corner
-//!   (380 ms) while the pill grows in 120 ms later (340 ms). Then the main
-//!   window is hidden.
+//!   the panel's, and shown; the panel shrinks into that corner (380 ms,
+//!   src/fold.rs) while the pill grows in 120 ms later (340 ms). Then the
+//!   main window is hidden.
 //! - Expand: the main window is placed so its top-right corner is the
-//!   pill's, shown and unfolds while the pill shrinks away (340 ms). Then
-//!   the pill window is hidden. The charts replay.
+//!   pill's, kept inside the screen, and shown; the panel grows out of the
+//!   pill while the pill shrinks away (340 ms). Once it is open the charts
+//!   replay.
 
-use crate::{motion, prefs, window, AppWindow, Clock, PillWindow, Theme};
+use crate::{fold, motion, place, prefs, window, AppWindow, Clock, PillWindow, Theme};
 use claude_usage::settings::Position;
 use slint::{ComponentHandle, PhysicalPosition};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
-/// Main window width in logical pixels (ui/app.slint).
-const MAIN_WIDTH: f32 = 380.0;
-
 thread_local! {
     static PILL: RefCell<Option<PillWindow>> = const { RefCell::new(None) };
     static FOLDED: Cell<bool> = const { Cell::new(false) };
+    /// Counts collapses and expands: work left over from an earlier one
+    /// (the user was quicker) does nothing.
+    static TURN: Cell<u32> = const { Cell::new(0) };
 }
 
 pub(crate) fn pill() -> Option<PillWindow> {
@@ -33,6 +34,17 @@ pub(crate) fn pill() -> Option<PillWindow> {
 /// Whether the widget is collapsed to the pill.
 pub fn folded() -> bool {
     FOLDED.with(|f| f.get())
+}
+
+fn next_turn() -> u32 {
+    TURN.with(|t| {
+        t.set(t.get() + 1);
+        t.get()
+    })
+}
+
+fn is_turn(turn: u32) -> bool {
+    TURN.with(|t| t.get()) == turn
 }
 
 /// Creates the pill window (hidden) and wires it up. Call once at start.
@@ -47,7 +59,7 @@ pub fn create(ui: &AppWindow) -> Result<(), slint::PlatformError> {
         slint::Timer::single_shot(Duration::ZERO, move || {
             if let Some(p) = weak.upgrade() {
                 window::start_drag(p.window(), slint::LogicalPosition::new(x, y));
-                crate::after_drag(save_pill_position);
+                place::after_drag(save_pill_position);
             }
         });
     });
@@ -77,6 +89,10 @@ fn sync(ui: &AppWindow, pill: &PillWindow) {
 pub fn update(ui: &AppWindow) {
     if let Some(p) = pill() {
         sync(ui, &p);
+        // "100%" is wider than "9%".
+        if folded() {
+            slint::Timer::single_shot(Duration::ZERO, place::fit_shown);
+        }
     }
 }
 
@@ -103,11 +119,35 @@ pub(crate) fn anchor() -> Option<(i32, i32)> {
     Some(anchor_of_pill(&p, p.window().position()))
 }
 
-/// Where to put the pill window so the pill's top-right corner is `anchor`.
+/// Physical size of the pill itself (without its shadow) at `corner`.
+pub(crate) fn pill_size(pill: &PillWindow, corner: (i32, i32)) -> (i32, i32) {
+    let scale = window::scale_at(corner.0, corner.1);
+    (
+        (pill.get_pill_width() * scale).ceil() as i32,
+        (pill.get_pill_height() * scale).ceil() as i32,
+    )
+}
+
+/// Where to put the pill window so the pill's top-right corner is `anchor`,
+/// or as close as the screen allows.
 fn pill_at(pill: &PillWindow, anchor: (i32, i32)) -> PhysicalPosition {
+    let anchor = place::fit_corner(anchor, pill_size(pill, anchor));
     let scale = window::scale_at(anchor.0, anchor.1);
     let (width, right, top) = geometry(pill, scale);
     PhysicalPosition::new(anchor.0 - width + right, anchor.1 - top)
+}
+
+/// Moves the pill back inside its monitor.
+pub fn fit() {
+    let Some(p) = pill() else { return };
+    if !p.window().is_visible() {
+        return;
+    }
+    let now = p.window().position();
+    let want = pill_at(&p, anchor_of_pill(&p, now));
+    if want != now {
+        p.window().set_position(want);
+    }
 }
 
 /// Shows the pill at `anchor` (its top-right corner) and lets it grow in.
@@ -115,7 +155,6 @@ fn show_pill(pill: &PillWindow, anchor: (i32, i32)) {
     pill.window().set_position(pill_at(pill, anchor));
     let _ = pill.show();
     pill.set_open(true);
-    pill.invoke_replay();
 }
 
 /// Starts collapsed (saved choice): only the pill shows. `pill_pos`: the
@@ -124,6 +163,9 @@ fn show_pill(pill: &PillWindow, anchor: (i32, i32)) {
 pub fn start_folded(ui: &AppWindow, pill_pos: Option<Position>, fallback: (i32, i32)) {
     let Some(p) = pill() else { return };
     FOLDED.with(|f| f.set(true));
+    ui.global::<Clock>().set_unfold(0.0);
+    ui.global::<Clock>().set_unfade(0.0);
+    ui.set_folding(true);
     ui.set_folded(true);
     sync(ui, &p);
     let anchor = pill_pos
@@ -131,6 +173,7 @@ pub fn start_folded(ui: &AppWindow, pill_pos: Option<Position>, fallback: (i32, 
         .filter(|a| window::on_screen(a.0 - 20, a.1 + 20))
         .unwrap_or(fallback);
     show_pill(&p, anchor);
+    p.invoke_replay();
 }
 
 /// Double-click on the main window.
@@ -139,23 +182,27 @@ pub fn collapse(ui: &AppWindow) {
     if folded() || !ui.window().is_visible() {
         return;
     }
+    let turn = next_turn();
     FOLDED.with(|f| f.set(true));
     ui.set_menu_open(false);
     crate::save_position(ui);
 
     let pos = ui.window().position();
     let size = ui.window().size();
-    let anchor = (pos.x + size.width as i32, pos.y);
+    if !motion::reduce() {
+        fold::start(ui, (size.width as f32, 0.0));
+    }
     sync(ui, &p);
-    show_pill(&p, anchor);
+    show_pill(&p, (pos.x + size.width as i32, pos.y));
     ui.set_folded(true);
 
     let weak = ui.as_weak();
-    slint::Timer::single_shot(motion::length(380), move || {
-        if let Some(ui) = weak.upgrade() {
-            if folded() {
-                let _ = ui.hide();
-            }
+    motion::after(380, move || {
+        if let (Some(ui), true) = (weak.upgrade(), is_turn(turn)) {
+            let _ = ui.hide();
+            // Nothing to see when the window is next shown.
+            ui.set_folding(true);
+            fold::clear();
         }
     });
     prefs::update(|s| s.collapsed = true);
@@ -168,37 +215,68 @@ pub fn expand(ui: &AppWindow) {
     if !folded() {
         return;
     }
+    let turn = next_turn();
     FOLDED.with(|f| f.set(false));
     save_pill_position();
 
-    // The main window's top-right corner goes to the pill's, kept inside
-    // the screen.
-    let anchor = anchor_of_pill(&p, p.window().position());
-    let scale = window::scale_at(anchor.0, anchor.1);
-    let mut x = anchor.0 - (MAIN_WIDTH * scale).round() as i32;
-    let y = anchor.1;
-    if let Some((left, _, _, _)) = window::work_area_at(anchor.0 - 1, anchor.1) {
-        x = x.max(left);
-    }
-    ui.window().set_position(PhysicalPosition::new(x, y));
-    // `unfold` keeps its folded value until its change handler runs, so the
-    // first frame shown is the folded panel.
-    ui.set_folded(false);
+    let corner = anchor_of_pill(&p, p.window().position());
+    let at = place::main_at_pill(ui, corner);
+    ui.window().set_position(at);
+    // Still transparent: the panel's picture comes first.
     let _ = ui.show();
-    ui.invoke_replay();
+    grow(ui, turn, corner, 0);
+    prefs::update(|s| {
+        s.collapsed = false;
+        s.window = Some(Position { x: at.x, y: at.y });
+    });
+}
+
+/// Starts the expand animation once the window has its size: a window shown
+/// for the first time, or on another monitor, gets it a moment later.
+fn grow(ui: &AppWindow, turn: u32, corner: (i32, i32), tries: u32) {
+    let Some(p) = pill() else { return };
+    let win = ui.window();
+    let (size, want) = (win.size(), place::main_size(ui, win.scale_factor()));
+    let ready = size.width.abs_diff(want.0 as u32) <= 1 && size.height.abs_diff(want.1 as u32) <= 1;
+    if !ready && tries < 40 {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(5), move || {
+            if let (Some(ui), true) = (weak.upgrade(), is_turn(turn)) {
+                grow(&ui, turn, corner, tries + 1);
+            }
+        });
+        return;
+    }
+    // The panel grows out of the pill's corner: its own top-right corner,
+    // unless it had to move to stay on the screen.
+    let at = win.position();
+    let origin = (
+        (corner.0 - at.x).clamp(0, size.width as i32) as f32,
+        (corner.1 - at.y).clamp(0, size.height as i32) as f32,
+    );
+    ui.invoke_finish_charts();
+    if motion::reduce() || !fold::start(ui, origin) {
+        ui.set_folding(false);
+    }
+    ui.set_folded(false);
+    // The pill goes away above the panel.
+    window::raise(p.window());
     p.set_open(false);
 
     let weak = p.as_weak();
-    slint::Timer::single_shot(motion::length(340), move || {
-        if let Some(p) = weak.upgrade() {
-            if !folded() {
-                let _ = p.hide();
-            }
+    motion::after(340, move || {
+        if let (Some(p), true) = (weak.upgrade(), is_turn(turn)) {
+            let _ = p.hide();
         }
     });
-    prefs::update(|s| {
-        s.collapsed = false;
-        s.window = Some(Position { x, y });
+    let weak = ui.as_weak();
+    motion::after(380, move || {
+        if let (Some(ui), true) = (weak.upgrade(), is_turn(turn)) {
+            ui.set_folding(false);
+            fold::clear();
+            place::fit_main(&ui);
+            ui.invoke_replay();
+        }
     });
 }
 

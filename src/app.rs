@@ -26,11 +26,26 @@ use std::time::{Instant, SystemTime};
 
 /// Alert level of the green "… has reset" line (1 yellow, 2 red).
 const LEVEL_RESET: i32 = 3;
+/// Alert level of the blue "Limits not connected" line.
+const LEVEL_NOT_CONNECTED: i32 = 4;
 /// `cache.json` is saved at most this often while data comes in, and on exit.
 const CACHE_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// Longest sleep of the timer: wakes at least hourly, so a missed midnight
 /// (computer asleep) is caught up.
 const MAX_SLEEP_MS: i64 = 3_600_000;
+
+/// The time now; the self-test can move it.
+fn now() -> DateTime<Local> {
+    #[cfg(feature = "selftest")]
+    return Local::now() + CLOCK_OFFSET.with(|o| o.get());
+    #[cfg(not(feature = "selftest"))]
+    Local::now()
+}
+
+#[cfg(feature = "selftest")]
+thread_local! {
+    pub static CLOCK_OFFSET: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::zero()) };
+}
 
 /// Counters for the self-test.
 #[derive(Debug, Clone, Default)]
@@ -56,6 +71,9 @@ struct CacheSaver {
 /// What the window shows and the choices that shape it.
 pub struct App {
     ui: slint::Weak<AppWindow>,
+    /// Claude Code's status line runs the bridge. If not, whatever
+    /// `limits.json` still says is ignored.
+    connected: bool,
     store: Option<UsageStore>,
     palette: Palette,
     limits: Option<Limits>,
@@ -86,7 +104,7 @@ impl App {
         save_cache: bool,
     ) -> Rc<RefCell<App>> {
         ui.set_range_label(range.label().into());
-        let now = Local::now();
+        let now = now();
         let cache = save_cache
             .then(claude_usage::app_dir)
             .flatten()
@@ -97,6 +115,7 @@ impl App {
             });
         let app = Rc::new(RefCell::new(App {
             ui: ui.as_weak(),
+            connected: ui.get_connected(),
             store: None,
             palette: Palette::default(),
             limits,
@@ -130,6 +149,20 @@ impl App {
 
         app.borrow_mut().show_limits();
         app
+    }
+
+    /// Limits to show: none while not connected.
+    fn shown_limits(&self) -> Option<Limits> {
+        self.limits.filter(|_| self.connected)
+    }
+
+    /// Connected or disconnected: the limits come back or go.
+    pub fn set_connected(&mut self, connected: bool) {
+        if connected != self.connected {
+            self.connected = connected;
+            self.reset_info = None;
+            self.show_limits();
+        }
     }
 
     /// Takes a change from the watcher thread.
@@ -202,9 +235,9 @@ impl App {
 
     /// The timer went off: a countdown minute passed, the reset line ends,
     /// or a new day began.
-    fn wake(&mut self) {
+    pub fn wake(&mut self) {
         self.probe.wakes += 1;
-        if Local::now().date_naive() != self.day && self.store.is_some() {
+        if now().date_naive() != self.day && self.store.is_some() {
             // Today, the 7/30-day ranges, streaks and the heatmap move on.
             self.refresh(false);
         }
@@ -213,16 +246,16 @@ impl App {
 
     /// Starts the timer for the next change on screen.
     fn schedule(&mut self, now: DateTime<Local>) {
-        let mut next = view::next_countdown_change(self.limits.as_ref(), now);
+        let mut next = view::next_countdown_change(self.shown_limits().as_ref(), now);
         let mut sooner = |d: Duration| next = Some(next.map_or(d, |n| n.min(d)));
         if let Some((_, until)) = self.reset_info {
             sooner(until - now);
         }
-        if self.store.is_some() {
-            let midnight = (now.date_naive() + Duration::days(1)).and_hms_opt(0, 0, 0);
-            if let Some(t) = midnight.and_then(|m| Local.from_local_datetime(&m).earliest()) {
-                sooner(t - now);
-            }
+        // Midnight: the heatmap and the ranges move on, and "Last updated
+        // 1:48 PM" becomes "yesterday, 1:48 PM".
+        let midnight = (now.date_naive() + Duration::days(1)).and_hms_opt(0, 0, 0);
+        if let Some(t) = midnight.and_then(|m| Local.from_local_datetime(&m).earliest()) {
+            sooner(t - now);
         }
         let Some(next) = next else {
             self.timer.stop();
@@ -256,8 +289,8 @@ impl App {
     fn refresh(&mut self, replay: bool) {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(store) = &self.store else { return };
-        let now = Local::now();
-        let snapshot = store.snapshot(self.limits, self.range, now);
+        let now = now();
+        let snapshot = store.snapshot(self.shown_limits(), self.range, now);
         self.day = now.date_naive();
         self.last_event = snapshot.last_event;
         if self.focus.is_some_and(|f| f >= snapshot.models.len()) {
@@ -369,8 +402,9 @@ impl App {
     /// Limits, warning or reset line, footer time; then the timer.
     fn show_limits(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let now = Local::now();
-        let resets = self.resets.update(self.limits.as_ref(), now);
+        let now = now();
+        let limits = self.shown_limits();
+        let resets = self.resets.update(limits.as_ref(), now);
         if resets.any() {
             let shown = self
                 .reset_info
@@ -384,13 +418,18 @@ impl App {
             self.reset_info = None;
         }
 
-        let (session, week) = view::limits(self.limits.as_ref(), now);
-        ui.set_session(limit_data(&session));
-        ui.set_week(limit_data(&week));
+        let (session, week) = view::limits(limits.as_ref(), now);
+        let data = |l: &view::LimitView| if self.connected { limit_data(l) } else { not_connected() };
+        ui.set_session(data(&session));
+        ui.set_week(data(&week));
         crate::pill::update(&ui);
         // A warning wins over the green reset line.
         let reset = self.reset_info.and_then(|(r, _)| view::reset_text(r));
         match (view::alert(session.pct, week.pct), reset) {
+            _ if !self.connected => {
+                ui.set_alert_level(LEVEL_NOT_CONNECTED);
+                ui.set_alert_text(view::LIMITS_NOT_CONNECTED.into());
+            }
             (Some(a), _) => {
                 ui.set_alert_level(level(a.level));
                 ui.set_alert_text(a.text.into());
@@ -406,12 +445,12 @@ impl App {
     }
 
     /// "Last updated": the newer of the bridge's last limits and the newest
-    /// history line.
+    /// history line, with its day unless that is today.
     fn show_footer(&self, ui: &AppWindow) {
-        let newest = self.limits.map(|l| l.updated_at).max(self.last_event);
+        let newest = self.shown_limits().map(|l| l.updated_at).max(self.last_event);
         ui.set_last_updated(
             newest
-                .map(|t| t.format("%-I:%M %p").to_string())
+                .map(|t| view::updated_text(t, now()))
                 .unwrap_or_default()
                 .into(),
         );
@@ -483,5 +522,16 @@ fn limit_data(l: &view::LimitView) -> LimitData {
         pct: l.pct as i32,
         sub: SharedString::from(l.sub.as_str()),
         level: level(l.level()),
+        off: false,
+    }
+}
+
+/// Both limits after Skip or Disconnect.
+fn not_connected() -> LimitData {
+    LimitData {
+        pct: 0,
+        sub: view::NOT_CONNECTED.into(),
+        level: 0,
+        off: true,
     }
 }

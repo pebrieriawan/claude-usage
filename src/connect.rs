@@ -10,10 +10,13 @@
 //! - Connect or Skip ends the setup: `setup_done`, and the Run entry as the
 //!   screen's "Launch at startup" box says.
 //! - Menu: "Disconnect Claude Code" puts the old status line back (with a
-//!   backup first); "Connect Claude Code" opens the screen again.
-//! - `--demo` never writes: Connect only closes the screen.
+//!   backup first). The limits then show as not connected at once, with a
+//!   Connect button under the models; it and the menu's "Connect Claude
+//!   Code" connect again without the screen, which only opens to say why it
+//!   failed.
+//! - `--demo` never writes: connecting only changes what shows.
 
-use crate::{pill, prefs, AppWindow};
+use crate::{app, pill, prefs, AppWindow};
 use claude_usage::settings::Settings;
 use claude_usage::setup;
 use slint::ComponentHandle;
@@ -21,7 +24,9 @@ use std::path::PathBuf;
 
 /// Sets the screen up. `show`: open on it.
 pub fn init(ui: &AppWindow, settings: &Settings, show: bool) {
-    refresh(ui);
+    if prefs::persistent() {
+        refresh(ui);
+    }
     ui.set_setup_startup(settings.launch_at_startup);
     ui.set_setup_error("".into());
     ui.set_setup(show);
@@ -38,13 +43,29 @@ pub fn init(ui: &AppWindow, settings: &Settings, show: bool) {
             finish(&ui);
         }
     });
+    let weak = ui.as_weak();
+    ui.on_connect_limits(move || {
+        if let Some(ui) = weak.upgrade() {
+            reconnect(&ui);
+        }
+    });
 }
 
-/// Updates the menu's Connect / Disconnect from the file as it is now.
+/// Reads Claude Code's settings file as it is now: the menu's label and the
+/// limits follow it.
 pub fn refresh(ui: &AppWindow) {
-    let connected = prefs::persistent()
-        && claude_settings().is_some_and(|p| setup::is_connected(&p));
+    if prefs::persistent() {
+        show(ui, claude_settings().is_some_and(|p| setup::is_connected(&p)));
+    }
+}
+
+fn show(ui: &AppWindow, connected: bool) {
+    if ui.get_connected() == connected {
+        return;
+    }
     ui.set_connected(connected);
+    app::with_app(|a| a.set_connected(connected));
+    ui.invoke_replay();
 }
 
 /// The menu item.
@@ -53,8 +74,15 @@ pub fn toggle(ui: &AppWindow) {
     if ui.get_connected() {
         disconnect(ui);
     } else {
+        reconnect(ui);
+    }
+}
+
+/// Connects without the screen; opens it only to say what went wrong.
+fn reconnect(ui: &AppWindow) {
+    if let Err(e) = install(ui) {
         ui.set_setup_startup(ui.get_launch_at_startup());
-        ui.set_setup_error("".into());
+        ui.set_setup_error(e.into());
         ui.set_setup(true);
     }
 }
@@ -74,32 +102,35 @@ fn backup_dir() -> Option<PathBuf> {
     claude_usage::app_dir().map(|d| d.join(setup::BACKUP_DIR))
 }
 
+/// The screen's Connect.
 fn connect(ui: &AppWindow) {
-    if !prefs::persistent() {
-        finish(ui);
-        return;
-    }
-    let result = (|| -> Result<setup::Done, String> {
-        let file = claude_settings().ok_or("Claude Code's folder was not found.")?;
-        let backups = backup_dir().ok_or("The app folder was not found.")?;
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let bridge = setup::bridge_next_to(&exe);
-        setup::connect(&file, &backups, &bridge, chrono::Local::now(), |previous| {
-            prefs::try_update(|s| s.previous_status_line = previous)
-        })
-        .map_err(|e| e.to_string())
-    })();
-    match result {
-        Ok(_) => {
-            refresh(ui);
-            finish(ui);
-        }
+    match install(ui) {
+        Ok(()) => finish(ui),
         Err(e) => ui.set_setup_error(e.into()),
     }
 }
 
+/// Makes the bridge Claude Code's status line.
+fn install(ui: &AppWindow) -> Result<(), String> {
+    if !prefs::persistent() {
+        show(ui, true);
+        return Ok(());
+    }
+    let file = claude_settings().ok_or("Claude Code's folder was not found.")?;
+    let backups = backup_dir().ok_or("The app folder was not found.")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bridge = setup::bridge_next_to(&exe);
+    setup::connect(&file, &backups, &bridge, chrono::Local::now(), |previous| {
+        prefs::try_update(|s| s.previous_status_line = previous)
+    })
+    .map_err(|e| e.to_string())?;
+    refresh(ui);
+    Ok(())
+}
+
 fn disconnect(ui: &AppWindow) {
     if !prefs::persistent() {
+        show(ui, false);
         return;
     }
     let (Some(file), Some(backups)) = (claude_settings(), backup_dir()) else {

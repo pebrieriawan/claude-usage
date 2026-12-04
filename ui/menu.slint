@@ -1,5 +1,10 @@
-// The ⋮ menu. Labels name the action
-// that will happen, not a check mark.
+// The ⋮ menu (tests/look/menu-open.png): View · Window ·
+// Limits, then Close to tray and Exit. Labels name the action that will
+// happen, not a check mark.
+//
+// `compact` (models-hidden-menu.png): with the models hidden the window is
+// short, so the group titles go and the rows are 28 px instead of 32.
+// The menu then fits in the window.
 //
 // Open/close animation: the window sets `scale` (0.94 → 1, from
 // the top-right corner) and `opacity`. The software renderer has no
@@ -13,11 +18,12 @@ component MenuItem inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <bool> danger;
+    in property <bool> compact;
     in property <float> scale: 1;
     callback clicked();
 
-    height: 34px * root.scale;
-    border-radius: 8px * root.scale;
+    height: (root.compact ? 28px : 32px) * root.scale;
+    border-radius: 7px * root.scale;
     background: Theme.hover.with-alpha(lit.value);
 
     lit := Tween { on: area.has-hover; }
@@ -31,9 +37,10 @@ component MenuItem inherits Rectangle {
             alignment: center;
             Image {
                 source: root.icon;
-                width: 16px * root.scale;
-                height: 16px * root.scale;
-                colorize: root.danger ? Theme.danger : Theme.text-secondary;
+                width: 15px * root.scale;
+                height: 15px * root.scale;
+                colorize: root.danger ? Theme.danger : Theme.text;
+                opacity: root.danger ? 1 : 0.7;
             }
         }
 
@@ -52,6 +59,38 @@ component MenuItem inherits Rectangle {
     }
 }
 
+component Title inherits Rectangle {
+    in property <string> text;
+    in property <float> scale: 1;
+
+    height: 26px * root.scale;
+
+    Text {
+        x: 10px * root.scale;
+        y: 8px * root.scale;
+        height: 14px * root.scale;
+        text: root.text;
+        font-size: 11px * root.scale;
+        font-weight: 600;
+        color: Theme.text-secondary;
+        vertical-alignment: center;
+    }
+}
+
+component Separator inherits Rectangle {
+    in property <float> scale: 1;
+
+    height: 9px * root.scale;
+
+    Rectangle {
+        x: 4px * root.scale;
+        width: parent.width - 8px * root.scale;
+        // One pixel at any display scale; 1px is sometimes two at 125 %.
+        height: 1phx;
+        background: Theme.border;
+    }
+}
+
 export component Menu inherits Rectangle {
     in property <bool> bar-view;
     in property <bool> show-models;
@@ -59,82 +98,93 @@ export component Menu inherits Rectangle {
     in property <bool> launch-at-startup;
     // Claude Code's status line runs the bridge.
     in property <bool> connected;
+    // No group titles, lower rows.
+    in property <bool> compact;
     in property <float> scale: 1;
     callback activated(MenuAction);
 
-    width: 216px * root.scale;
+    width: 224px * root.scale;
     height: list.preferred-height;
     border-radius: 12px * root.scale;
     background: Theme.menu-bg;
     border-width: 1px;
     border-color: Theme.border;
-    drop-shadow-blur: 24px * root.scale;
-    drop-shadow-offset-y: 6px * root.scale;
+    drop-shadow-blur: 32px * root.scale;
+    drop-shadow-offset-y: 12px * root.scale;
     drop-shadow-color: Theme.menu-shadow;
 
     // Clicks between the items must not reach the backdrop below.
     TouchArea { }
 
     list := VerticalLayout {
-        padding: 1px + 6px * root.scale;
+        padding-top: 1px + 4px * root.scale;
+        padding-bottom: 1px + 6px * root.scale;
+        padding-left: 1px + 6px * root.scale;
+        padding-right: 1px + 6px * root.scale;
         spacing: 0px;
 
+        if !root.compact: Title { scale: root.scale; text: "View"; }
         MenuItem {
             scale: root.scale;
-            icon: @image-url("../assets/external-link.svg");
-            label: "Open usage in browser";
-            clicked => { root.activated(MenuAction.open-browser); }
-        }
-        MenuItem {
-            scale: root.scale;
+            compact: root.compact;
             icon: root.bar-view ? @image-url("../assets/circle.svg") : @image-url("../assets/bars.svg");
             label: root.bar-view ? "Switch to ring view" : "Switch to bar view";
             clicked => { root.activated(MenuAction.toggle-view); }
         }
         MenuItem {
             scale: root.scale;
+            compact: root.compact;
             icon: root.show-models ? @image-url("../assets/eye-off.svg") : @image-url("../assets/eye.svg");
             label: root.show-models ? "Hide model usage" : "Show model usage";
             clicked => { root.activated(MenuAction.toggle-models); }
         }
+
+        Separator { scale: root.scale; }
+        if !root.compact: Title { scale: root.scale; text: "Window"; }
         MenuItem {
             scale: root.scale;
+            compact: root.compact;
             icon: root.pinned ? @image-url("../assets/pin-off.svg") : @image-url("../assets/pin.svg");
             label: root.pinned ? "Unpin from top" : "Keep on top";
             clicked => { root.activated(MenuAction.toggle-pin); }
         }
         MenuItem {
             scale: root.scale;
+            compact: root.compact;
             icon: root.launch-at-startup ? @image-url("../assets/power-off.svg") : @image-url("../assets/power.svg");
             label: root.launch-at-startup ? "Don't launch at startup" : "Launch at startup";
             clicked => { root.activated(MenuAction.toggle-startup); }
         }
+
+        Separator { scale: root.scale; }
+        if !root.compact: Title { scale: root.scale; text: "Limits"; }
         MenuItem {
             scale: root.scale;
+            compact: root.compact;
+            icon: @image-url("../assets/external-link.svg");
+            label: "Open usage in browser";
+            clicked => { root.activated(MenuAction.open-browser); }
+        }
+        MenuItem {
+            scale: root.scale;
+            compact: root.compact;
             icon: root.connected ? @image-url("../assets/unlink.svg") : @image-url("../assets/link.svg");
             label: root.connected ? "Disconnect Claude Code" : "Connect Claude Code";
             clicked => { root.activated(MenuAction.toggle-connect); }
         }
 
-        Rectangle {
-            height: 11px * root.scale;
-            Rectangle {
-                x: 4px * root.scale;
-                width: parent.width - 8px * root.scale;
-                height: 1px;
-                background: Theme.border;
-            }
-        }
-
+        Separator { scale: root.scale; }
         MenuItem {
             scale: root.scale;
+            compact: root.compact;
             icon: @image-url("../assets/tray.svg");
             label: "Close to tray";
             clicked => { root.activated(MenuAction.close-to-tray); }
         }
         MenuItem {
             scale: root.scale;
-            icon: @image-url("../assets/power.svg");
+            compact: root.compact;
+            icon: @image-url("../assets/exit.svg");
             label: "Exit";
             danger: true;
             clicked => { root.activated(MenuAction.exit); }

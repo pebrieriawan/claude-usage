@@ -1,7 +1,7 @@
 // Session and weekly limits: ring view, bar view and the
 // one-line warning under Models.
 
-import { Theme, Anim } from "theme.slint";
+import { Theme, Anim, Tween } from "theme.slint";
 
 export struct LimitData {
     // Rounded percentage used, 0–100.
@@ -10,11 +10,15 @@ export struct LimitData {
     sub: string,
     // 0 normal (blue), 1 high (yellow), 2 critical (red).
     level: int,
+    // Claude Code is not connected: an empty track and a dash, no number.
+    off: bool,
 }
 
 // "10%": number with a smaller, quieter percent sign on the same baseline.
 component Percent inherits Rectangle {
     in property <int> value;
+    // No data: "–", without the sign.
+    in property <bool> off;
     in property <length> size;
     in property <length> sign-size;
     in property <int> weight: 700;
@@ -25,7 +29,7 @@ component Percent inherits Rectangle {
     num := Text {
         x: 0;
         y: 0;
-        text: root.value;
+        text: root.off ? "–" : root.value;
         font-size: root.size;
         font-weight: root.weight;
         letter-spacing: root.size * -0.03;
@@ -35,7 +39,7 @@ component Percent inherits Rectangle {
     sign := Text {
         x: num.preferred-width;
         y: num.font-metrics.ascent - self.font-metrics.ascent;
-        text: "%";
+        text: root.off ? "" : "%";
         font-size: root.sign-size;
         font-weight: 600;
         color: Theme.text-secondary;
@@ -53,7 +57,20 @@ component Ring inherits Rectangle {
     width: 112px;
     height: 112px;
 
-    Path {
+    // Not connected: 32 dashes that divide the ring exactly (2π·50 / 32),
+    // as the design draws it.
+    if root.data.off: Path {
+        width: 112px;
+        height: 112px;
+        viewbox-width: 112;
+        viewbox-height: 112;
+        stroke: Theme.track;
+        stroke-width: 8px;
+        stroke-dash-array: [3.272px, 6.545px];
+        commands: "M 56 6 A 50 50 0 1 1 56 106 A 50 50 0 1 1 56 6";
+    }
+
+    if !root.data.off: Path {
         width: 112px;
         height: 112px;
         viewbox-width: 112;
@@ -63,7 +80,7 @@ component Ring inherits Rectangle {
         commands: "M 56 6 A 50 50 0 1 1 56 106 A 50 50 0 1 1 56 6 Z";
     }
 
-    if root.shown > 0.05: Path {
+    if root.shown > 0.05 && !root.data.off: Path {
         width: 112px;
         height: 112px;
         viewbox-width: 112;
@@ -85,13 +102,14 @@ component Ring inherits Rectangle {
             alignment: center;
             Percent {
                 value: round(root.shown);
+                off: root.data.off;
                 size: 28px;
                 sign-size: 16px;
             }
         }
 
         Text {
-            text: "used";
+            text: root.data.off ? "no data" : "used";
             font-size: 11px;
             color: Theme.text-secondary;
             horizontal-alignment: center;
@@ -186,6 +204,7 @@ component Bar inherits VerticalLayout {
             alignment: center;
             Percent {
                 value: round(root.shown);
+                off: root.data.off;
                 size: 15px;
                 sign-size: 12px;
             }
@@ -206,7 +225,7 @@ component Bar inherits VerticalLayout {
             height: 8px;
             border-radius: 4px;
             background: Theme.level-color(root.data.level);
-            visible: root.shown > 0.05;
+            visible: root.shown > 0.05 && !root.data.off;
         }
     }
 
@@ -253,29 +272,57 @@ export component BarView inherits Rectangle {
     }
 }
 
+// Blue "Connect" button of the "Limits not connected" line.
+component ConnectButton inherits Rectangle {
+    callback clicked();
+
+    width: label.preferred-width + 24px;
+    height: 26px;
+    border-radius: 7px;
+    background: Theme.cta.brighter(0.12 * lit.value);
+
+    lit := Tween { on: area.has-hover; }
+
+    label := Text {
+        text: "Connect";
+        font-size: 12px;
+        font-weight: 600;
+        color: Theme.on-cta;
+    }
+
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 // Info line under Models: warning, level 1 yellow, 2 red;
-// or level 3, the green line after a reset.
+// level 3, the green line after a reset; or level 4, blue, limits
+// not connected, with a Connect button.
 export component AlertLine inherits Rectangle {
     in property <int> level;
     in property <string> text;
+    callback connect();
 
-    property <color> fg: root.level == 3 ? Theme.info-green-text
+    property <color> fg: root.level == 4 ? Theme.info-blue-text
+        : root.level == 3 ? Theme.info-green-text
         : root.level == 2 ? Theme.info-red-text : Theme.info-yellow-text;
 
     height: 36px;
     border-radius: 10px;
-    background: root.level == 3 ? Theme.info-green-bg
+    background: root.level == 4 ? Theme.info-blue-bg
+        : root.level == 3 ? Theme.info-green-bg
         : root.level == 2 ? Theme.info-red-bg : Theme.info-yellow-bg;
 
     HorizontalLayout {
         padding-left: 12px;
-        padding-right: 12px;
+        padding-right: root.level == 4 ? 6px : 12px;
         spacing: 8px;
 
         VerticalLayout {
             alignment: center;
             Image {
-                source: root.level == 3 ? @image-url("../assets/check-circle.svg") : @image-url("../assets/alert.svg");
+                source: root.level == 4 ? @image-url("../assets/link-bold.svg") : root.level == 3 ? @image-url("../assets/check-circle.svg") : @image-url("../assets/alert.svg");
                 width: 14px;
                 height: 14px;
                 colorize: root.fg;
@@ -290,6 +337,11 @@ export component AlertLine inherits Rectangle {
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
+        }
+
+        if root.level == 4: VerticalLayout {
+            alignment: center;
+            ConnectButton { clicked => { root.connect(); } }
         }
     }
 }

@@ -69,7 +69,8 @@ component Tabs inherits Rectangle {
     }
 }
 
-// Footer: plan label left, "Last updated h:mm AM/PM" right.
+// Footer: plan label left, "Last updated …" right. The text says which
+// day unless it was today.
 component Footer inherits VerticalLayout {
     in property <string> plan;
     in property <string> last-updated;
@@ -116,6 +117,7 @@ component UsageTab inherits VerticalLayout {
     in property <bool> loading;
     callback cycle-range();
     callback toggle-focus(int);
+    callback connect();
 
     spacing: 12px;
 
@@ -142,6 +144,7 @@ component UsageTab inherits VerticalLayout {
     if root.alert-level > 0: AlertLine {
         level: root.alert-level;
         text: root.alert-text;
+        connect => { root.connect(); }
     }
 }
 
@@ -156,7 +159,8 @@ export component AppWindow inherits Window {
     // Ring (false) or bar (true) view, switched from the menu.
     in property <bool> bar-view;
     in property <bool> show-models: true;
-    // 0 none, 1 yellow, 2 red (warnings), 3 green (a limit has reset).
+    // 0 none, 1 yellow, 2 red (warnings), 3 green (a limit has reset),
+    // 4 blue (limits not connected).
     in property <int> alert-level;
     in property <string> alert-text;
     in property <[ModelRowData]> models;
@@ -181,12 +185,14 @@ export component AppWindow inherits Window {
     // Connect screen instead of the tabs, until Connect or Skip.
     in-out property <bool> setup;
     // Claude Code's status line runs the bridge.
-    in property <bool> connected;
+    in property <bool> connected: true;
     // The screen's "Launch at startup" box.
     in-out property <bool> setup-startup: true;
     // Why Connect failed; empty when it did not.
     in property <string> setup-error;
     callback setup-connect();
+    // "Connect" in the "Limits not connected" line: no screen in between.
+    callback connect-limits();
     callback setup-skip();
 
     callback start-drag(length, length);
@@ -198,11 +204,15 @@ export component AppWindow inherits Window {
     // Double-click on the window; Rust shows the pill and sets `folded`.
     callback collapse();
 
-    // Collapsed to the pill: the panel shrinks into its top-right corner
-    // (380 ms) and fades (240 ms), as the design. Expanding runs it back.
-    // Rust hides the window once folded. No transforms in the software
-    // renderer: the panel's clip shrinks, the content stays in place.
+    // Collapsed to the pill: the panel shrinks to 0.3 of its size into its
+    // top-right corner (380 ms) and fades (240 ms). Expanding runs it back.
+    // The software renderer has no transforms, so while `folding` the panel
+    // itself is hidden and a picture of it, scaled in Rust (src/fold.rs), is
+    // drawn instead; the rest of the window is transparent.
     in-out property <bool> folded;
+    in-out property <bool> folding;
+    // The picture for `Clock.unfold` (0 small … 1 full size), window-sized.
+    pure callback fold-frame(float) -> image;
     changed folded => {
         Clock.run(Channel.unfold, -1, root.folded ? 0 : 1, 380ms, 0ms, Curve.snappy);
         Clock.run(Channel.unfade, -1, root.folded ? 0 : 1, 240ms, 0ms, Curve.standard);
@@ -225,11 +235,23 @@ export component AppWindow inherits Window {
         Anim.replay();
     }
 
+    // Charts at their end at once: the picture of an expanding panel shows
+    // the real numbers.
+    public function finish-charts() {
+        Clock.run(Channel.chart, 1, 1, 0ms, 0ms, Curve.linear);
+        Clock.run(Channel.chart-t, 1, 1, 0ms, 0ms, Curve.linear);
+    }
+
     changed tab => {
         Anim.replay();
         root.tab-changed();
     }
 
+    // Height of the content. Rust keeps the window on the screen when it
+    // changes, and knows it before the window is shown.
+    out property <length> content-height: layout.preferred-height;
+    callback content-resized();
+    changed content-height => { root.content-resized(); }
 
     title: "Claude Usage";
     icon: @image-url("../assets/logo.svg");
@@ -242,16 +264,16 @@ export component AppWindow inherits Window {
     height: layout.preferred-height;
 
     panel := Rectangle {
-        width: root.width * (0.3 + 0.7 * Clock.unfold);
-        height: root.height * (0.3 + 0.7 * Clock.unfold);
-        x: root.width - self.width;
+        width: root.width;
+        height: root.height;
+        x: 0;
         y: 0;
-        border-radius: Theme.radius-window * (0.3 + 0.7 * Clock.unfold);
+        visible: !root.folding;
+        border-radius: Theme.radius-window;
         background: Theme.window-bg;
         border-width: 1px;
         border-color: Theme.border;
         clip: true;
-        opacity: Clock.unfade;
 
         // Under everything: a double-click on any part without its own
         // click (cards, text, empty space) collapses the window.
@@ -263,10 +285,8 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Laid out at full size whatever the panel's size, so nothing
-        // reflows while it folds.
         layout := VerticalLayout {
-            x: -panel.x;
+            x: 0;
             y: 0;
             width: root.width;
             height: root.height;
@@ -321,6 +341,7 @@ export component AppWindow inherits Window {
                 loading: root.loading;
                 cycle-range => { root.cycle-range(); }
                 toggle-focus(i) => { root.toggle-focus(i); }
+                connect => { root.connect-limits(); }
             }
             if !root.setup && root.tab == Tab.stats: StatsTab {
                 stats: root.stats;
@@ -339,6 +360,16 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.folding && Clock.unfade > 0: Image {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        image-fit: fill;
+        source: root.fold-frame(Clock.unfold);
+        opacity: Clock.unfade;
+    }
+
     // Open menu: a click anywhere outside it, ⋮ included, closes it.
     if root.menu-open: TouchArea {
         pointer-event(event) => {
@@ -350,11 +381,12 @@ export component AppWindow inherits Window {
 
     // Under the header, 16 px from the right edge, as in the design. Stays
     // while it fades out, but its items no longer act.
-    if root.menu-open || Clock.menu-fade > 0: Menu {
+    if !root.folding && (root.menu-open || Clock.menu-fade > 0): Menu {
         scale: 0.94 + 0.06 * Clock.menu-grow;
         x: root.width - self.width - 16px;
         y: 56px - 6px * (1 - Clock.menu-grow);
         opacity: Clock.menu-fade;
+        compact: root.tab == Tab.usage && !root.show-models;
         bar-view: root.bar-view;
         show-models: root.show-models;
         pinned: root.pinned;

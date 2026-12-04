@@ -134,8 +134,8 @@ fn snapshot_all_time_from_fixtures() {
     assert_eq!(s.model_count, 4);
     let names: Vec<&str> = s.models.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(names, ["Opus 5.5", "Sonnet 5", "Fable 5.2"]);
-    assert_eq!(format::share(s.models[0].share), "88%"); // 7130 / 8070
-    assert_eq!(format::share(s.models[1].share), "11%"); // 920 / 8070
+    assert_eq!(format::share(s.models[0].share), "88.4%"); // 7130 / 8070
+    assert_eq!(format::share(s.models[1].share), "11.4%"); // 920 / 8070
     assert_eq!(format::share(s.models[2].share), "0.1%"); // 10 / 8070
                                                           // Shares are taken from all four models, not only the three shown.
     let shown: f64 = s.models.iter().map(|m| m.share).sum();

@@ -5,15 +5,16 @@
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromRect, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    PostMessageW, SetForegroundWindow, SystemParametersInfoW, HTCAPTION, SPI_GETWORKAREA,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_NCLBUTTONDOWN,
+    PostMessageW, SetForegroundWindow, SetWindowPos, SystemParametersInfoW, HTCAPTION, HWND_TOP,
+    SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    WM_NCLBUTTONDOWN,
 };
 
 /// Gap between the window and the screen edges, in logical pixels.
@@ -117,14 +118,26 @@ pub fn scale_at(x: i32, y: i32) -> f32 {
 /// Work area (taskbar excluded) of the monitor nearest to the point:
 /// left, top, right, bottom in physical pixels.
 pub fn work_area_at(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
+    work_area(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
+}
+
+/// Work area of the monitor that shows most of a rectangle, or the nearest.
+pub fn work_area_of(pos: (i32, i32), size: (i32, i32)) -> Option<(i32, i32, i32, i32)> {
+    let rect = RECT {
+        left: pos.0,
+        top: pos.1,
+        right: pos.0 + size.0,
+        bottom: pos.1 + size.1,
+    };
+    work_area(unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST) })
+}
+
+fn work_area(monitor: HMONITOR) -> Option<(i32, i32, i32, i32)> {
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    let found = unsafe {
-        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
-        GetMonitorInfoW(monitor, &mut info)
-    };
+    let found = unsafe { GetMonitorInfoW(monitor, &mut info) };
     found.as_bool().then(|| {
         let r = info.rcWork;
         (r.left, r.top, r.right, r.bottom)
@@ -134,6 +147,16 @@ pub fn work_area_at(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
 /// Whether the left mouse button is held right now.
 pub fn left_button_down() -> bool {
     unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 }
+}
+
+/// Puts the window above the widget's other one, without the focus.
+pub fn raise(window: &slint::Window) {
+    if let Some(hwnd) = hwnd(window) {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        unsafe {
+            let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, flags);
+        }
+    }
 }
 
 /// Puts the window in front and gives it the focus (tray "Show").

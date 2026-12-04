@@ -6,7 +6,7 @@
 //!
 //! `cargo test offscreen -- --nocapture`
 
-use crate::{app, demo, motion, AppWindow, Clock, PillWindow, Tab, Theme};
+use crate::{app, demo, fold, motion, AppWindow, Clock, PillWindow, Tab, Theme};
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
 };
@@ -113,6 +113,7 @@ fn offscreen() {
     let pill = PillWindow::new().unwrap();
     motion::set_fake_now(0);
     motion::wire!(&ui);
+    fold::wire(&ui);
     motion::wire!(&pill);
     let (main_win, pill_win) = {
         let w = windows.borrow();
@@ -148,10 +149,11 @@ fn offscreen() {
     let pill_size = phys(216.0, 78.0);
     let light_bg = [0xE9, 0xE9, 0xEC];
 
-    // Collapse: the panel folds into its top-right corner; the pill grows
+    // Collapse: the panel shrinks into its top-right corner; the pill grows
     // in after 120 ms. Frames at 0, 120, 240, 380 ms (main) and 120, 240,
     // 460 ms (pill), then the expand halfway.
     let mut frames = vec![draw(&main_win, main_size)];
+    assert!(fold::start(&ui, (main_size.0 as f32, 0.0)), "no picture of the panel");
     ui.set_folded(true);
     pill.set_open(true);
     pill.invoke_replay();
@@ -181,6 +183,8 @@ fn offscreen() {
         frames.push(draw(&main_win, main_size));
     }
     save_strip("expand-main", &frames, light_bg);
+    ui.set_folding(false);
+    fold::clear();
 
     // Pill in the dark theme, as the design.
     now += 2_000;

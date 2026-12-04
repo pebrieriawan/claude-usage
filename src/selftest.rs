@@ -37,6 +37,10 @@
 //!   signing in to Windows: no Connect screen, the data and the limits show,
 //!   the Run entry's path is written again.
 //!
+//! - `polish` (steps 30-36): the widget stays on the
+//!   screen, the menu, the Connect screen, Not connected, the models' share,
+//!   the collapse/expand frames and "Last updated".
+//!
 //! The Run entry is written only under `HKCU\Software\ClaudeUsageSelftest`
 //! (`CLAUDE_USAGE_RUN_KEY`), which every run deletes at its start and end.
 //! `setup` and `boot` also check that the real `~/.claude/settings.json`,
@@ -47,7 +51,7 @@
 //! demo's (`--demo main`), except for `realtime` and `live`, whose app
 //! folders are `target/selftest/{realtime,live}/appdir`.
 
-use crate::{app, motion, pill, AppWindow, Clock, PillWindow, Tab, Theme};
+use crate::{app, motion, pill, place, AppWindow, Clock, PillWindow, Tab, Theme};
 use claude_usage::settings::{self, Settings, ThemeMode};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalPosition, Timer};
@@ -67,6 +71,7 @@ pub enum Mode {
     Live,
     Setup,
     Boot,
+    Polish,
 }
 
 impl Mode {
@@ -77,8 +82,8 @@ impl Mode {
 }
 
 // Places in the main window (logical pixels, ui/app.slint layout).
-const MOON: (f32, f32) = (312.0, 36.0);
-const MORE: (f32, f32) = (346.0, 36.0);
+const MOON: (f32, f32) = (310.0, 36.0);
+const MORE: (f32, f32) = (344.0, 36.0);
 const USAGE_TAB: (f32, f32) = (107.0, 84.0);
 const STATS_TAB: (f32, f32) = (276.0, 84.0);
 const RANGE: (f32, f32) = (313.0, 350.0);
@@ -140,6 +145,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         Some("live") => Mode::Live,
         Some("setup") => Mode::Setup,
         Some("boot") => Mode::Boot,
+        Some("polish") => Mode::Polish,
         _ => return None,
     };
     // The Run entry goes to the test key only, empty at the start.
@@ -164,8 +170,13 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
             setup_done: true,
             ..Default::default()
         };
+        let s = if mode == Mode::Polish { polish_settings(s) } else { s };
         s.save(&settings_path()).ok()?;
     }
+    // A made-up Claude folder, connected to the bridge.
+    let claude = dir().join("claude");
+    std::env::set_var("CLAUDE_CONFIG_DIR", &claude);
+    write_connected(&claude)?;
     MODE.with(|m| m.set(Some(mode)));
     Some(mode)
 }
@@ -331,6 +342,7 @@ fn finish() {
         Mode::Live => "live",
         Mode::Setup => "setup",
         Mode::Boot => "boot",
+        Mode::Polish => "polish",
     };
     // Never leave a test Run entry behind.
     let _ = startup::delete_test_key(startup::TEST_KEY);
@@ -452,6 +464,7 @@ pub fn start() {
         Mode::Live => live(),
         Mode::Setup => setup(),
         Mode::Boot => boot(),
+        Mode::Polish => polish(),
     }
 }
 
@@ -644,7 +657,8 @@ fn steps() {
             }
         })
         .then(190, || snap("6-expand-190ms", ui().window()))
-        .then(1000, move || {
+        // The charts replay once the panel is open: 380 + 900 ms.
+        .then(1300, move || {
             let ui = ui();
             let p = pill_window();
             check(!pill::folded(), "still collapsed");
@@ -653,14 +667,10 @@ fn steps() {
             check(near(ui.global::<Clock>().get_unfold(), 1.0), "panel not unfolded");
             check(near(ui.global::<Clock>().get_chart(), 1.0), "charts not replayed to the end");
             let (ax, ay) = anchor.get();
-            let scale = ui.window().scale_factor();
-            let mut x = ax - (380.0 * scale).round() as i32;
-            if let Some((left, _, _, _)) = crate::window::work_area_at(ax - 1, ay) {
-                x = x.max(left);
-            }
+            let want = place::main_at_pill(&ui, (ax, ay));
             let got = ui.window().position();
-            note(format!("main window at {got:?}, expected ({x}, {ay})"));
-            check(got == PhysicalPosition::new(x, ay), "main window not at the pill");
+            note(format!("pill corner ({ax}, {ay}), main window at {got:?}, expected {want:?}"));
+            check(got == want, "main window not at the pill");
             check(!saved().collapsed, "expanded not saved");
             frames("expand", 40);
             snap("6-expanded", ui.window());
@@ -829,6 +839,7 @@ fn prepare_files(mode: Mode) -> Option<()> {
         return Some(());
     }
     std::env::set_var("CLAUDE_CONFIG_DIR", base.join("claude"));
+    write_connected(&base.join("claude"))?;
     let now = Utc::now();
     let mut text = usage_line("h1", "claude-opus-5-5", 120_000, now - chrono::Duration::hours(26));
     text += &usage_line("h2", "claude-opus-5-5", 80_000, now - chrono::Duration::hours(2));
@@ -1336,6 +1347,9 @@ fn setup_base() -> PathBuf {
 }
 
 fn claude_file() -> PathBuf {
+    if mode() == Mode::Polish {
+        return dir().join("claude").join("settings.json");
+    }
     setup_base().join("claude").join("settings.json")
 }
 
@@ -1401,20 +1415,27 @@ fn height() -> f32 {
 
 // The Connect screen's last row (ui/connect.slint), from the bottom edge.
 fn row_y() -> f32 {
-    height() - 20.0 - 17.0
+    height() - 20.0 - 18.0
 }
 fn connect_button() -> (f32, f32) {
-    (380.0 - 20.0 - 48.0, row_y())
+    (380.0 - 20.0 - 44.0, row_y())
 }
 fn skip_button() -> (f32, f32) {
-    (380.0 - 20.0 - 96.0 - 8.0 - 36.0, row_y())
+    (380.0 - 20.0 - 89.0 - 8.0 - 30.0, row_y())
+}
+/// Connect in the "Limits not connected" line, above the footer.
+fn banner_connect() -> (f32, f32) {
+    (317.0, height() - 83.0)
 }
 fn startup_box() -> (f32, f32) {
     (20.0 + 8.0, row_y())
 }
-// ⋮ menu items (ui/menu.slint): 34 px rows from y = 56 + 7.
-const MENU_CONNECT: (f32, f32) = (256.0, 56.0 + 7.0 + 5.0 * 34.0 + 17.0);
-const MENU_TRAY: (f32, f32) = (256.0, 56.0 + 7.0 + 6.0 * 34.0 + 11.0 + 17.0);
+// ⋮ menu items (tests/look/menu-open.png, and models-hidden-menu.png).
+const MENU_MODELS: (f32, f32) = (256.0, 135.0);
+const MENU_STARTUP: (f32, f32) = (256.0, 234.0);
+const MENU_CONNECT: (f32, f32) = (256.0, 333.0);
+const MENU_TRAY: (f32, f32) = (256.0, 374.0);
+const COMPACT_MODELS: (f32, f32) = (256.0, 103.0);
 
 fn open_menu() {
     click(ui().window(), MORE);
@@ -1615,16 +1636,16 @@ fn setup() {
             check(test_entry().current().is_some(), "Disconnect removed the Run entry");
             note("settings.json back to the original, byte for byte".into());
         })
-        // 26. The screen again from the menu: Skip with the box off, then
-        // Connect with it on.
+        // 26. Skip with the box off, as on a first run, then Connect from
+        // the line under the models.
         .then(300, || {
-            begin(26, "Connect screen from the menu: Skip, then Connect");
-            open_menu();
+            begin(26, "Skip on the Connect screen, then Connect from the banner");
+            let ui = ui();
+            check(session().off && alert().0 == 4, "not shown as not connected");
+            ui.set_setup(true);
         })
-        .then(400, || click(ui().window(), MENU_CONNECT))
         .then(500, || {
             let ui = ui();
-            check(ui.get_setup(), "menu did not open the Connect screen");
             check(ui.get_setup_startup(), "box not checked (launch is on)");
             click(ui.window(), startup_box());
         })
@@ -1643,14 +1664,15 @@ fn setup() {
             check(test_entry().current().is_none(), "Run entry still there with the box off");
             check(!ui.get_launch_at_startup() && !app_settings().launch_at_startup, "launch still on");
             check(backups().len() == 2, "Skip made a backup");
+            check(session().off && alert().0 == 4, "Skip: not shown as not connected");
+            snap("26-skipped", ui.window());
+            click(ui.window(), banner_connect());
+        })
+        .then(500, || {
+            check(session().pct == 35 && !session().off, "limits not back at once");
             open_menu();
         })
-        .then(400, || click(ui().window(), MENU_CONNECT))
-        .then(500, || {
-            check(!ui().get_setup_startup(), "box not unchecked (launch is off)");
-            click(ui().window(), startup_box());
-        })
-        .then(300, || click(ui().window(), connect_button()))
+        .then(400, || click(ui().window(), MENU_STARTUP))
         .then(500, || {
             let ui = ui();
             check(!ui.get_setup() && ui.get_connected(), "not connected again");
@@ -1754,4 +1776,438 @@ fn boot() {
             finish();
         })
         .play();
+}
+
+// --- Fixes ---------------------------------------------------------------
+
+/// Claude Code settings whose status line is this build's bridge.
+fn write_connected(claude: &Path) -> Option<()> {
+    let v = serde_json::json!({
+        "model": "opus",
+        "statusLine": {"type": "command", "command": claude_setup::bridge_command(&bridge_path())}
+    });
+    std::fs::create_dir_all(claude).ok()?;
+    std::fs::write(claude.join("settings.json"), serde_json::to_vec_pretty(&v).ok()?).ok()
+}
+
+/// The widget was left half off the screen's bottom-right corner.
+fn polish_settings(s: Settings) -> Settings {
+    let (right, bottom) = crate::window::work_area_at(0, 0).map_or((1920, 1080), |a| (a.2, a.3));
+    Settings {
+        window: Some(settings::Position { x: right - 200, y: bottom - 300 }),
+        ..s
+    }
+}
+
+/// The shown window (the pill without its shadow): left, top, right, bottom.
+fn shown_rect() -> (i32, i32, i32, i32) {
+    if pill::folded() {
+        let (x, y) = pill::anchor().unwrap_or_default();
+        let (w, h) = pill::pill_size(&pill_window(), (x, y));
+        return (x - w, y, x, y + h);
+    }
+    let (p, s) = (ui().window().position(), ui().window().size());
+    (p.x, p.y, p.x + s.width as i32, p.y + s.height as i32)
+}
+
+fn check_inside(what: &str) {
+    let r = shown_rect();
+    let a = crate::window::work_area_of((r.0, r.1), (r.2 - r.0, r.3 - r.1)).unwrap_or_default();
+    note(format!("{what}: {r:?} in {a:?}"));
+    check(
+        r.0 >= a.0 && r.1 >= a.1 && r.2 <= a.2 && r.3 <= a.3,
+        format!("{what}: outside the screen"),
+    );
+}
+
+/// Puts the shown window where a drag could leave it.
+fn put(x: i32, y: i32) {
+    let at = PhysicalPosition::new(x, y);
+    if pill::folded() {
+        pill_window().window().set_position(at);
+    } else {
+        ui().window().set_position(at);
+    }
+}
+
+/// Places partly outside each corner of the first screen.
+fn corners() -> [(&'static str, (i32, i32)); 4] {
+    let a = crate::window::work_area_at(0, 0).unwrap_or_default();
+    [
+        ("top left", (a.0 - 60, a.1 - 30)),
+        ("top right", (a.2 - 100, a.1 - 30)),
+        ("bottom right", (a.2 - 100, a.3 - 40)),
+        ("bottom left", (a.0 - 60, a.3 - 40)),
+    ]
+}
+
+/// What the desktop shows now: the panel and the pill at their places, over
+/// grey (each drawn by Slint). `at`: the panel's corner on the screen.
+fn desktop(at: PhysicalPosition, size: (u32, u32)) -> Vec<u8> {
+    let mut rgb = [0xE9u8, 0xE9, 0xEC].repeat((size.0 * size.1) as usize);
+    for win in [ui().window(), pill_window().window()] {
+        if !win.is_visible() {
+            continue;
+        }
+        let Ok(b) = win.take_snapshot() else { continue };
+        let p = win.position();
+        let margin = 24;
+        for (i, px) in b.as_slice().iter().enumerate() {
+            let x = i as i32 % b.width() as i32 + p.x - at.x + margin;
+            let y = i as i32 / b.width() as i32 + p.y - at.y + margin;
+            if x < 0 || y < 0 || x >= size.0 as i32 || y >= size.1 as i32 {
+                continue;
+            }
+            let o = ((y as u32 * size.0 + x as u32) * 3) as usize;
+            for (d, c) in rgb[o..o + 3].iter_mut().zip([px.r, px.g, px.b]) {
+                let a = px.a as u32;
+                *d = ((c as u32 * a + *d as u32 * (255 - a) + 127) / 255) as u8;
+            }
+        }
+    }
+    rgb
+}
+
+/// Frames at exact times of the running animation, side by side.
+fn strip(name: &str, start: i64, times: &[i64], at: PhysicalPosition) {
+    let s = ui().window().size();
+    let size = (s.width + 48, s.height + 48);
+    let frames: Vec<Vec<u8>> = times
+        .iter()
+        .map(|t| {
+            motion::set_fake_now(start + t);
+            motion::tick();
+            let c = ui().global::<Clock>().get_unfold();
+            let (pc, pf) = {
+                let p = pill_window();
+                let c = p.global::<Clock>();
+                (c.get_pill_grow(), c.get_pill_fade())
+            };
+            note(format!(
+                "{t} ms: panel scale {:.2}, opacity {:.2}; pill scale {:.2}, opacity {pf:.2}",
+                0.3 + 0.7 * c,
+                ui().global::<Clock>().get_unfade(),
+                0.6 + 0.4 * pc,
+            ));
+            desktop(at, size)
+        })
+        .collect();
+    let (w, n) = (size.0 as usize * 3, frames.len());
+    let mut rgb = Vec::with_capacity(w * n * size.1 as usize);
+    for y in 0..size.1 as usize {
+        for f in &frames {
+            rgb.extend_from_slice(&f[y * w..(y + 1) * w]);
+        }
+    }
+    let file = format!("{name}.png");
+    let saved = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let out = std::io::BufWriter::new(std::fs::File::create(dir().join(&file))?);
+        let mut enc = png::Encoder::new(out, size.0 * n as u32, size.1);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()?.write_image_data(&rgb)?;
+        Ok(())
+    })();
+    match saved {
+        Ok(()) => with_step(|s| s.pngs.push(file)),
+        Err(e) => check(false, format!("PNG {file}: {e}")),
+    }
+}
+
+/// The widget's clock at `time` today, `days` from today.
+fn set_clock(days: i64, time: (u32, u32, u32)) {
+    let now = Local::now();
+    let day = now.date_naive() + chrono::Duration::days(days);
+    let at = day
+        .and_hms_opt(time.0, time.1, time.2)
+        .and_then(|t| Local.from_local_datetime(&t).earliest())
+        .unwrap_or(now);
+    app::CLOCK_OFFSET.with(|o| o.set(at - now));
+    app::with_app(app::App::wake);
+}
+
+fn footer() -> String {
+    ui().get_last_updated().to_string()
+}
+
+fn polish() {
+    let start = Rc::new(Cell::new((0i64, PhysicalPosition::new(0, 0))));
+    let mut s = Script::new()
+        // 30. Always on the screen.
+        .then(1500, || {
+            begin(30, "Panel and pill stay on the screen");
+            check_inside("start, saved half off the screen");
+        });
+    for (name, (x, y)) in corners() {
+        s = s
+            .then(100, move || {
+                put(x, y);
+                place::after_drag(|| {});
+            })
+            .then(400, move || check_inside(&format!("panel dropped {name}")));
+    }
+    // Height changes at the bottom edge: models hidden, then shown.
+    s = s
+        .then(100, || click(ui().window(), MORE))
+        .then(400, || click(ui().window(), MENU_MODELS))
+        .then(500, || {
+            check(!ui().get_show_models(), "models not hidden");
+            let a = crate::window::work_area_at(0, 0).unwrap_or_default();
+            put(300, a.3 - ui().window().size().height as i32);
+        })
+        .then(200, || {
+            check_inside("short panel at the bottom");
+            click(ui().window(), MORE);
+        })
+        // 31. The menu of the short panel.
+        .then(400, || {
+            let bottom = 56.0 + 263.0;
+            note(format!("short panel {:.0} px high, menu ends at {bottom}", height()));
+            check(height() >= bottom, "menu runs past the window");
+            snap("31-menu-compact", ui().window());
+            click(ui().window(), COMPACT_MODELS);
+        })
+        .then(500, || {
+            check(ui().get_show_models(), "models not shown again");
+            check_inside("panel grown at the bottom");
+            // Another monitor setup: Windows tells every top-level window.
+            let a = crate::window::work_area_at(0, 0).unwrap_or_default();
+            put(a.2 - 50, a.3 - 100);
+            screen_message();
+        })
+        .then(600, || {
+            check_inside("after a display change");
+            double_click(ui().window(), EMPTY);
+        })
+        .then(900, || check(pill::folded(), "not collapsed"));
+    for (name, (x, y)) in corners() {
+        s = s
+            .then(100, move || {
+                put(x, y);
+                place::after_drag(pill::save_pill_position);
+            })
+            .then(400, move || {
+                check_inside(&format!("pill dropped {name}"));
+                pill::expand(&ui());
+            })
+            .then(1500, move || {
+                check(!pill::folded() && ui().window().is_visible(), "not expanded");
+                check(!ui().get_folding(), "panel still drawn as a picture");
+                check_inside(&format!("opened from the pill {name}"));
+                pill::collapse(&ui());
+            })
+            .then(900, || {});
+    }
+    s.then(100, || {
+            let a = crate::window::work_area_at(0, 0).unwrap_or_default();
+            put(a.2 - 50, a.3 - 20);
+            screen_message();
+        })
+        .then(600, || {
+            check_inside("pill after a display change");
+            pill::expand(&ui());
+        })
+        .then(1500, || {
+            let _ = motion::record::take();
+            begin(31, "Menu");
+            let a = crate::window::work_area_at(0, 0).unwrap_or_default();
+            put(a.2 - 560, a.1 + 20);
+            click(ui().window(), MORE);
+        })
+        .then(400, || {
+            check(height() >= 56.0 + 373.0, "menu runs past the window");
+            snap("31-menu-open", ui().window());
+            ui().global::<Theme>().invoke_toggle();
+        })
+        .then(500, || {
+            snap("31-menu-dark", ui().window());
+            ui().global::<Theme>().invoke_toggle();
+            click(ui().window(), OUTSIDE_MENU);
+        })
+        // The shortest panel: bar view, no models, no line under them.
+        .then(500, || {
+            ui().set_show_models(false);
+            ui().set_bar_view(true);
+            ui().set_alert_level(0);
+            click(ui().window(), MORE);
+        })
+        .then(400, || {
+            note(format!("shortest panel {:.0} px, menu ends at 319", height()));
+            check(height() >= 319.0, "menu runs past the shortest window");
+            snap("31-menu-compact-bar", ui().window());
+            click(ui().window(), (20.0, 300.0));
+            ui().set_bar_view(false);
+            ui().set_show_models(true);
+            app::with_app(app::App::wake);
+        })
+        // 32. Connect screen.
+        .then(500, || {
+            begin(32, "Connect screen");
+            ui().set_setup(true);
+        })
+        .then(500, || {
+            let (h, want) = (height(), ui().get_content_height());
+            note(format!("window {h:.0} px, content {want:.0} px (design 536)"));
+            check((h - want).abs() < 1.0, "window is not as high as its content");
+            snap("32-connect-light", ui().window());
+            ui().global::<Theme>().invoke_toggle();
+        })
+        .then(500, || {
+            snap("32-connect-dark", ui().window());
+            ui().global::<Theme>().invoke_toggle();
+            ui().set_setup(false);
+        })
+        // 33. Disconnect, Connect from the line, from the menu.
+        .then(500, || {
+            begin(33, "Disconnect and Connect");
+            check(session().pct == 10 && !session().off, "limits not shown before");
+            click(ui().window(), MORE);
+        })
+        .then(400, || click(ui().window(), MENU_CONNECT))
+        .then(1200, || {
+            let ui = ui();
+            check(!ui.get_connected(), "still connected");
+            check(status_line_command().is_empty(), "bridge still in settings.json");
+            check(session().off && week().off, "old limits still shown");
+            check(session().sub == "Not connected", format!("\"{}\"", session().sub));
+            check(alert() == (4, "Limits not connected".into()), format!("{:?}", alert()));
+            check(pill_window().get_session().off, "pill still has numbers");
+            snap("33-not-connected", ui.window());
+            ui.set_bar_view(true);
+        })
+        .then(300, || {
+            snap("33-not-connected-bar", ui().window());
+            ui().set_bar_view(false);
+            ui().global::<Theme>().invoke_toggle();
+        })
+        .then(500, || {
+            snap("33-not-connected-dark", ui().window());
+            ui().global::<Theme>().invoke_toggle();
+            click(ui().window(), MORE);
+        })
+        .then(500, || {
+            snap("33-not-connected-menu", ui().window());
+            click(ui().window(), OUTSIDE_MENU);
+        })
+        .then(300, || pill::collapse(&ui()))
+        .then(900, || {
+            snap("33-not-connected-pill", pill_window().window());
+            pill::expand(&ui());
+        })
+        .then(1500, || click(ui().window(), banner_connect()))
+        .then(1200, || {
+            let ui = ui();
+            check(ui.get_connected() && !ui.get_setup(), "banner did not connect");
+            check(!status_line_command().is_empty(), "bridge not in settings.json");
+            check(session().pct == 10 && week().pct == 98 && alert().0 == 2, "limits not back");
+            snap("33-reconnected", ui.window());
+        })
+        // 34. Share of each model.
+        .then(100, || {
+            begin(34, "Models' share");
+            let m = ui().get_models();
+            for r in (0..m.row_count()).filter_map(|i| m.row_data(i)) {
+                note(format!("{}: {} ({})", r.name, r.share, r.detail));
+                check(r.share != "100%" && r.share != "0%", "share rounded away");
+            }
+        })
+        // 35. Collapse and expand at exact times.
+        .then(300, {
+            let start = start.clone();
+            move || {
+                begin(35, "Collapse and expand frames");
+                start.set((motion::freeze(), ui().window().position()));
+                double_click(ui().window(), EMPTY);
+            }
+        })
+        .then(60, {
+            let start = start.clone();
+            move || {
+                let (t, at) = start.get();
+                strip("35-collapse-frames", t, &[0, 100, 190, 280, 380, 460], at);
+                check(!ui().window().is_visible(), "main window not hidden at the end");
+                motion::unfreeze();
+            }
+        })
+        .then(900, {
+            let start = start.clone();
+            move || {
+                let at = start.get().1;
+                start.set((motion::freeze(), at));
+                click(pill_window().window(), PILL);
+            }
+        })
+        .then(150, {
+            let start = start.clone();
+            move || {
+                let (t, at) = start.get();
+                // At 380 ms the charts start over.
+                strip("35-expand-frames", t, &[0, 100, 190, 280, 379], at);
+                motion::tick();
+                motion::unfreeze();
+            }
+        })
+        .then(1800, || {
+            check(near(ui().global::<Clock>().get_chart(), 1.0), "charts did not replay to the end");
+            check(!pill_window().window().is_visible(), "pill still shown");
+            let _ = motion::record::take();
+            double_click(ui().window(), EMPTY);
+        })
+        .then(900, || {
+            frames("collapse, real time", 20);
+            click(pill_window().window(), PILL);
+        })
+        .then(1800, || frames("expand, real time", 40))
+        // 36. Last updated. The demo's limits are from 1:48 PM today.
+        .then(100, || {
+            begin(36, "Last updated");
+            for (days, time, want) in [
+                (0, (14, 0, 0), "1:48 PM".to_string()),
+                (1, (0, 5, 0), "yesterday, 1:48 PM".into()),
+                (2, (9, 0, 0), "2 days ago, 1:48 PM".into()),
+                (6, (9, 0, 0), "6 days ago, 1:48 PM".into()),
+            ] {
+                set_clock(days, time);
+                note(format!("+{days} days: \"Last updated {}\"", footer()));
+                check(footer() == want, format!("expected {want}"));
+                snap(&format!("36-plus-{days}-days"), ui().window());
+            }
+            let day = Local::now().date_naive();
+            set_clock(7, (9, 0, 0));
+            let date = claude_usage::format::short_date(day);
+            use chrono::Datelike;
+            let same_year = (day + chrono::Duration::days(7)).year() == day.year();
+            let want = if same_year { format!("{date}, 1:48 PM") } else { format!("{date}, {}", day.year()) };
+            check(footer() == want, format!("+7 days: {}", footer()));
+            note(format!("+7 days: \"Last updated {}\"", footer()));
+            set_clock(366, (9, 0, 0));
+            check(footer() == format!("{date}, {}", day.year()), format!("+366 days: {}", footer()));
+            note(format!("+366 days: \"Last updated {}\"", footer()));
+            // Two seconds before midnight; nothing else happens.
+            set_clock(0, (23, 59, 58));
+            check(footer() == "1:48 PM", format!("before midnight: {}", footer()));
+        })
+        .until(5000, || footer() == "yesterday, 1:48 PM", |t| {
+            match t {
+                Some(d) => note(format!("23:59:58 -> midnight: changed by itself after {:.0} ms", ms(d))),
+                None => check(false, format!("still \"{}\" after midnight", footer())),
+            }
+            snap("36-after-midnight", ui().window());
+            app::CLOCK_OFFSET.with(|o| o.set(chrono::Duration::zero()));
+            check_real_untouched();
+            finish();
+        })
+        .play();
+}
+
+/// Tells the widget's own hidden window that the screens changed.
+fn screen_message() {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_DISPLAYCHANGE};
+    match place::screens_window() {
+        Some(hwnd) => unsafe {
+            SendMessageW(hwnd, WM_DISPLAYCHANGE, Some(WPARAM(32)), Some(LPARAM(0)));
+        },
+        None => check(false, "no hidden window for screen changes"),
+    }
 }

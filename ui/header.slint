@@ -65,8 +65,8 @@ export component IconButton inherits Rectangle {
     in property <bool> active;
     callback clicked();
 
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
     border-radius: 8px;
     background: Theme.hover.with-alpha(lit.value);
 
@@ -144,10 +144,10 @@ export component Header inherits Rectangle {
         }
 
         HorizontalLayout {
-            spacing: 6px;
+            spacing: 2px;
             alignment: end;
-            padding-top: 6px;
-            padding-bottom: 6px;
+            padding-top: 4px;
+            padding-bottom: 4px;
 
             IconButton {
                 theme-icon: true;

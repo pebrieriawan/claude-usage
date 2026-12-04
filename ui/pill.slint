@@ -5,7 +5,8 @@
 // window so the pill's top-right corner is the main window's.
 //
 // Animation: grows in from 60 % at its top-right corner after
-// 120 ms (340 ms) and fades in (220 ms); the mini rings fill up (700 ms).
+// 120 ms (340 ms) and fades in (220 ms); the mini rings fill up (700 ms)
+// only when the widget starts collapsed.
 // Going away it shrinks and fades the same way, without the delay. The
 // software renderer has no transforms, so every size is multiplied by `s`.
 
@@ -39,7 +40,7 @@ component MiniRing inherits Rectangle {
         commands: "M 6 0 A 6 6 0 1 1 6 12 A 6 6 0 1 1 6 0 Z";
     }
 
-    if root.shown > 0.05: Path {
+    if root.shown > 0.05 && !root.data.off: Path {
         width: 12px * 15 / 16 * root.s + root.stroke;
         height: self.width;
         x: (parent.width - self.width) / 2;
@@ -71,7 +72,7 @@ component Figure inherits HorizontalLayout {
     }
 
     Text {
-        text: round(root.data.pct * Anim.e) + "%";
+        text: root.data.off ? "–" : round(root.data.pct * Anim.e) + "%";
         font-size: 14.5px * root.s;
         font-weight: 700;
         color: Theme.text;
@@ -104,7 +105,11 @@ export component PillWindow inherits Window {
     }
     property <float> s: 0.6 + 0.4 * Clock.pill-grow;
 
-    // Restarts the mini rings, once the pill starts to grow.
+    // Width of the pill at full size, to keep it on the screen.
+    out property <length> pill-height: 42px;
+    out property <length> pill-width: (row.preferred-width - 2px) / root.s + 2px;
+
+    // Fills the mini rings from 0 (when the widget starts collapsed).
     public function replay() {
         Anim.replay-after(120ms);
     }
@@ -130,7 +135,7 @@ export component PillWindow inherits Window {
 
     pill := Rectangle {
         width: row.preferred-width;
-        height: 42px * root.s;
+        height: root.pill-height * root.s;
         x: root.width - root.margin-right - self.width;
         y: root.margin-top;
         border-radius: self.height / 2;

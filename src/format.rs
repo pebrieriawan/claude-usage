@@ -28,17 +28,23 @@ pub fn compact(n: u64) -> String {
     }
 }
 
-/// A model's share of all tokens (`share` is 0–1): `58%`, `0.4%`, `<0.1%`.
+/// A model's share of all tokens (`share` is 0–1), as the design
+/// writes it: one decimal (`58.0%`), two from 99.5% up and
+/// below 0.1% (`99.95%`, `0.03%`), then `<0.01%`. A model that is not alone
+/// never reads as 100%.
 pub fn share(share: f64) -> String {
     let pct = share * 100.0;
-    if pct <= 0.0 {
-        "0%".into()
-    } else if pct < 0.1 {
-        "<0.1%".into()
-    } else if pct < 1.0 {
+    if pct >= 100.0 {
+        "100%".into()
+    } else if pct >= 99.5 {
+        // 99.996% would round to "100.00%".
+        format!("{:.2}%", pct.min(99.99))
+    } else if pct >= 0.1 {
         format!("{pct:.1}%")
+    } else if pct >= 0.01 {
+        format!("{pct:.2}%")
     } else {
-        format!("{}%", pct.round() as u64)
+        "<0.01%".into()
     }
 }
 
@@ -170,11 +176,19 @@ mod tests {
 
     #[test]
     fn shares() {
-        assert_eq!(share(0.58), "58%");
-        assert_eq!(share(0.004), "0.4%");
-        assert_eq!(share(0.0004), "<0.1%");
-        assert_eq!(share(0.0), "0%");
+        // The design's own numbers.
+        assert_eq!(share(0.9995), "99.95%");
+        assert_eq!(share(0.0003), "0.03%");
+        assert_eq!(share(0.58), "58.0%");
+        assert_eq!(share(0.179), "17.9%");
+        // Edges of each format.
         assert_eq!(share(1.0), "100%");
+        assert_eq!(share(0.999_999), "99.99%");
+        assert_eq!(share(0.9951), "99.51%");
+        assert_eq!(share(0.994), "99.4%");
+        assert_eq!(share(0.0011), "0.1%");
+        assert_eq!(share(0.00011), "0.01%");
+        assert_eq!(share(0.00009), "<0.01%");
     }
 
     #[test]

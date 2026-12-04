@@ -141,8 +141,14 @@ export global Theme {
     out property <color> blue: pick(#3B82F6, #60A5FA);
     out property <color> yellow: pick(#F5A524, #FBBF24);
     out property <color> red: pick(#E5484D, #F97066);
-    // Text on a blue button (Connect screen).
-    out property <color> on-blue: pick(#FFFFFF, #0F172A);
+    // Blue buttons (Connect): the same in both themes, white text.
+    out property <color> cta: #2563EB;
+    out property <color> cta-hover: pick(#1D4ED8, #3B6FF0);
+    out property <color> on-cta: #FFFFFF;
+    // Connect screen: icons, the icon tile, the empty check box's edge.
+    out property <color> accent: pick(#2563EB, #60A5FA);
+    out property <color> accent-tile: pick(#E6EEFD, #1E2A44);
+    out property <color> box-edge: pick(#C9C9C4, #5A5A62);
     out property <color> logo: #D97757;
 
     // Info line under Models: yellow, red, green (background / text).
@@ -152,6 +158,8 @@ export global Theme {
     out property <color> info-red-text: pick(#B42318, #FDA29B);
     out property <color> info-green-bg: pick(#E9F7EF, #16301F);
     out property <color> info-green-text: pick(#17663A, #6EE7A0);
+    out property <color> info-blue-bg: pick(#E8F0FE, #1E2A40);
+    out property <color> info-blue-text: pick(#1D4ED8, #93B4FB);
 
     // Segmented tab control.
     out property <color> tab-track: pick(#EFEFEB, #232326);
@@ -163,8 +171,8 @@ export global Theme {
     out property <color> hover: pick(#EFEFEB, #2E2E32);
 
     // ⋮ menu panel and the Exit item.
-    out property <color> menu-bg: pick(#FFFFFF, #26262A);
-    out property <color> menu-shadow: pick(#0000001f, #00000066);
+    out property <color> menu-bg: pick(#FFFFFF, #28282C);
+    out property <color> menu-shadow: pick(#0000001f, #0000008c);
     out property <color> danger: pick(#C4321C, #F97066);
 
     // Collapsed pill.

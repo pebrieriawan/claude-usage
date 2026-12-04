@@ -6,11 +6,13 @@
 mod app;
 mod connect;
 mod demo;
+mod fold;
 mod instance;
 mod motion;
 #[cfg(test)]
 mod offscreen;
 mod pill;
+mod place;
 mod prefs;
 #[cfg(feature = "selftest")]
 mod selftest;
@@ -51,7 +53,7 @@ fn main() {
             let Some(demo) = args.get(1).and_then(|a| demo::parse(a)) else {
                 window::attach_parent_console();
                 eprintln!(
-                    "Usage: --demo <main|normal|near|session|both|many|focus|waiting>[,bar][,dark][,stats][,hidden][,menu][,pill][,setup]"
+                    "Usage: --demo <main|normal|near|session|both|many|focus|waiting>[,bar][,dark][,stats][,hidden][,menu][,pill][,setup][,off]"
                 );
                 std::process::exit(2);
             };
@@ -116,6 +118,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     motion::wire!(&ui);
+    fold::wire(&ui);
 
     // Saved choices.
     let settings = prefs::load(demo.is_some() && !selftest_active());
@@ -153,6 +156,9 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
             set_dark(&ui, d.dark);
             ui.set_tab(if d.stats { Tab::Stats } else { Tab::Usage });
             ui.set_show_models(!d.models_hidden);
+            if d.off {
+                ui.set_connected(false);
+            }
             let state = app::App::new(&ui, d.limits, settings.range, false);
             state.borrow_mut().set_store(d.store);
             if d.focus.is_some() {
@@ -170,7 +176,12 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
             // new limits.json.
             let weak = ui.as_weak();
             let send = move |change: watcher::Change| {
-                let _ = weak.upgrade_in_event_loop(move |_| {
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    // New limits mean a bridge at work: it may have been
+                    // connected outside the widget.
+                    if matches!(change, watcher::Change::Limits(_)) && !ui.get_connected() {
+                        connect::refresh(&ui);
+                    }
                     app::with_app(|a| a.apply(change));
                 });
             };
@@ -196,7 +207,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         slint::Timer::single_shot(std::time::Duration::ZERO, move || {
             if let Some(ui) = weak.upgrade() {
                 window::start_drag(ui.window(), slint::LogicalPosition::new(x, y));
-                after_drag(save_main_position);
+                place::after_drag(save_main_position);
             }
         });
     });
@@ -230,6 +241,13 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
             pill::collapse(&ui);
         }
     });
+    let weak = ui.as_weak();
+    ui.on_content_resized(move || {
+        if let Some(ui) = weak.upgrade() {
+            place::fit_main(&ui);
+        }
+    });
+    place::watch_screens();
     // Created once; collapsing only shows and hides it.
     pill::create(&ui)?;
     // Alt+F4 exits, like the Exit item.
@@ -268,9 +286,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         // The window must exist first: before that Slint ignores the position.
         ui.show()?;
         match saved {
-            Some(p) => ui
-                .window()
-                .set_position(slint::PhysicalPosition::new(p.x, p.y)),
+            Some(p) => ui.window().set_position(place::main_start(&ui, p.x, p.y)),
             None => window::move_to_top_right(ui.window(), 380.0),
         }
     }
@@ -340,6 +356,7 @@ fn on_tray(action: tray::Action) {
             }
             let was_hidden = !ui.window().is_visible();
             let _ = ui.show();
+            place::fit_main(&ui);
             window::bring_to_front(ui.window());
             if was_hidden {
                 ui.invoke_replay();
@@ -380,23 +397,6 @@ pub(crate) fn save_position(ui: &AppWindow) {
     }
     let p = ui.window().position();
     prefs::update(|s| s.window = Some(Position { x: p.x, y: p.y }));
-}
-
-/// Windows moves a window while the button is held; `save` where it ends.
-pub(crate) fn after_drag(save: fn()) {
-    let timer = std::rc::Rc::new(slint::Timer::default());
-    let keep = timer.clone();
-    timer.start(
-        slint::TimerMode::Repeated,
-        std::time::Duration::from_millis(100),
-        move || {
-            if window::left_button_down() {
-                return;
-            }
-            save();
-            keep.stop();
-        },
-    );
 }
 
 fn save_main_position() {

@@ -49,6 +49,25 @@ impl LimitView {
 
 pub const WAITING: &str = "Waiting for Claude Code…";
 pub const NOT_STARTED: &str = "Not started yet";
+/// Under both limits after Skip or Disconnect, and the line under Models.
+pub const NOT_CONNECTED: &str = "Not connected";
+pub const LIMITS_NOT_CONNECTED: &str = "Limits not connected";
+
+/// Footer text after "Last updated": the
+/// time alone only for today, otherwise which day, so an old reading never
+/// looks fresh. Days are local calendar days, not 24 hours.
+pub fn updated_text(at: DateTime<Local>, now: DateTime<Local>) -> String {
+    let (day, today) = (at.date_naive(), now.date_naive());
+    let time = at.format("%-I:%M %p");
+    match (today - day).num_days() {
+        // Below 0: a clock set back; nothing better to say than the time.
+        i64::MIN..=0 => time.to_string(),
+        1 => format!("yesterday, {time}"),
+        n @ 2..=6 => format!("{n} days ago, {time}"),
+        _ if day.year() == today.year() => format!("{}, {time}", format::short_date(day)),
+        _ => format!("{}, {}", format::short_date(day), day.year()),
+    }
+}
 
 /// Milliseconds until `resets_at`, rounded up: a timer that wakes a few
 /// microseconds early still sees time left, not 0.
@@ -226,7 +245,7 @@ pub fn alert(session: u32, week: u32) -> Option<Alert> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRowView {
     pub name: String,
-    /// `58%`, `<0.1%`.
+    /// `58.0%`, `<0.01%`.
     pub share: String,
     /// `In 68.6K · Out 33.4M · Cache 7.3B / 96.8M`, or `Total 12.3K · details
     /// unavailable` for a model known only from stats-cache days.
@@ -530,6 +549,28 @@ mod tests {
             used_pct: pct,
             resets_at: now() + Duration::seconds(secs),
         })
+    }
+
+    #[test]
+    fn updated_texts() {
+        let at = |y, m, d, h, min| Local.with_ymd_and_hms(y, m, d, h, min, 0).unwrap();
+        let text = |t| updated_text(t, now());
+        // The design's examples (opened Dec 3 here).
+        assert_eq!(text(at(2026, 12, 3, 13, 48)), "1:48 PM");
+        assert_eq!(text(at(2026, 12, 2, 13, 48)), "yesterday, 1:48 PM");
+        assert_eq!(text(at(2026, 12, 1, 13, 48)), "2 days ago, 1:48 PM");
+        assert_eq!(text(at(2026, 11, 24, 13, 48)), "Nov 24, 1:48 PM");
+        assert_eq!(text(at(2025, 11, 28, 13, 48)), "Nov 28, 2025");
+        // Calendar days: minutes apart, but yesterday.
+        let late = at(2026, 12, 2, 23, 59);
+        assert_eq!(updated_text(late, at(2026, 12, 3, 0, 1)), "yesterday, 11:59 PM");
+        // 6 days is still counted, 7 is a date.
+        assert_eq!(text(at(2026, 11, 27, 0, 5)), "6 days ago, 12:05 AM");
+        assert_eq!(text(at(2026, 11, 26, 23, 59)), "Nov 26, 11:59 PM");
+        // Across New Year the last days keep their names.
+        let jan = at(2027, 1, 1, 8, 0);
+        assert_eq!(updated_text(at(2026, 12, 31, 9, 0), jan), "yesterday, 9:00 AM");
+        assert_eq!(updated_text(at(2026, 12, 25, 9, 0), jan), "Dec 25, 2026");
     }
 
     #[test]
