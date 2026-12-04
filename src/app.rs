@@ -176,6 +176,11 @@ impl App {
                     self.show_limits();
                 }
             }
+            Change::Plan(plan) => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_plan(plan.into());
+                }
+            }
             Change::Store(store) => self.set_store(store),
             Change::Events { events, written } => {
                 let Some(store) = self.store.as_mut() else {

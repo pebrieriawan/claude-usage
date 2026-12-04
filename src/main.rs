@@ -136,7 +136,6 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     ui.set_show_models(settings.show_models);
     ui.set_pinned(settings.always_on_top);
     ui.set_launch_at_startup(settings.launch_at_startup);
-    ui.set_plan(settings.plan.as_str().into());
     // Keep the Run entry's path current, in case the exe was moved.
     // Not before the setup is done: Connect or Skip decides.
     if settings.setup_done && settings.launch_at_startup {
@@ -152,6 +151,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         .map(|d| d.collapsed);
     let state = match demo {
         Some(d) => {
+            ui.set_plan("Pro plan".into());
             ui.set_bar_view(d.bar_view);
             set_dark(&ui, d.dark);
             ui.set_tab(if d.stats { Tab::Stats } else { Tab::Usage });

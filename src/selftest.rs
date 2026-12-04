@@ -844,6 +844,7 @@ fn prepare_files(mode: Mode) -> Option<()> {
     let mut text = usage_line("h1", "claude-opus-5-5", 120_000, now - chrono::Duration::hours(26));
     text += &usage_line("h2", "claude-opus-5-5", 80_000, now - chrono::Duration::hours(2));
     append_file(&history_file(), &text);
+    write_plan("claude_pro");
     // An old day known only as a total: in Stats, not in Models.
     let old = (Local::now() - chrono::Duration::days(20)).date_naive();
     let totals = serde_json::json!({"dailyModelTokens":
@@ -863,6 +864,14 @@ fn prepare_files(mode: Mode) -> Option<()> {
     };
     let bytes = serde_json::to_vec_pretty(&file).ok()?;
     claude_usage::write_atomic(&app.join(limits::FILE_NAME), &bytes).ok()
+}
+
+/// The made-up Claude Code account file.
+fn write_plan(kind: &str) {
+    let file = files_dir(Mode::Realtime).join("claude").join(".claude.json");
+    let v = serde_json::json!({"oauthAccount": {"organizationType": kind}});
+    let ok = claude_usage::write_atomic(&file, v.to_string().as_bytes()).is_ok();
+    check(ok, "could not write .claude.json");
 }
 
 /// One assistant line with usage only (no conversation content).
@@ -1057,7 +1066,18 @@ fn realtime() {
             note(format!("footer \"{}\"", ui.get_last_updated()));
             check(ui.get_last_updated() == want.as_str(), format!("footer, expected {want}"));
             check(alert().0 == 0, "an info line shows");
+            check(ui.get_plan() == "Pro plan", format!("plan \"{}\"", ui.get_plan()));
             snap("10-start", ui.window());
+            write_plan("claude_max");
+        })
+        .until(1000, || ui().get_plan() == "Max plan", |t| {
+            check(t.is_some(), "the plan did not change");
+            note(format!("plan changed in the window after {:.0} ms", t.map_or(0.0, ms)));
+            write_plan("");
+        })
+        .until(1000, || ui().get_plan().is_empty(), |t| {
+            check(t.is_some(), "the plan did not go");
+            snap("10-no-plan", ui().window());
         })
         // 11. Lines appended to the history.
         .then(300, || {
@@ -1281,6 +1301,8 @@ fn live() {
     Script::new()
         .until(120_000, || !ui().get_loading(), |t| {
             begin(21, "Real Claude Code history (read only)");
+            check(!ui().get_plan().is_empty(), "no plan in the footer");
+            note(format!("footer plan: {}", ui().get_plan()));
             check(t.is_some(), "history not loaded");
             note(format!("history loaded after {:.0} ms", t.map_or(0.0, ms)));
         })

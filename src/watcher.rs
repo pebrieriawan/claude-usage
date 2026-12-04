@@ -5,7 +5,9 @@
 //!   file are read from the byte offset already reached (`JsonlReader`), so
 //!   only the new lines are parsed;
 //! - the app folder, for `limits.json` (written by the status line bridge
-//!   with a rename, so the folder is watched, not the file).
+//!   with a rename, so the folder is watched, not the file);
+//! - Claude Code's `.claude.json`, for the plan's name. Only that file: other
+//!   changes next to it (the home folder) do not wake the thread.
 //!
 //! The watches are set up before the history is first read, so nothing
 //! written in between is missed. Writes come in bursts (one response is
@@ -18,6 +20,7 @@
 
 use crate::collector::jsonl::{JsonlReader, UsageEvent};
 use crate::collector::limits::{self, Limits, LimitsFile};
+use crate::collector::plan;
 use crate::store::UsageStore;
 use notify::{Event, RecursiveMode, Watcher as _};
 use std::collections::BTreeSet;
@@ -36,6 +39,9 @@ pub enum Change {
     /// `limits.json` as it is now (`None`: missing or unreadable). Sent once
     /// when the watch starts, then on every change of its content.
     Limits(Option<Limits>),
+    /// The plan's name for the footer, when it is not what was sent last
+    /// (empty at first).
+    Plan(String),
     /// The history, read once after the watches are set up.
     Store(UsageStore),
     /// Lines appended to the history since the last change.
@@ -54,6 +60,8 @@ pub struct Sources {
     pub claude_dir: PathBuf,
     /// The app's folder, where the bridge writes `limits.json`.
     pub app_dir: PathBuf,
+    /// Claude Code's `.claude.json`.
+    pub account_file: PathBuf,
 }
 
 impl Sources {
@@ -62,6 +70,7 @@ impl Sources {
         Some(Sources {
             claude_dir: crate::claude_dir()?,
             app_dir: crate::app_dir()?,
+            account_file: crate::account_file()?,
         })
     }
 
@@ -94,6 +103,7 @@ where
 struct Batch {
     jsonl: BTreeSet<PathBuf>,
     limits: bool,
+    plan: bool,
     /// Events were lost (buffer overflow) or a watch failed: read everything
     /// again from the offsets reached.
     rescan: bool,
@@ -120,6 +130,8 @@ impl Batch {
                 && path.parent() == Some(sources.app_dir.as_path())
             {
                 self.limits = true;
+            } else if path.file_name() == sources.account_file.file_name() {
+                self.plan = true;
             } else if path == projects {
                 self.projects_appeared = true;
             }
@@ -142,6 +154,8 @@ where
     let mut watching_projects = false;
     if let Some(w) = watcher.as_mut() {
         let _ = w.watch(&sources.app_dir, RecursiveMode::NonRecursive);
+        // Fails when Claude Code never ran: then no plan until the next start.
+        let _ = w.watch(&sources.account_file, RecursiveMode::NonRecursive);
         watching_projects = w.watch(&projects, RecursiveMode::Recursive).is_ok();
         if !watching_projects {
             // No history yet: wait for Claude Code to create the folder.
@@ -152,6 +166,18 @@ where
     let limits_path = sources.limits_file();
     let mut last_limits = limits::read_file(&limits_path);
     sink(Change::Limits(last_limits.and_then(|l| l.to_limits())));
+
+    // A file caught half-written keeps the last plan.
+    let mut last_plan = String::new();
+    let account_file = sources.account_file.clone();
+    let mut new_plan = move || {
+        let now = plan::read(&account_file).filter(|p| *p != last_plan)?;
+        last_plan.clone_from(&now);
+        Some(now)
+    };
+    if let Some(p) = new_plan() {
+        sink(Change::Plan(p));
+    }
 
     let mut reader = JsonlReader::new();
     sink(Change::Store(load(&mut reader)));
@@ -191,6 +217,7 @@ where
 
         let (events, written) = if batch.rescan {
             batch.limits = true;
+            batch.plan = true;
             let mut files = Vec::new();
             collect_files(&projects, &mut files);
             (reader.scan_dir(&projects), newest(&files))
@@ -208,6 +235,12 @@ where
         };
         if !events.is_empty() {
             sink(Change::Events { events, written });
+        }
+
+        if batch.plan {
+            if let Some(p) = new_plan() {
+                sink(Change::Plan(p));
+            }
         }
 
         if batch.limits {

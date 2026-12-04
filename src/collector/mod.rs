@@ -2,4 +2,5 @@
 
 pub mod jsonl;
 pub mod limits;
+pub mod plan;
 pub mod stats_cache;

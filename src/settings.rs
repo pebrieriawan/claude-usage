@@ -4,7 +4,7 @@
 //! {"theme":"light","view":"ring","tab":"usage","range":"all",
 //!  "show_models":true,"always_on_top":true,"launch_at_startup":true,
 //!  "window":{"x":1520,"y":20},"collapsed":false,"pill":{"x":1690,"y":8},
-//!  "plan":"Pro plan","setup_done":true,
+//!  "setup_done":true,
 //!  "previous_status_line":{"type":"command","command":"…"}}
 //! ```
 //!
@@ -78,8 +78,6 @@ pub struct Settings {
     /// where the main window's top-right corner is.
     #[serde(deserialize_with = "or_default")]
     pub pill: Option<Position>,
-    #[serde(deserialize_with = "or_default")]
-    pub plan: String,
     /// The first-run setup (Connect or Skip) is over. Until then the
     /// widget opens on the Connect screen and leaves the Run entry alone.
     #[serde(deserialize_with = "or_default")]
@@ -106,7 +104,6 @@ impl Default for Settings {
             window: None,
             collapsed: false,
             pill: None,
-            plan: "Pro plan".into(),
             setup_done: false,
             previous_status_line: None,
             other: serde_json::Map::new(),
@@ -150,9 +147,8 @@ impl Settings {
             Err(_) => return Some(Settings::default()),
         };
         let mut s: Settings = serde_json::from_str(&text).unwrap_or_default();
-        if s.plan.trim().is_empty() {
-            s.plan = Settings::default().plan;
-        }
+        // Older versions kept the plan here; it comes from Claude Code now.
+        s.other.remove("plan");
         Some(s)
     }
 
@@ -191,7 +187,6 @@ mod tests {
             window: Some(Position { x: -1200, y: 40 }),
             collapsed: true,
             pill: Some(Position { x: -1020, y: 28 }),
-            plan: "Max plan".into(),
             setup_done: true,
             previous_status_line: Some(serde_json::json!({"type":"command","command":"echo hi","padding":0})),
             other: serde_json::Map::new(),
@@ -210,7 +205,7 @@ mod tests {
         std::fs::write(
             &path,
             r#"{"theme":"purple","view":3,"range":"90d","show_models":"no",
-                "always_on_top":false,"window":{"x":"a"},"plan":"",
+                "always_on_top":false,"window":{"x":"a"},"plan":"Pro plan",
                 "collapsed":"yes","pill":"top right","setup_done":"yes",
                 "later_field":{"a":1}}"#,
         )
@@ -224,14 +219,14 @@ mod tests {
         assert_eq!(s.window, None);
         assert!(!s.collapsed);
         assert_eq!(s.pill, None);
-        assert_eq!(s.plan, "Pro plan");
         assert!(!s.setup_done);
         assert_eq!(s.previous_status_line, None);
         assert_eq!(s.other.get("later_field"), Some(&serde_json::json!({"a":1})));
 
         s.save(&path).unwrap();
         let again = std::fs::read_to_string(&path).unwrap();
-        assert!(again.contains("\"later_field\""), "{again}");
+        assert!(again.contains("later_field"), "{again}");
+        assert!(!again.contains("plan"), "{again}");
         assert!(!again.contains("previous_status_line"), "{again}");
     }
 

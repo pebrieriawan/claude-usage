@@ -49,8 +49,10 @@ impl Setup {
         let sources = Sources {
             claude_dir: tmp.path().join("claude"),
             app_dir: tmp.path().join("app"),
+            account_file: tmp.path().join(".claude.json"),
         };
         std::fs::create_dir_all(&sources.claude_dir).unwrap();
+        std::fs::write(&sources.account_file, "{}").unwrap();
         if history {
             append(
                 &sources.projects().join("p1").join("s1.jsonl"),
@@ -227,4 +229,28 @@ fn limits_from_the_bridge_arrive_within_a_second() {
         Some(Change::Limits(Some(l))) => assert_eq!(l.five_hour.unwrap().used_pct, 12.0),
         other => panic!("expected limits, got {other:?}"),
     }
+}
+
+#[test]
+fn plan_follows_the_account_file() {
+    let s = Setup::new(true);
+    let path = &s.sources.account_file;
+    let account = |kind: &str| format!(r#"{{"oauthAccount":{{"organizationType":"{kind}"}}}}"#);
+    let expect = |want: &str| match s.next(LIMIT) {
+        Some(Change::Plan(p)) => assert_eq!(p, want),
+        other => panic!("expected {want:?}, got {other:?}"),
+    };
+    std::fs::write(path, account("claude_pro")).unwrap();
+    expect("Pro plan");
+    // Replaced with a rename.
+    claude_usage::write_atomic(path, account("claude_max").as_bytes()).unwrap();
+    expect("Max plan");
+    // Same plan, half a file, another file next to it: nothing.
+    std::fs::write(path, account("claude_max") + " ").unwrap();
+    std::fs::write(path, "{").unwrap();
+    std::fs::write(path.with_file_name("other.json"), "{}").unwrap();
+    assert!(s.next(Duration::from_millis(400)).is_none());
+    // Signed out.
+    std::fs::write(path, "{}").unwrap();
+    expect("");
 }

@@ -37,6 +37,15 @@ pub fn claude_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(".claude"))
 }
 
+/// Claude Code's `.claude.json`: in the home folder, or in
+/// `$CLAUDE_CONFIG_DIR`.
+pub fn account_file() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+        .map(|d| d.join(collector::plan::FILE_NAME))
+}
+
 /// Claude Code's history folder: `<claude_dir>\projects`.
 pub fn projects_dir() -> Option<PathBuf> {
     claude_dir().map(|d| d.join("projects"))

@@ -69,7 +69,7 @@ component Tabs inherits Rectangle {
     }
 }
 
-// Footer: plan label left, "Last updated …" right. The text says which
+// Footer: plan left (empty if unknown), "Last updated …" right. The text says which
 // day unless it was today.
 component Footer inherits VerticalLayout {
     in property <string> plan;
@@ -149,7 +149,7 @@ component UsageTab inherits VerticalLayout {
 }
 
 export component AppWindow inherits Window {
-    in property <string> plan: "Pro plan";
+    in property <string> plan;
     in property <string> last-updated;
     in-out property <Tab> tab: Tab.usage;
 
