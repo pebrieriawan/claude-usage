@@ -43,6 +43,8 @@
 //! - `hover` (steps 40-45): details under the pointer in the
 //!   models' chart and the heatmap. The cards are found in the window's own
 //!   pixels, so their place is what was really drawn.
+//! - `latency` (steps 49-51): from the input to the first frame of collapse
+//!   and expand; `latency-pill`: the same, started as the pill.
 //!
 //! The Run entry is written only under `HKCU\Software\ClaudeUsageSelftest`
 //! (`CLAUDE_USAGE_RUN_KEY`), which every run deletes at its start and end.
@@ -53,6 +55,8 @@
 //! real Run entry in the registry is never touched. The data is the "Main"
 //! demo's (`--demo main`), except for `realtime` and `live`, whose app
 //! folders are `target/selftest/{realtime,live}/appdir`.
+
+mod latency;
 
 use crate::{app, motion, pill, place, AppWindow, Clock, PillWindow, Tab, Theme};
 use claude_usage::settings::{self, Settings, ThemeMode};
@@ -76,6 +80,10 @@ pub enum Mode {
     Boot,
     Polish,
     Hover,
+    /// From the input to the first frame of collapse and expand.
+    Latency,
+    /// The same, started as the pill.
+    LatencyPill,
 }
 
 impl Mode {
@@ -151,6 +159,8 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         Some("boot") => Mode::Boot,
         Some("polish") => Mode::Polish,
         Some("hover") => Mode::Hover,
+        Some("latency") => Mode::Latency,
+        Some("latency-pill") => Mode::LatencyPill,
         _ => return None,
     };
     // The Run entry goes to the test key only, empty at the start.
@@ -173,6 +183,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         let s = Settings {
             launch_at_startup: false,
             setup_done: true,
+            collapsed: mode == Mode::LatencyPill,
             ..Default::default()
         };
         let s = if mode == Mode::Polish { polish_settings(s) } else { s };
@@ -349,6 +360,8 @@ fn finish() {
         Mode::Boot => "boot",
         Mode::Polish => "polish",
         Mode::Hover => "hover",
+        Mode::Latency => "latency",
+        Mode::LatencyPill => "latency-pill",
     };
     // Never leave a test Run entry behind.
     let _ = startup::delete_test_key(startup::TEST_KEY);
@@ -472,6 +485,7 @@ pub fn start() {
         Mode::Boot => boot(),
         Mode::Polish => polish(),
         Mode::Hover => hover_details(),
+        Mode::Latency | Mode::LatencyPill => latency::run(),
     }
 }
 

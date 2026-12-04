@@ -4,6 +4,7 @@
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MonitorFromRect, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
@@ -20,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// Gap between the window and the screen edges, in logical pixels.
 const MARGIN: f32 = 16.0;
 
-fn hwnd(window: &slint::Window) -> Option<HWND> {
+pub(crate) fn hwnd(window: &slint::Window) -> Option<HWND> {
     let handle = window.window_handle();
     match handle.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)),
@@ -147,6 +148,22 @@ fn work_area(monitor: HMONITOR) -> Option<(i32, i32, i32, i32)> {
 /// Whether the left mouse button is held right now.
 pub fn left_button_down() -> bool {
     unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 }
+}
+
+/// Turns off Windows' own animation when the window is shown or hidden: it
+/// would run on top of the widget's. False: the window does not exist yet.
+pub fn no_transitions(window: &slint::Window) -> bool {
+    let Some(hwnd) = hwnd(window) else { return false };
+    let off = windows::core::BOOL(1);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            &off as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&off) as u32,
+        );
+    }
+    true
 }
 
 /// Puts the window above the widget's other one, without the focus.

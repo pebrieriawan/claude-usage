@@ -13,6 +13,7 @@ mod motion;
 mod offscreen;
 mod pill;
 mod place;
+mod press;
 mod prefs;
 #[cfg(feature = "selftest")]
 mod selftest;
@@ -202,6 +203,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
 
     let weak = ui.as_weak();
     ui.on_start_drag(move |x, y| {
+        press::forget();
         // Leave Slint's event handling first: the drag sends it an event.
         let weak = weak.clone();
         slint::Timer::single_shot(std::time::Duration::ZERO, move || {
@@ -235,17 +237,15 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
             menu_action(&ui, action);
         }
     });
+    // Double-click on the panel.
     let weak = ui.as_weak();
-    ui.on_collapse(move || {
-        if let Some(ui) = weak.upgrade() {
+    ui.global::<Hover>().on_pressed(move |x, y| {
+        let Some(ui) = weak.upgrade() else { return false };
+        let second = !ui.get_setup() && press::is_second(x, y);
+        if second {
             pill::collapse(&ui);
         }
-    });
-    let weak = ui.as_weak();
-    ui.global::<Hover>().on_double_clicked(move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.invoke_collapse();
-        }
+        second
     });
     let weak = ui.as_weak();
     ui.on_content_resized(move || {
@@ -379,6 +379,7 @@ pub(crate) fn exit() {
     }
     app::with_app(app::App::save_cache);
     pill::save_pill_position();
+    prefs::flush();
     let _ = slint::quit_event_loop();
 }
 

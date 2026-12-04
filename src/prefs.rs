@@ -5,11 +5,14 @@ use claude_usage::settings::{self, Settings};
 use claude_usage::startup::{self, RunEntry};
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::time::Duration;
 
 struct Prefs {
     settings: Settings,
     /// `None` in `--demo`: nothing is saved.
     path: Option<PathBuf>,
+    /// Changed by `update_soon`, not written yet.
+    unsaved: bool,
 }
 
 thread_local! {
@@ -29,6 +32,7 @@ pub fn load(demo: bool) -> Settings {
         *p.borrow_mut() = Some(Prefs {
             settings: settings.clone(),
             path,
+            unsaved: false,
         })
     });
     settings
@@ -50,6 +54,24 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     let _ = change(f, true);
 }
 
+/// Like `update`, but writes the file once the collapse or expand has ended:
+/// that takes several milliseconds, which an animation would wait for.
+pub fn update_soon(f: impl FnOnce(&mut Settings)) {
+    PREFS.with(|p| {
+        if let Some(p) = p.borrow_mut().as_mut() {
+            let before = p.settings.clone();
+            f(&mut p.settings);
+            p.unsaved |= p.settings != before;
+        }
+    });
+    slint::Timer::single_shot(Duration::from_millis(600), flush);
+}
+
+/// Writes what `update_soon` changed.
+pub fn flush() {
+    update(|_| {});
+}
+
 /// Like `update`, but tells whether the file was written; when it was not,
 /// nothing changes in memory either.
 pub fn try_update(f: impl FnOnce(&mut Settings)) -> std::io::Result<()> {
@@ -62,7 +84,7 @@ fn change(f: impl FnOnce(&mut Settings), keep_unsaved: bool) -> std::io::Result<
         let Some(p) = p.as_mut() else { return Ok(()) };
         let mut next = p.settings.clone();
         f(&mut next);
-        if next == p.settings {
+        if next == p.settings && !p.unsaved {
             return Ok(());
         }
         let saved = match &p.path {
@@ -71,6 +93,7 @@ fn change(f: impl FnOnce(&mut Settings), keep_unsaved: bool) -> std::io::Result<
         };
         if saved.is_ok() || keep_unsaved {
             p.settings = next;
+            p.unsaved = false;
         }
         saved
     })

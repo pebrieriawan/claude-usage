@@ -12,7 +12,7 @@
 //! solver written as nested Slint functions grew to millions of expression
 //! nodes and ran the build out of memory.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -123,9 +123,12 @@ thread_local! {
         later: Vec::new(),
         timer: slint::Timer::default(),
     });
+    /// See `since`.
+    static SINCE: Cell<Option<i64>> = const { Cell::new(None) };
 }
 
-fn now_ms() -> i64 {
+/// The animation clock, in milliseconds.
+pub fn now_ms() -> i64 {
     DRIVER.with(|d| {
         let d = d.borrow();
         d.fake_now
@@ -144,6 +147,14 @@ pub fn add(access: Access) -> usize {
         });
         d.windows.len() - 1
     })
+}
+
+/// Animations that `f` starts began at `start`, when the input came: what
+/// had to be done first is part of them, and their first frame moves already.
+pub fn since(start: i64, f: impl FnOnce()) {
+    SINCE.with(|s| s.set(Some(start)));
+    f();
+    SINCE.with(|s| s.set(None));
 }
 
 /// `Clock.run()`: animates `channel` of window `id` from `from` (negative:
@@ -170,16 +181,15 @@ pub fn run(id: usize, channel: usize, from: f32, to: f32, span: i64, delay: i64,
     #[cfg(feature = "selftest")]
     record::animated();
     let now = now_ms();
-    DRIVER.with(|d| {
-        d.borrow_mut().windows[id].runs[channel] = Some(Run {
-            from,
-            to,
-            start: now + delay,
-            span,
-            curve,
-        });
-    });
-    let _ = (access.set)(channel, from);
+    let run = Run {
+        from,
+        to,
+        start: SINCE.with(|s| s.get()).unwrap_or(now) + delay,
+        span,
+        curve,
+    };
+    DRIVER.with(|d| d.borrow_mut().windows[id].runs[channel] = Some(run));
+    let _ = (access.set)(channel, if run.start < now { run.at(now).0 } else { from });
     start_timer();
 }
 
@@ -190,7 +200,7 @@ pub fn after(ms: i64, f: impl FnOnce() + 'static) {
         slint::Timer::single_shot(Duration::ZERO, f);
         return;
     }
-    let due = now_ms() + ms;
+    let due = SINCE.with(|s| s.get()).unwrap_or_else(now_ms) + ms;
     DRIVER.with(|d| d.borrow_mut().later.push((due, Box::new(f))));
     start_timer();
 }
@@ -273,6 +283,14 @@ pub fn wake() {
         let _ = (access.tick)(now);
     }
     start_timer();
+}
+
+/// Self-test (`latency`): notes a moment between an input and the first
+/// frame. Nothing in normal builds.
+#[inline]
+pub fn mark(_what: &'static str) {
+    #[cfg(feature = "selftest")]
+    record::mark(_what);
 }
 
 /// Whether Windows asks for less motion: Settings → Accessibility → Visual
@@ -419,6 +437,15 @@ pub mod record {
         /// Animations started (not jumped to their end).
         static ANIMATED: Cell<u32> = const { Cell::new(0) };
         pub static REDUCE: Cell<Option<bool>> = const { Cell::new(None) };
+        static MARKS: RefCell<Vec<(&'static str, Instant)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub fn mark(what: &'static str) {
+        MARKS.with(|m| m.borrow_mut().push((what, Instant::now())));
+    }
+
+    pub fn take_marks() -> Vec<(&'static str, Instant)> {
+        MARKS.with(|m| std::mem::take(&mut *m.borrow_mut()))
     }
 
     pub fn tick() {

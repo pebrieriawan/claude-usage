@@ -202,21 +202,19 @@ export component AppWindow inherits Window {
     callback menu-action(MenuAction);
     callback cycle-range();
     callback toggle-focus(int);
-    // Double-click on the window; Rust shows the pill and sets `folded`.
-    callback collapse();
 
-    // Collapsed to the pill: the panel shrinks to 0.3 of its size into its
+    // Collapsed to the pill (`fold`): the panel shrinks to 0.3 of its size into its
     // top-right corner (380 ms) and fades (240 ms). Expanding runs it back.
     // The software renderer has no transforms, so while `folding` the panel
     // itself is hidden and a picture of it, scaled in Rust (src/fold.rs), is
     // drawn instead; the rest of the window is transparent.
-    in-out property <bool> folded;
     in-out property <bool> folding;
     // The picture for `Clock.unfold` (0 small … 1 full size), window-sized.
     pure callback fold-frame(float) -> image;
-    changed folded => {
-        Clock.run(Channel.unfold, -1, root.folded ? 0 : 1, 380ms, 0ms, Curve.snappy);
-        Clock.run(Channel.unfade, -1, root.folded ? 0 : 1, 240ms, 0ms, Curve.standard);
+    // Not a `changed` handler: those run later, after the first frame.
+    public function fold(folded: bool) {
+        Clock.run(Channel.unfold, -1, folded ? 0 : 1, 380ms, 0ms, Curve.snappy);
+        Clock.run(Channel.unfade, -1, folded ? 0 : 1, 240ms, 0ms, Curve.standard);
     }
 
     // ⋮ menu: grows from 0.94 at its top-right corner and 6 px higher
@@ -279,9 +277,9 @@ export component AppWindow inherits Window {
         // Under everything: a double-click on any part without its own
         // click (cards, text, empty space) collapses the window.
         TouchArea {
-            double-clicked => {
-                if (!root.setup) {
-                    root.collapse();
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    Hover.pressed(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
             }
         }
@@ -305,11 +303,6 @@ export component AppWindow inherits Window {
                     root.theme-changed(Theme.dark);
                 }
                 open-menu => { root.menu-open = !root.menu-open; }
-                collapse => {
-                    if (!root.setup) {
-                        root.collapse();
-                    }
-                }
             }
 
             if root.setup: ConnectScreen {

@@ -85,23 +85,29 @@ export component PillWindow inherits Window {
     in property <LimitData> week;
     // Always on top, as the main window.
     in property <bool> pinned: true;
-    // Shown (true) or going away (false); Rust hides the window after.
-    in property <bool> open;
+    // Shown (true) or going away (false); see `appear`.
+    out property <bool> open;
 
     // Pointer position in window coordinates.
     callback start-drag(length, length);
     // A click (not a drag) on the pill.
     callback expand();
+    // The button is down on the pill (the panel gets ready), and up again.
+    callback pressed();
+    callback released();
 
     // Room around the pill for its shadow (0 6px 18px), in logical pixels.
     // Rust uses the same numbers to place the window.
     out property <length> margin-top: 12px;
     out property <length> margin-right: 18px;
 
-    // Size of the pill: 0.6 → 1, top-right corner fixed.
-    changed open => {
-        Clock.run(Channel.pill-grow, -1, root.open ? 1 : 0, 340ms, root.open ? 120ms : 0ms, Curve.snappy);
-        Clock.run(Channel.pill-fade, -1, root.open ? 1 : 0, 220ms, root.open ? 120ms : 0ms, Curve.standard);
+    // Size of the pill: 0.6 → 1, top-right corner fixed. Rust hides the
+    // window after it went away. Not a `changed` handler: those run later,
+    // after the first frame.
+    public function appear(open: bool) {
+        root.open = open;
+        Clock.run(Channel.pill-grow, -1, open ? 1 : 0, 340ms, open ? 120ms : 0ms, Curve.snappy);
+        Clock.run(Channel.pill-fade, -1, open ? 1 : 0, 220ms, open ? 120ms : 0ms, Curve.standard);
     }
     property <float> s: 0.6 + 0.4 * Clock.pill-grow;
 
@@ -180,6 +186,10 @@ export component PillWindow inherits Window {
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down) {
                     self.dragging = false;
+                    root.pressed();
+                } else if (event.kind != PointerEventKind.move) {
+                    // After `clicked`.
+                    root.released();
                 }
             }
             moved => {

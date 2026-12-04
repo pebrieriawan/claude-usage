@@ -1,6 +1,7 @@
 // Header: logo, title, theme button, ⋮ menu button.
 // The empty part of the header drags the window.
 
+import { Hover } from "hover.slint";
 import { Theme, Clock, Tween } from "theme.slint";
 
 // Sun (dark theme) or moon (light theme), 16 px. Drawn as paths rather than
@@ -95,8 +96,6 @@ export component Header inherits Rectangle {
     callback start-drag(length, length);
     callback toggle-theme();
     callback open-menu();
-    // Double-click on the empty header: collapse to the pill.
-    callback collapse();
 
     height: 40px;
 
@@ -108,7 +107,9 @@ export component Header inherits Rectangle {
         property <bool> dragging;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down) {
-                self.dragging = false;
+                // A double-click collapses the window: no drag.
+                self.dragging = event.button == PointerEventButton.left
+                    && Hover.pressed(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
         moved => {
@@ -118,7 +119,6 @@ export component Header inherits Rectangle {
                 root.start-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
-        double-clicked => { root.collapse(); }
     }
 
     HorizontalLayout {

@@ -69,9 +69,57 @@ pub fn create(ui: &AppWindow) -> Result<(), slint::PlatformError> {
             expand(&ui);
         }
     });
+    let weak = ui.as_weak();
+    pill.on_pressed(move || {
+        if let Some(ui) = weak.upgrade() {
+            get_ready(&ui, 0);
+        }
+    });
+    pill.on_released(fold::unprepare);
     sync(ui, &pill);
     PILL.with(|p| *p.borrow_mut() = Some(pill));
+    no_transitions();
     Ok(())
+}
+
+/// The button is down on the pill, most likely for a click: takes the panel's
+/// picture now, so it is there when the button comes up.
+fn get_ready(ui: &AppWindow, tries: u32) {
+    if !folded() || motion::reduce() {
+        return;
+    }
+    ui.invoke_finish_charts();
+    fold::prepare(ui);
+    // Slint sizes a hidden window only when it is shown, and knows the height
+    // of content it never drew only now. The new size needs a moment.
+    let (size, want) = (ui.window().size(), place::main_size(ui, ui.window().scale_factor()));
+    if !sized(size, want) && tries < 3 {
+        ui.window().set_size(slint::PhysicalSize::new(want.0 as u32, want.1 as u32));
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(5), move || {
+            if let Some(ui) = weak.upgrade() {
+                get_ready(&ui, tries + 1);
+            }
+        });
+    }
+}
+
+/// Whether the main window has the size it wants.
+fn sized(size: slint::PhysicalSize, want: (i32, i32)) -> bool {
+    size.width.abs_diff(want.0 as u32) <= 1 && size.height.abs_diff(want.1 as u32) <= 1
+}
+
+/// Turns off Windows' own show and hide animations for both windows, once
+/// they exist (soon after the event loop starts).
+fn no_transitions() {
+    slint::Timer::single_shot(Duration::from_millis(50), || {
+        let (Some(ui), Some(p)) = (crate::ui(), pill()) else { return };
+        // Both calls: one window may exist before the other.
+        let (a, b) = (window::no_transitions(ui.window()), window::no_transitions(p.window()));
+        if !(a && b) {
+            no_transitions();
+        }
+    });
 }
 
 /// Copies what the pill shows from the main window: limits, theme, pin.
@@ -154,7 +202,7 @@ pub fn fit() {
 fn show_pill(pill: &PillWindow, anchor: (i32, i32)) {
     pill.window().set_position(pill_at(pill, anchor));
     let _ = pill.show();
-    pill.set_open(true);
+    pill.invoke_appear(true);
 }
 
 /// Starts collapsed (saved choice): only the pill shows. `pill_pos`: the
@@ -166,7 +214,6 @@ pub fn start_folded(ui: &AppWindow, pill_pos: Option<Position>, fallback: (i32, 
     ui.global::<Clock>().set_unfold(0.0);
     ui.global::<Clock>().set_unfade(0.0);
     ui.set_folding(true);
-    ui.set_folded(true);
     sync(ui, &p);
     let anchor = pill_pos
         .map(|pos| anchor_of_pill(&p, PhysicalPosition::new(pos.x, pos.y)))
@@ -182,33 +229,69 @@ pub fn collapse(ui: &AppWindow) {
     if folded() || !ui.window().is_visible() {
         return;
     }
+    let start = motion::now_ms();
+    motion::mark("start");
     let turn = next_turn();
     FOLDED.with(|f| f.set(true));
     ui.set_menu_open(false);
     // No chart details in the panel's picture.
     ui.global::<Hover>().set_off(true);
-    crate::save_position(ui);
 
     let pos = ui.window().position();
     let size = ui.window().size();
     if !motion::reduce() {
         fold::start(ui, (size.width as f32, 0.0));
     }
+    motion::mark("picture");
     sync(ui, &p);
-    show_pill(&p, (pos.x + size.width as i32, pos.y));
-    ui.set_folded(true);
-
-    let weak = ui.as_weak();
-    motion::after(380, move || {
-        if let (Some(ui), true) = (weak.upgrade(), is_turn(turn)) {
-            let _ = ui.hide();
-            // Nothing to see when the window is next shown.
-            ui.set_folding(true);
-            fold::clear();
-        }
+    p.window().set_position(pill_at(&p, (pos.x + size.width as i32, pos.y)));
+    motion::mark("place");
+    motion::since(start, || {
+        ui.invoke_fold(true);
+        p.invoke_appear(true);
+        // Showing a window takes some milliseconds: after the panel's first
+        // frames, and before the pill starts to grow in (120 ms).
+        let weak = p.as_weak();
+        motion::after(50, move || {
+            if let (Some(p), true) = (weak.upgrade(), is_turn(turn)) {
+                let _ = p.show();
+                let at = p.window().position();
+                prefs::update_soon(|s| s.pill = Some(Position { x: at.x, y: at.y }));
+            }
+        });
+        let weak = ui.as_weak();
+        motion::after(380, move || {
+            if let Some(ui) = weak.upgrade() {
+                hide_main(&ui, turn);
+            }
+        });
     });
-    prefs::update(|s| s.collapsed = true);
-    save_pill_position();
+    prefs::update_soon(|s| {
+        s.collapsed = true;
+        s.window = Some(Position { x: pos.x, y: pos.y });
+    });
+    motion::mark("rest");
+}
+
+/// Hides the main window after a collapse. Not while the double-click's
+/// button is still held: its release belongs to this window.
+fn hide_main(ui: &AppWindow, turn: u32) {
+    if !is_turn(turn) {
+        return;
+    }
+    if window::left_button_down() {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(20), move || {
+            if let Some(ui) = weak.upgrade() {
+                hide_main(&ui, turn);
+            }
+        });
+        return;
+    }
+    let _ = ui.hide();
+    // Nothing to see when the window is next shown.
+    ui.set_folding(true);
+    fold::clear();
 }
 
 /// A click on the pill, or the tray's Show while collapsed.
@@ -217,35 +300,40 @@ pub fn expand(ui: &AppWindow) {
     if !folded() {
         return;
     }
+    let start = motion::now_ms();
+    motion::mark("start");
     let turn = next_turn();
     FOLDED.with(|f| f.set(false));
-    save_pill_position();
     ui.global::<Hover>().set_off(true);
 
-    let corner = anchor_of_pill(&p, p.window().position());
+    let pill_pos = p.window().position();
+    let corner = anchor_of_pill(&p, pill_pos);
     let at = place::main_at_pill(ui, corner);
     ui.window().set_position(at);
     // Still transparent: the panel's picture comes first.
     let _ = ui.show();
-    grow(ui, turn, corner, 0);
-    prefs::update(|s| {
+    motion::mark("show");
+    grow(ui, turn, corner, start, 0);
+    prefs::update_soon(|s| {
         s.collapsed = false;
+        s.pill = Some(Position { x: pill_pos.x, y: pill_pos.y });
         s.window = Some(Position { x: at.x, y: at.y });
     });
+    motion::mark("rest");
 }
 
 /// Starts the expand animation once the window has its size: a window shown
 /// for the first time, or on another monitor, gets it a moment later.
-fn grow(ui: &AppWindow, turn: u32, corner: (i32, i32), tries: u32) {
+/// `start`: when the click came.
+fn grow(ui: &AppWindow, turn: u32, corner: (i32, i32), start: i64, tries: u32) {
     let Some(p) = pill() else { return };
     let win = ui.window();
     let (size, want) = (win.size(), place::main_size(ui, win.scale_factor()));
-    let ready = size.width.abs_diff(want.0 as u32) <= 1 && size.height.abs_diff(want.1 as u32) <= 1;
-    if !ready && tries < 40 {
+    if !sized(size, want) && tries < 40 {
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::from_millis(5), move || {
             if let (Some(ui), true) = (weak.upgrade(), is_turn(turn)) {
-                grow(&ui, turn, corner, tries + 1);
+                grow(&ui, turn, corner, motion::now_ms(), tries + 1);
             }
         });
         return;
@@ -261,26 +349,28 @@ fn grow(ui: &AppWindow, turn: u32, corner: (i32, i32), tries: u32) {
     if motion::reduce() || !fold::start(ui, origin) {
         ui.set_folding(false);
     }
-    ui.set_folded(false);
+    motion::mark("picture");
+    motion::since(start, || {
+        ui.invoke_fold(false);
+        p.invoke_appear(false);
+        let weak = p.as_weak();
+        motion::after(340, move || {
+            if let (Some(p), true) = (weak.upgrade(), is_turn(turn)) {
+                let _ = p.hide();
+            }
+        });
+        let weak = ui.as_weak();
+        motion::after(380, move || {
+            if let (Some(ui), true) = (weak.upgrade(), is_turn(turn)) {
+                ui.set_folding(false);
+                fold::clear();
+                place::fit_main(&ui);
+                ui.invoke_replay();
+            }
+        });
+    });
     // The pill goes away above the panel.
     window::raise(p.window());
-    p.set_open(false);
-
-    let weak = p.as_weak();
-    motion::after(340, move || {
-        if let (Some(p), true) = (weak.upgrade(), is_turn(turn)) {
-            let _ = p.hide();
-        }
-    });
-    let weak = ui.as_weak();
-    motion::after(380, move || {
-        if let (Some(ui), true) = (weak.upgrade(), is_turn(turn)) {
-            ui.set_folding(false);
-            fold::clear();
-            place::fit_main(&ui);
-            ui.invoke_replay();
-        }
-    });
 }
 
 /// Saves where the pill is, while it is shown.

@@ -9,7 +9,7 @@
 
 use crate::AppWindow;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 /// Size of the panel when fully collapsed.
 const SMALL: f32 = 0.3;
@@ -69,7 +69,8 @@ impl Level {
 /// The panel at full size, and where it shrinks to.
 pub struct Picture {
     full: Level,
-    half: Level,
+    /// Made when it is first needed, some frames in.
+    half: OnceCell<Level>,
     /// The point that stays in place, in pixels of the picture.
     origin: (f32, f32),
 }
@@ -107,20 +108,31 @@ impl Picture {
     pub fn new(shot: &SharedPixelBuffer<Rgba8Pixel>, origin: (f32, f32)) -> Picture {
         let (w, h) = (shot.width() as usize, shot.height() as usize);
         let mut full = Level::new(w, h);
-        for (i, p) in shot.as_slice().iter().enumerate() {
-            let a = p.a as u32;
-            let pm = |c: u8| (c as u32 * a + 127) / 255;
-            full.set(i % w, i / w, pm(p.r) | pm(p.g) << 8 | pm(p.b) << 16 | a << 24);
+        let stride = full.stride;
+        for (line, to) in shot.as_slice().chunks_exact(w.max(1)).zip(full.px.chunks_exact_mut(stride).skip(1)) {
+            for (p, to) in line.iter().zip(&mut to[1..]) {
+                *to = if p.a == 255 {
+                    u32::from_le_bytes([p.r, p.g, p.b, 255])
+                } else {
+                    let a = p.a as u32;
+                    let pm = |c: u8| (c as u32 * a + 127) / 255;
+                    pm(p.r) | pm(p.g) << 8 | pm(p.b) << 16 | a << 24
+                };
+            }
         }
-        let half = full.half();
-        Picture { full, half, origin }
+        debug_assert_eq!(full.height, h);
+        Picture { full, half: OnceCell::new(), origin }
     }
 
     /// The panel scaled by `scale` about the origin, in a buffer of the
     /// window's size (premultiplied).
     pub fn scaled(&self, scale: f32) -> SharedPixelBuffer<Rgba8Pixel> {
         let (w, h) = (self.full.width, self.full.height);
-        let (level, shrink) = if scale > 0.5 { (&self.full, 1.0) } else { (&self.half, 2.0) };
+        let (level, shrink) = if scale > 0.5 {
+            (&self.full, 1.0)
+        } else {
+            (self.half.get_or_init(|| self.full.half()), 2.0)
+        };
         let (left, cols) = steps(w, level.width, shrink, self.origin.0, scale);
         let (top, rows) = steps(h, level.height, shrink, self.origin.1, scale);
         let mut out = SharedPixelBuffer::<Rgba8Pixel>::new(w as u32, h as u32);
@@ -142,6 +154,8 @@ impl Picture {
 
 thread_local! {
     static PICTURE: RefCell<Option<Picture>> = const { RefCell::new(None) };
+    /// Taken ahead (`prepare`), for the next `start`.
+    static READY: RefCell<Option<Picture>> = const { RefCell::new(None) };
 }
 
 /// Connects the window's `fold-frame`. Call once.
@@ -154,15 +168,39 @@ pub fn wire(ui: &AppWindow) {
     });
 }
 
-/// Takes the panel's picture as it is now and shows it in the panel's place.
+/// The panel as it is now.
+fn shoot(ui: &AppWindow) -> Option<Picture> {
+    ui.set_folding(false);
+    let shot = ui.window().take_snapshot().ok()?;
+    Some(Picture::new(&shot, (0.0, 0.0)))
+}
+
+/// Takes the picture of the hidden panel ahead of `start`.
+pub fn prepare(ui: &AppWindow) {
+    let picture = shoot(ui);
+    ui.set_folding(true);
+    READY.with(|r| *r.borrow_mut() = picture);
+}
+
+/// Frees a picture from `prepare` that was not used.
+pub fn unprepare() {
+    READY.with(|r| *r.borrow_mut() = None);
+}
+
+/// Shows the panel's picture in its place: the one from `prepare`, or the
+/// panel as it is now.
 /// `origin`: the point it shrinks into, in physical pixels of the window.
 /// False if there is no picture: the panel itself stays.
 pub fn start(ui: &AppWindow, origin: (f32, f32)) -> bool {
-    ui.set_folding(false);
-    let Ok(shot) = ui.window().take_snapshot() else {
+    let size = ui.window().size();
+    let ready = READY
+        .with(|r| r.borrow_mut().take())
+        // Another monitor's scale may have changed the window.
+        .filter(|p| (p.full.width, p.full.height) == (size.width as usize, size.height as usize));
+    let Some(mut picture) = ready.or_else(|| shoot(ui)) else {
         return false;
     };
-    let picture = Picture::new(&shot, origin);
+    picture.origin = origin;
     PICTURE.with(|p| *p.borrow_mut() = Some(picture));
     ui.set_folding(true);
     true

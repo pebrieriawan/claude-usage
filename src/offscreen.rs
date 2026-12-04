@@ -237,8 +237,8 @@ fn offscreen() {
     // 460 ms (pill), then the expand halfway.
     let mut frames = vec![draw(&main_win, main_size)];
     assert!(fold::start(&ui, (main_size.0 as f32, 0.0)), "no picture of the panel");
-    ui.set_folded(true);
-    pill.set_open(true);
+    ui.invoke_fold(true);
+    pill.invoke_appear(true);
     pill.invoke_replay();
     at(now);
     for t in [120, 240, 380] {
@@ -256,8 +256,8 @@ fn offscreen() {
     // Expand: halfway (190 ms) and done.
     now += 2_000;
     at(now);
-    ui.set_folded(false);
-    pill.set_open(false);
+    ui.invoke_fold(false);
+    pill.invoke_appear(false);
     ui.invoke_replay();
     at(now);
     let mut frames = Vec::new();
@@ -273,7 +273,7 @@ fn offscreen() {
     now += 2_000;
     pill.global::<Theme>().set_dark(true);
     pill.global::<Clock>().set_theme(1.0);
-    pill.set_open(true);
+    pill.invoke_appear(true);
     pill.invoke_replay();
     at(now + 2_000);
     save_strip(
