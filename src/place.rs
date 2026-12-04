@@ -4,7 +4,7 @@
 //! when its height changes, and when the monitors or the taskbar change.
 //! UI thread only.
 
-use crate::{pill, window, AppWindow};
+use crate::{pill, scale, window, AppWindow};
 use slint::{ComponentHandle, PhysicalPosition};
 use std::cell::Cell;
 use std::time::Duration;
@@ -48,8 +48,8 @@ fn fit_on_screen(pos: (i32, i32), size: (i32, i32)) -> (i32, i32) {
     }
 }
 
-/// Physical size of the main window at `scale`, from its content (known
-/// before the window is shown).
+/// Physical size of the main window at `scale` (src/scale.rs), from its
+/// content (known before the window is shown).
 pub fn main_size(ui: &AppWindow, scale: f32) -> (i32, i32) {
     (
         (MAIN_WIDTH * scale).round() as i32,
@@ -60,7 +60,7 @@ pub fn main_size(ui: &AppWindow, scale: f32) -> (i32, i32) {
 /// Where the main window goes for a saved position (its own window may not
 /// exist yet).
 pub fn main_start(ui: &AppWindow, x: i32, y: i32) -> PhysicalPosition {
-    let (x, y) = fit_on_screen((x, y), main_size(ui, window::scale_at(x, y)));
+    let (x, y) = fit_on_screen((x, y), main_size(ui, scale::at(x, y)));
     PhysicalPosition::new(x, y)
 }
 
@@ -68,7 +68,7 @@ pub fn main_start(ui: &AppWindow, x: i32, y: i32) -> PhysicalPosition {
 /// `corner`, opens: that corner, kept inside the pill's monitor.
 pub fn main_at_pill(ui: &AppWindow, corner: (i32, i32)) -> PhysicalPosition {
     let inside = (corner.0 - 1, corner.1 + 1);
-    let size = main_size(ui, window::scale_at(inside.0, inside.1));
+    let size = main_size(ui, scale::at(inside.0, inside.1));
     let mut pos = (corner.0 - size.0, corner.1);
     if let Some(area) = window::work_area_at(inside.0, inside.1) {
         pos = fit(pos, size, area);
@@ -76,12 +76,21 @@ pub fn main_at_pill(ui: &AppWindow, corner: (i32, i32)) -> PhysicalPosition {
     PhysicalPosition::new(pos.0, pos.1)
 }
 
-/// Moves the main window back inside its monitor, if it is shown.
+/// The main window in its default place: the top-right corner.
+pub fn main_default(ui: &AppWindow) -> Option<PhysicalPosition> {
+    let (right, top, _) = window::top_right()?;
+    let size = main_size(ui, scale::at(right, top));
+    Some(PhysicalPosition::new(right - size.0, top))
+}
+
+/// Gives the main window its size and moves it back inside its monitor, if it
+/// is shown.
 pub fn fit_main(ui: &AppWindow) {
     let win = ui.window();
     if !win.is_visible() || pill::folded() || DRAGGING.with(|d| d.get()) {
         return;
     }
+    scale::apply(ui);
     let p = win.position();
     let (x, y) = fit_on_screen((p.x, p.y), main_size(ui, win.scale_factor()));
     if (x, y) != (p.x, p.y) {

@@ -92,6 +92,8 @@ export component Header inherits Rectangle {
     in property <bool> menu-open;
     // No ⋮ on the Connect screen.
     in property <bool> show-menu: true;
+    // "Lock position": no drag.
+    in property <bool> locked;
     // Pointer position in window coordinates.
     callback start-drag(length, length);
     callback toggle-theme();
@@ -113,7 +115,7 @@ export component Header inherits Rectangle {
             }
         }
         moved => {
-            if (self.pressed && !self.dragging
+            if (self.pressed && !self.dragging && !root.locked
                 && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px)) {
                 self.dragging = true;
                 root.start-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);

@@ -170,7 +170,8 @@ pub fn parse(arg: &str) -> Option<Demo> {
     };
     let limits = (scenario != "waiting").then(|| Limits {
         five_hour: window(session, 4 * 60 - 20),
-        seven_day: window(week, 11 * 3600 + 44 * 60 - 20),
+        // Later with a lot left, or the banner says so (src/notice.rs).
+        seven_day: window(week, if week > 50.0 { 11 * 3600 + 44 * 60 - 20 } else { 3 * 86_400 - 20 }),
         updated_at: Local
             .from_local_datetime(&now.date_naive().and_hms_opt(13, 48, 0).unwrap())
             .single()

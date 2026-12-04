@@ -51,23 +51,29 @@ pub fn start_drag(window: &slint::Window, at: slint::LogicalPosition) {
     }
 }
 
-/// Moves `window` (`width` logical pixels wide) to the top-right corner of
-/// the primary screen's work area (taskbar excluded).
-///
-/// Call it right after `show()`: Slint creates the native window once the
-/// event loop runs and applies the position then. Before `show()` it is
-/// ignored, and until the window exists its scale factor is still 1, so the
-/// scale comes from the primary monitor's DPI.
-pub fn move_to_top_right(window: &slint::Window, width: f32) {
-    if let Some((right, top, scale)) = top_right() {
-        let x = right - (width * scale).round() as i32;
-        window.set_position(slint::PhysicalPosition::new(x, top));
-    }
+/// Self-test: one screen with this work area and scale instead of the real
+/// ones. Nothing in Windows changes.
+#[cfg(feature = "selftest")]
+pub type FakeScreen = ((i32, i32, i32, i32), f32);
+
+#[cfg(feature = "selftest")]
+thread_local! {
+    pub static FAKE_SCREEN: std::cell::Cell<Option<FakeScreen>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "selftest")]
+fn fake_screen() -> Option<FakeScreen> {
+    FAKE_SCREEN.with(|f| f.get())
 }
 
 /// The widget's default top-right corner on the primary screen: the
 /// work area's corner less the margin. Also returns the screen's scale.
 pub fn top_right() -> Option<(i32, i32, f32)> {
+    #[cfg(feature = "selftest")]
+    if let Some((a, scale)) = fake_screen() {
+        let margin = (MARGIN * scale).round() as i32;
+        return Some((a.2 - margin, a.1 + margin, scale));
+    }
     let mut area = RECT::default();
     let found = unsafe {
         SystemParametersInfoW(
@@ -108,6 +114,10 @@ pub fn on_screen(x: i32, y: i32) -> bool {
 /// Scale factor (DPI / 96) of the monitor nearest to the point. For a
 /// window not shown yet, whose own scale factor is still 1.
 pub fn scale_at(x: i32, y: i32) -> f32 {
+    #[cfg(feature = "selftest")]
+    if let Some((_, scale)) = fake_screen() {
+        return scale;
+    }
     let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
     unsafe {
         let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
@@ -134,6 +144,10 @@ pub fn work_area_of(pos: (i32, i32), size: (i32, i32)) -> Option<(i32, i32, i32,
 }
 
 fn work_area(monitor: HMONITOR) -> Option<(i32, i32, i32, i32)> {
+    #[cfg(feature = "selftest")]
+    if let Some((area, _)) = fake_screen() {
+        return Some(area);
+    }
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()

@@ -165,5 +165,6 @@ fn finish(ui: &AppWindow) {
     ui.set_launch_at_startup(launch);
     ui.set_setup_error("".into());
     ui.set_setup(false);
+    app::with_app(app::App::wake);
     ui.invoke_replay();
 }

@@ -8,6 +8,7 @@ pub mod cache;
 pub mod collector;
 pub mod colors;
 pub mod format;
+pub mod notice;
 pub mod settings;
 pub mod setup;
 pub mod startup;

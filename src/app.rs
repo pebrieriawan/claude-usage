@@ -9,13 +9,14 @@
 
 use crate::{
     AppWindow, ChartData, ChartDayData, ChartLineData, ChartPointData, HeatCellData, LimitData,
-    ModelRowData, MonthData, RingShape, StatsData, TickData,
+    ModelRowData, MonthData, NoticeIcon, RingShape, StatsData, Tab, TickData,
 };
 use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
 use claude_usage::cache;
 use claude_usage::collector::limits::{self, Limits};
 use claude_usage::collector::{jsonl::JsonlReader, stats_cache};
 use claude_usage::colors::{Palette, ThemeColor};
+use claude_usage::notice::{self, Facts, Kind, Pace, Tone};
 use claude_usage::store::{Range, UsageStore};
 use claude_usage::view::{self, Level, ResetTracker, Resets};
 use claude_usage::watcher::Change;
@@ -25,10 +26,37 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Instant, SystemTime};
 
-/// Alert level of the green "… has reset" line (1 yellow, 2 red).
-const LEVEL_RESET: i32 = 3;
-/// Alert level of the blue "Limits not connected" line.
-const LEVEL_NOT_CONNECTED: i32 = 4;
+/// Colours of the banner (`alert-level` in ui/app.slint).
+fn tone_level(t: Tone) -> i32 {
+    match t {
+        Tone::Yellow => 1,
+        Tone::Red => 2,
+        Tone::Green => 3,
+        Tone::Blue => 4,
+    }
+}
+
+fn notice_icon(k: Kind) -> NoticeIcon {
+    match k {
+        Kind::LimitReached | Kind::AlmostReached | Kind::GettingHigh => NoticeIcon::Alert,
+        Kind::FastSession | Kind::FastWeek => NoticeIcon::Zap,
+        Kind::JustReset => NoticeIcon::Check,
+        Kind::LateNight => NoticeIcon::Moon,
+        Kind::LotsLeft => NoticeIcon::Gift,
+        Kind::Tip => NoticeIcon::Bulb,
+    }
+}
+
+/// A random number, to pick one of a banner's playful lines.
+fn any_variant() -> usize {
+    #[cfg(feature = "selftest")]
+    if let Some(v) = VARIANT.with(|v| v.get()) {
+        return v;
+    }
+    use std::hash::{BuildHasher, Hasher};
+    std::hash::RandomState::new().build_hasher().finish() as usize
+}
+
 /// `cache.json` is saved at most this often while data comes in, and on exit.
 const CACHE_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// Longest sleep of the timer: wakes at least hourly, so a missed midnight
@@ -36,7 +64,7 @@ const CACHE_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60)
 const MAX_SLEEP_MS: i64 = 3_600_000;
 
 /// The time now; the self-test can move it.
-fn now() -> DateTime<Local> {
+pub(crate) fn now() -> DateTime<Local> {
     #[cfg(feature = "selftest")]
     return Local::now() + CLOCK_OFFSET.with(|o| o.get());
     #[cfg(not(feature = "selftest"))]
@@ -45,6 +73,8 @@ fn now() -> DateTime<Local> {
 
 #[cfg(feature = "selftest")]
 thread_local! {
+    /// The self-test picks the line.
+    pub static VARIANT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     pub static CLOCK_OFFSET: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::zero()) };
 }
 
@@ -88,6 +118,12 @@ pub struct App {
     resets: ResetTracker,
     /// Green "… has reset" line: which limits, shown until when.
     reset_info: Option<(Resets, DateTime<Local>)>,
+    /// How fast the session is being used.
+    pace: Pace,
+    /// The banner shown now and which of its lines: it keeps that one.
+    notice: Option<(Kind, usize)>,
+    /// The late-night line, shown until when.
+    late_night: Option<DateTime<Local>>,
     /// Wakes the window when the screen changes with time.
     timer: slint::Timer,
     /// `None` for `--demo`: nothing saved.
@@ -127,6 +163,9 @@ impl App {
             day: now.date_naive(),
             resets: ResetTracker::new(limits.as_ref(), now),
             reset_info: None,
+            pace: Pace::default(),
+            notice: None,
+            late_night: None,
             timer: slint::Timer::default(),
             cache,
             probe: Probe::default(),
@@ -149,7 +188,11 @@ impl App {
             app.refresh(true);
         });
 
-        app.borrow_mut().show_limits();
+        {
+            let mut app = app.borrow_mut();
+            app.pace.add(limits.as_ref(), now);
+            app.show_limits();
+        }
         app
     }
 
@@ -173,6 +216,7 @@ impl App {
             Change::Limits(l) => {
                 if l != self.limits {
                     self.limits = l;
+                    self.pace.add(l.as_ref(), now());
                     self.probe.updates += 1;
                     self.probe.last_apply = Some(Instant::now());
                     self.show_limits();
@@ -256,6 +300,9 @@ impl App {
         let mut next = view::next_countdown_change(self.shown_limits().as_ref(), now);
         let mut sooner = |d: Duration| next = Some(next.map_or(d, |n| n.min(d)));
         if let Some((_, until)) = self.reset_info {
+            sooner(until - now);
+        }
+        if let Some(until) = self.late_night {
             sooner(until - now);
         }
         // Midnight: the heatmap and the ranges move on, and "Last updated
@@ -426,6 +473,7 @@ impl App {
         });
         ui.set_loading(false);
         self.show_footer(&ui);
+        self.show_notice(&ui, now);
         if replay {
             ui.invoke_replay();
         }
@@ -445,7 +493,7 @@ impl App {
                 .filter(|(_, until)| now < *until)
                 .map(|(r, _)| r)
                 .unwrap_or_default();
-            let until = now + Duration::seconds(view::RESET_INFO_SECS);
+            let until = now + Duration::seconds(notice::RESET_SECS);
             self.reset_info = Some((shown.or(resets), until));
         }
         if self.reset_info.is_some_and(|(_, until)| now >= until) {
@@ -457,25 +505,53 @@ impl App {
         ui.set_session(data(&session));
         ui.set_week(data(&week));
         crate::pill::update(&ui);
-        // A warning wins over the green reset line.
-        let reset = self.reset_info.and_then(|(r, _)| view::reset_text(r));
-        match (view::alert(session.pct, week.pct), reset) {
-            _ if !self.connected => {
-                ui.set_alert_level(LEVEL_NOT_CONNECTED);
-                ui.set_alert_text(view::LIMITS_NOT_CONNECTED.into());
-            }
-            (Some(a), _) => {
-                ui.set_alert_level(level(a.level));
-                ui.set_alert_text(a.text.into());
-            }
-            (None, Some(text)) => {
-                ui.set_alert_level(LEVEL_RESET);
-                ui.set_alert_text(text.into());
-            }
-            (None, None) => ui.set_alert_level(0),
-        }
+        self.show_notice(&ui, now);
         self.show_footer(&ui);
         self.schedule(now);
+    }
+
+    /// The banner under Models (src/notice.rs).
+    fn show_notice(&mut self, ui: &AppWindow, now: DateTime<Local>) {
+        if !self.connected {
+            self.notice = None;
+            ui.set_alert_icon(NoticeIcon::Link);
+            ui.set_alert_text(view::LIMITS_NOT_CONNECTED.into());
+            ui.set_alert_level(tone_level(Tone::Blue));
+            return;
+        }
+        if self.late_night.is_some_and(|until| now >= until) {
+            self.late_night = None;
+        }
+        let settings = crate::prefs::get();
+        // Its minute starts only when someone can see it.
+        let seen = ui.window().is_visible() && !crate::pill::folded() && ui.get_tab() == Tab::Usage && !ui.get_setup();
+        let tonight = Some(now.date_naive());
+        let facts = Facts {
+            now,
+            limits: self.limits,
+            runs_out: self.pace.runs_out(now),
+            resets: self.reset_info.map(|(r, _)| r).unwrap_or_default(),
+            late_night: self.late_night.is_some()
+                || (seen && settings.late_night != tonight && notice::is_late_night(self.last_event, now)),
+            tip: settings.setup_done && settings.pill.is_none(),
+        };
+        let Some(n) = notice::choose(&facts, settings.playful) else {
+            self.notice = None;
+            ui.set_alert_level(0);
+            return;
+        };
+        if n.kind == Kind::LateNight && self.late_night.is_none() {
+            self.late_night = Some(now + Duration::seconds(notice::LATE_NIGHT_SECS));
+            crate::prefs::update(|s| s.late_night = tonight);
+        }
+        let variant = match self.notice {
+            Some((kind, v)) if kind == n.kind => v,
+            _ => any_variant(),
+        };
+        self.notice = Some((n.kind, variant));
+        ui.set_alert_icon(notice_icon(n.kind));
+        ui.set_alert_text(n.text(settings.playful, variant).into());
+        ui.set_alert_level(tone_level(n.kind.tone()));
     }
 
     /// "Last updated": the newer of the bridge's last limits and the newest

@@ -3,6 +3,7 @@
 //! ```json
 //! {"theme":"light","view":"ring","tab":"usage","range":"all",
 //!  "show_models":true,"always_on_top":true,"launch_at_startup":true,
+//!  "size":"medium","playful":true,"locked":false,
 //!  "window":{"x":1520,"y":20},"collapsed":false,"pill":{"x":1690,"y":8},
 //!  "setup_done":true,
 //!  "previous_status_line":{"type":"command","command":"…"}}
@@ -13,6 +14,7 @@
 //! does not know (written by a later one) are kept when saving.
 
 use crate::store::Range;
+use chrono::NaiveDate;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::io;
 use std::path::Path;
@@ -44,6 +46,44 @@ pub enum TabChoice {
     Stats,
 }
 
+/// Widget size: how big the panel is drawn (src/scale.rs). The pill never
+/// changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WidgetSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl WidgetSize {
+    pub fn factor(self) -> f32 {
+        match self {
+            WidgetSize::Small => 0.85,
+            WidgetSize::Medium => 1.0,
+            WidgetSize::Large => 1.15,
+        }
+    }
+
+    /// The next one, for the menu.
+    pub fn next(self) -> WidgetSize {
+        match self {
+            WidgetSize::Medium => WidgetSize::Large,
+            WidgetSize::Large => WidgetSize::Small,
+            WidgetSize::Small => WidgetSize::Medium,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WidgetSize::Small => "Small",
+            WidgetSize::Medium => "Medium",
+            WidgetSize::Large => "Large",
+        }
+    }
+}
+
 /// Top-left corner of the window, in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Position {
@@ -68,6 +108,17 @@ pub struct Settings {
     pub always_on_top: bool,
     #[serde(deserialize_with = "or_true")]
     pub launch_at_startup: bool,
+    #[serde(deserialize_with = "or_default")]
+    pub size: WidgetSize,
+    /// Playful messages in the banner (src/notice.rs).
+    #[serde(deserialize_with = "or_true")]
+    pub playful: bool,
+    /// The panel and the pill cannot be dragged.
+    #[serde(deserialize_with = "or_default")]
+    pub locked: bool,
+    /// The last night that had its late-night message.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Option::is_none")]
+    pub late_night: Option<NaiveDate>,
     /// `None`: the top-right corner of the primary screen.
     #[serde(deserialize_with = "or_default")]
     pub window: Option<Position>,
@@ -75,7 +126,7 @@ pub struct Settings {
     #[serde(deserialize_with = "or_default")]
     pub collapsed: bool,
     /// Top-left corner of the pill's window, in physical pixels. `None`:
-    /// where the main window's top-right corner is.
+    /// never collapsed so far (the tip how to do it still shows).
     #[serde(deserialize_with = "or_default")]
     pub pill: Option<Position>,
     /// The first-run setup (Connect or Skip) is over. Until then the
@@ -101,6 +152,10 @@ impl Default for Settings {
             show_models: true,
             always_on_top: true,
             launch_at_startup: true,
+            size: WidgetSize::Medium,
+            playful: true,
+            locked: false,
+            late_night: None,
             window: None,
             collapsed: false,
             pill: None,
@@ -184,6 +239,10 @@ mod tests {
             show_models: false,
             always_on_top: false,
             launch_at_startup: false,
+            size: WidgetSize::Large,
+            playful: false,
+            locked: true,
+            late_night: NaiveDate::from_ymd_opt(2026, 12, 4),
             window: Some(Position { x: -1200, y: 40 }),
             collapsed: true,
             pill: Some(Position { x: -1020, y: 28 }),
@@ -207,6 +266,7 @@ mod tests {
             r#"{"theme":"purple","view":3,"range":"90d","show_models":"no",
                 "always_on_top":false,"window":{"x":"a"},"plan":"Pro plan",
                 "collapsed":"yes","pill":"top right","setup_done":"yes",
+                "size":"huge","playful":1,"locked":"no","late_night":"today",
                 "later_field":{"a":1}}"#,
         )
         .unwrap();
@@ -220,6 +280,8 @@ mod tests {
         assert!(!s.collapsed);
         assert_eq!(s.pill, None);
         assert!(!s.setup_done);
+        assert_eq!((s.size, s.playful, s.locked), (WidgetSize::Medium, true, false));
+        assert_eq!(s.late_night, None);
         assert_eq!(s.previous_status_line, None);
         assert_eq!(s.other.get("later_field"), Some(&serde_json::json!({"a":1})));
 

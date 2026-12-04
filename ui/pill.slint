@@ -85,6 +85,8 @@ export component PillWindow inherits Window {
     in property <LimitData> week;
     // Always on top, as the main window.
     in property <bool> pinned: true;
+    // "Lock position": no drag.
+    in property <bool> locked;
     // Shown (true) or going away (false); see `appear`.
     out property <bool> open;
 
@@ -193,7 +195,7 @@ export component PillWindow inherits Window {
                 }
             }
             moved => {
-                if (self.pressed && !self.dragging
+                if (self.pressed && !self.dragging && !root.locked
                     && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px)) {
                     self.dragging = true;
                     root.start-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);

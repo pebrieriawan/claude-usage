@@ -299,11 +299,14 @@ component ConnectButton inherits Rectangle {
     }
 }
 
-// Info line under Models: warning, level 1 yellow, 2 red;
-// level 3, the green line after a reset; or level 4, blue, limits
-// not connected, with a Connect button.
+export enum NoticeIcon { alert, check, link, zap, moon, gift, bulb }
+
+// Banner under Models (src/notice.rs): level 1
+// yellow, 2 red, 3 green, 4 blue. One line. With the link icon (limits not
+// connected) it has a Connect button.
 export component AlertLine inherits Rectangle {
     in property <int> level;
+    in property <NoticeIcon> icon;
     in property <string> text;
     callback connect();
 
@@ -319,13 +322,19 @@ export component AlertLine inherits Rectangle {
 
     HorizontalLayout {
         padding-left: 12px;
-        padding-right: root.level == 4 ? 6px : 12px;
+        padding-right: root.icon == NoticeIcon.link ? 6px : 12px;
         spacing: 8px;
 
         VerticalLayout {
             alignment: center;
             Image {
-                source: root.level == 4 ? @image-url("../assets/link-bold.svg") : root.level == 3 ? @image-url("../assets/check-circle.svg") : @image-url("../assets/alert.svg");
+                source: root.icon == NoticeIcon.check ? @image-url("../assets/check-circle.svg")
+                    : root.icon == NoticeIcon.link ? @image-url("../assets/link-bold.svg")
+                    : root.icon == NoticeIcon.zap ? @image-url("../assets/zap.svg")
+                    : root.icon == NoticeIcon.moon ? @image-url("../assets/moon-bold.svg")
+                    : root.icon == NoticeIcon.gift ? @image-url("../assets/gift.svg")
+                    : root.icon == NoticeIcon.bulb ? @image-url("../assets/bulb.svg")
+                    : @image-url("../assets/alert.svg");
                 width: 14px;
                 height: 14px;
                 colorize: root.fg;
@@ -342,7 +351,7 @@ export component AlertLine inherits Rectangle {
             overflow: elide;
         }
 
-        if root.level == 4: VerticalLayout {
+        if root.icon == NoticeIcon.link: VerticalLayout {
             alignment: center;
             ConnectButton { clicked => { root.connect(); } }
         }

@@ -15,6 +15,7 @@ mod pill;
 mod place;
 mod press;
 mod prefs;
+mod scale;
 #[cfg(feature = "selftest")]
 mod selftest;
 mod tray;
@@ -137,6 +138,10 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     ui.set_show_models(settings.show_models);
     ui.set_pinned(settings.always_on_top);
     ui.set_launch_at_startup(settings.launch_at_startup);
+    ui.set_locked(settings.locked);
+    ui.set_playful(settings.playful);
+    ui.set_size_label(settings.size.label().into());
+    scale::watch(&ui);
     // Keep the Run entry's path current, in case the exe was moved.
     // Not before the setup is done: Connect or Skip decides.
     if settings.setup_done && settings.launch_at_startup {
@@ -232,6 +237,12 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         prefs::update(|s| s.tab = tab);
     });
     let weak = ui.as_weak();
+    ui.on_next_size(move |y| {
+        if let Some(ui) = weak.upgrade() {
+            next_size(&ui, y);
+        }
+    });
+    let weak = ui.as_weak();
     ui.on_menu_action(move |action| {
         if let Some(ui) = weak.upgrade() {
             menu_action(&ui, action);
@@ -276,8 +287,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         // window's top-right corner.
         let fallback = match saved {
             Some(p) => {
-                let scale = window::scale_at(p.x, p.y);
-                (p.x + (380.0 * scale).round() as i32, p.y)
+                (p.x + place::main_size(&ui, scale::at(p.x, p.y)).0, p.y)
             }
             None => window::top_right()
                 .map(|(x, y, _)| (x, y))
@@ -293,7 +303,11 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         ui.show()?;
         match saved {
             Some(p) => ui.window().set_position(place::main_start(&ui, p.x, p.y)),
-            None => window::move_to_top_right(ui.window(), 380.0),
+            None => {
+                if let Some(p) = place::main_default(&ui) {
+                    ui.window().set_position(p);
+                }
+            }
         }
     }
     #[cfg(feature = "selftest")]
@@ -304,7 +318,24 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     ui.hide()
 }
 
-/// Runs a ⋮ menu item. The menu has already closed.
+/// "Widget size": the next one, with the menu still open. The panel grows or
+/// shrinks from its right edge, and the row that was clicked (its middle at
+/// `y`) stays under the pointer.
+fn next_size(ui: &AppWindow, y: f32) {
+    let size = prefs::get().size.next();
+    prefs::update(|s| s.size = size);
+    ui.set_size_label(size.label().into());
+    let win = ui.window();
+    let (at, width, old) = (win.position(), win.size().width as i32, win.scale_factor());
+    scale::apply(ui);
+    let new = win.scale_factor();
+    let x = at.x + width - place::main_size(ui, new).0;
+    let y = at.y + (y * (old - new)).round() as i32;
+    win.set_position(place::main_start(ui, x, y));
+}
+
+/// Runs a ⋮ menu item. The menu has closed already, unless the
+/// item keeps it open (ui/app.slint).
 fn menu_action(ui: &AppWindow, action: MenuAction) {
     match action {
         MenuAction::OpenBrowser => {
@@ -327,6 +358,19 @@ fn menu_action(ui: &AppWindow, action: MenuAction) {
             ui.set_pinned(pinned);
             pill::update(ui);
             prefs::update(|s| s.always_on_top = pinned);
+        }
+        MenuAction::ToggleLock => {
+            let locked = !ui.get_locked();
+            ui.set_locked(locked);
+            pill::update(ui);
+            prefs::update(|s| s.locked = locked);
+        }
+        MenuAction::Collapse => pill::collapse(ui),
+        MenuAction::TogglePlayful => {
+            let playful = !ui.get_playful();
+            ui.set_playful(playful);
+            prefs::update(|s| s.playful = playful);
+            app::with_app(app::App::wake);
         }
         MenuAction::ToggleConnect => connect::toggle(ui),
         MenuAction::ToggleStartup => {

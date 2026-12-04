@@ -46,6 +46,9 @@
 //! - `latency` (steps 49-51): from the input to the first frame of collapse
 //!   and expand; `latency-pill`: the same, started as the pill.
 //!
+//! - `look` (steps 59-66): menu pages, widget sizes, banners, lock, scale;
+//!   next to the pictures in tests/look.
+//!
 //! The Run entry is written only under `HKCU\Software\ClaudeUsageSelftest`
 //! (`CLAUDE_USAGE_RUN_KEY`), which every run deletes at its start and end.
 //! `setup` and `boot` also check that the real `~/.claude/settings.json`,
@@ -57,6 +60,7 @@
 //! folders are `target/selftest/{realtime,live}/appdir`.
 
 mod latency;
+mod look;
 
 use crate::{app, motion, pill, place, AppWindow, Clock, PillWindow, Tab, Theme};
 use claude_usage::settings::{self, Settings, ThemeMode};
@@ -84,6 +88,8 @@ pub enum Mode {
     Latency,
     /// The same, started as the pill.
     LatencyPill,
+    /// Next to the pictures in tests/look.
+    Look,
 }
 
 impl Mode {
@@ -161,6 +167,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         Some("hover") => Mode::Hover,
         Some("latency") => Mode::Latency,
         Some("latency-pill") => Mode::LatencyPill,
+        Some("look") => Mode::Look,
         _ => return None,
     };
     // The Run entry goes to the test key only, empty at the start.
@@ -184,6 +191,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
             launch_at_startup: false,
             setup_done: true,
             collapsed: mode == Mode::LatencyPill,
+            size: if mode == Mode::Look { settings::WidgetSize::Small } else { Default::default() },
             ..Default::default()
         };
         let s = if mode == Mode::Polish { polish_settings(s) } else { s };
@@ -305,6 +313,9 @@ fn frames(label: &str, min: usize) {
     note(format!(
         "{label}: {n} frames, avg {avg:.1} ms, max {max:.1} ms, {slow} over 20 ms"
     ));
+    if let Some(i) = ms.iter().position(|&m| m > 20.0) {
+        note(format!("{label}: frame {i} is slow, {:.0} ms after the first", ms[..i].iter().sum::<f64>()));
+    }
     check(n >= min, format!("{label}: only {n} frames (expected {min}+)"));
     check(slow == 0, format!("{label}: {slow} frames over 20 ms"));
     check(!motion::running(), format!("{label}: frame timer still on"));
@@ -362,6 +373,7 @@ fn finish() {
         Mode::Hover => "hover",
         Mode::Latency => "latency",
         Mode::LatencyPill => "latency-pill",
+        Mode::Look => "look",
     };
     // Never leave a test Run entry behind.
     let _ = startup::delete_test_key(startup::TEST_KEY);
@@ -486,6 +498,7 @@ pub fn start() {
         Mode::Polish => polish(),
         Mode::Hover => hover_details(),
         Mode::Latency | Mode::LatencyPill => latency::run(),
+        Mode::Look => look::run(),
     }
 }
 
@@ -851,6 +864,9 @@ fn prepare_files(mode: Mode) -> Option<()> {
     let s = Settings {
         launch_at_startup: false,
         setup_done: true,
+        // Plain banners, and no tip how to collapse.
+        playful: false,
+        pill: Some(settings::Position { x: 100, y: 100 }),
         ..Default::default()
     };
     s.save(&app.join(settings::FILE_NAME)).ok()?;
@@ -1222,7 +1238,7 @@ fn realtime() {
             SAVED.with(|s| s.set(Local::now().timestamp_millis()));
             snap("16-session-reset", ui().window());
         })
-        .until(12_000, || alert().0 == 0, |t| {
+        .until(12_000, || alert().0 != 3, |t| {
             check(t.is_some(), "green line never went away");
             let shown_ms = Local::now().timestamp_millis() - SAVED.with(|s| s.get());
             note(format!("green line shown for {shown_ms} ms"));
@@ -1490,9 +1506,11 @@ fn startup_box() -> (f32, f32) {
 }
 // ⋮ menu items (tests/look/menu-open.png, and models-hidden-menu.png).
 const MENU_MODELS: (f32, f32) = (256.0, 135.0);
-const MENU_STARTUP: (f32, f32) = (256.0, 234.0);
-const MENU_CONNECT: (f32, f32) = (256.0, 333.0);
-const MENU_TRAY: (f32, f32) = (256.0, 374.0);
+const MENU_SETTINGS: (f32, f32) = (256.0, 339.0);
+const MENU_TRAY: (f32, f32) = (256.0, 371.0);
+/// On the Settings page (menu-settings.png).
+const MENU_STARTUP: (f32, f32) = (256.0, 144.0);
+const MENU_CONNECT: (f32, f32) = (256.0, 275.0);
 const COMPACT_MODELS: (f32, f32) = (256.0, 103.0);
 
 fn open_menu() {
@@ -1680,6 +1698,9 @@ fn setup() {
             click(ui().window(), MORE);
         })
         .then(400, || {
+            click(ui().window(), MENU_SETTINGS);
+        })
+        .then(200, || {
             snap("25-menu-disconnect", ui().window());
             click(ui().window(), MENU_CONNECT);
         })
@@ -1730,7 +1751,8 @@ fn setup() {
             check(session().pct == 35 && !session().off, "limits not back at once");
             open_menu();
         })
-        .then(400, || click(ui().window(), MENU_STARTUP))
+        .then(400, || click(ui().window(), MENU_SETTINGS))
+        .then(200, || click(ui().window(), MENU_STARTUP))
         .then(500, || {
             let ui = ui();
             check(!ui.get_setup() && ui.get_connected(), "not connected again");
@@ -1738,6 +1760,8 @@ fn setup() {
             check(app_settings().previous_status_line == Some(original_line()), "old line not stored again");
             check(test_entry().current().is_some() && ui.get_launch_at_startup(), "Run entry not back");
             check(backups().len() == 3, format!("{} backups", backups().len()));
+            check(ui.get_menu_open(), "a General item closed the menu");
+            click(ui.window(), OUTSIDE_MENU);
         })
         // 27. A second start, from the Run entry's command, while hidden.
         .then(300, || {
@@ -2019,7 +2043,7 @@ fn polish() {
         })
         // 31. The menu of the short panel.
         .then(400, || {
-            let bottom = 56.0 + 263.0;
+            let bottom = 56.0 + 282.0;
             note(format!("short panel {:.0} px high, menu ends at {bottom}", height()));
             check(height() >= bottom, "menu runs past the window");
             snap("31-menu-compact", ui().window());
@@ -2073,7 +2097,7 @@ fn polish() {
             click(ui().window(), MORE);
         })
         .then(400, || {
-            check(height() >= 56.0 + 373.0, "menu runs past the window");
+            check(height() >= 56.0 + 370.0, "menu runs past the window");
             snap("31-menu-open", ui().window());
             ui().global::<Theme>().invoke_toggle();
         })
@@ -2090,8 +2114,8 @@ fn polish() {
             click(ui().window(), MORE);
         })
         .then(400, || {
-            note(format!("shortest panel {:.0} px, menu ends at 319", height()));
-            check(height() >= 319.0, "menu runs past the shortest window");
+            note(format!("shortest panel {:.0} px, menu ends at 338", height()));
+            check(height() >= 338.0, "menu runs past the shortest window");
             snap("31-menu-compact-bar", ui().window());
             click(ui().window(), (20.0, 300.0));
             ui().set_bar_view(false);
@@ -2121,7 +2145,8 @@ fn polish() {
             check(session().pct == 10 && !session().off, "limits not shown before");
             click(ui().window(), MORE);
         })
-        .then(400, || click(ui().window(), MENU_CONNECT))
+        .then(400, || click(ui().window(), MENU_SETTINGS))
+        .then(200, || click(ui().window(), MENU_CONNECT))
         .then(1200, || {
             let ui = ui();
             check(!ui.get_connected(), "still connected");

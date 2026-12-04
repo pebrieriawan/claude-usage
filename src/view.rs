@@ -1,5 +1,5 @@
 //! What the window shows, worked out from a `Snapshot`:
-//! limit texts and colour levels, the warning line, the Models list, the
+//! limit texts and colour levels, the Models list, the
 //! line chart geometry, and the Stats tab (heatmap and overview). Plain data,
 //! so it can be tested without a window.
 
@@ -187,58 +187,6 @@ impl ResetTracker {
         self.week = week;
         resets
     }
-}
-
-/// How long the green "… has reset" line stays.
-pub const RESET_INFO_SECS: i64 = 8;
-
-/// Text of the green line after a reset.
-pub fn reset_text(r: Resets) -> Option<&'static str> {
-    match (r.session, r.week) {
-        (true, true) => Some("Session & weekly limits have reset"),
-        (true, false) => Some("Session limit has reset"),
-        (false, true) => Some("Weekly limit has reset"),
-        (false, false) => None,
-    }
-}
-
-/// The one-line warning under Models.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Alert {
-    /// `High` (yellow) or `Critical` (red).
-    pub level: Level,
-    pub text: String,
-}
-
-/// `None` while both limits are below 75 %. Otherwise the limit with the
-/// highest percentage speaks (weekly on a tie), or one combined message
-/// when both are at 75 % or more.
-pub fn alert(session: u32, week: u32) -> Option<Alert> {
-    let level = Level::of(session.max(week));
-    if level == Level::Normal {
-        return None;
-    }
-    let critical = level == Level::Critical;
-    let text = if session >= 75 && week >= 75 {
-        if critical {
-            "Session & weekly limits almost reached".to_string()
-        } else {
-            "Session & weekly usage are getting high".to_string()
-        }
-    } else {
-        let (name, pct) = if week >= session {
-            ("Weekly", week)
-        } else {
-            ("Session", session)
-        };
-        let what = if critical {
-            "limit almost reached"
-        } else {
-            "usage is getting high"
-        };
-        format!("{name} {what} · {}% left", 100 - pct)
-    };
-    Some(Alert { level, text })
 }
 
 /// One row of the Models list.
@@ -781,16 +729,7 @@ mod tests {
         // The week resets while the data stays the same; both at once.
         let mut t = ResetTracker::new(Some(&l(3, 3)), now());
         let both = t.update(Some(&l(3, 3)), later(3));
-        assert_eq!(reset_text(both), Some("Session & weekly limits have reset"));
-        assert_eq!(reset_text(session), Some("Session limit has reset"));
-        assert_eq!(
-            reset_text(Resets {
-                session: false,
-                week: true
-            }),
-            Some("Weekly limit has reset")
-        );
-        assert_eq!(reset_text(none), None);
+        assert!(both.session && both.week);
 
         // The resets_at moves a little before the end: no reset.
         let mut t = ResetTracker::new(Some(&l(3600, 7200)), now());
@@ -806,42 +745,6 @@ mod tests {
         assert_eq!(Level::of(75), Level::High);
         assert_eq!(Level::of(89), Level::High);
         assert_eq!(Level::of(90), Level::Critical);
-    }
-
-    #[test]
-    fn alerts() {
-        assert_eq!(alert(10, 45), None);
-        assert_eq!(alert(74, 74), None);
-        let a = alert(10, 98).unwrap();
-        assert_eq!(
-            (a.level, a.text.as_str()),
-            (Level::Critical, "Weekly limit almost reached · 2% left")
-        );
-        let a = alert(10, 82).unwrap();
-        assert_eq!(
-            (a.level, a.text.as_str()),
-            (Level::High, "Weekly usage is getting high · 18% left")
-        );
-        let a = alert(91, 40).unwrap();
-        assert_eq!(a.text, "Session limit almost reached · 9% left");
-        let a = alert(77, 40).unwrap();
-        assert_eq!(a.text, "Session usage is getting high · 23% left");
-        let a = alert(92, 98).unwrap();
-        assert_eq!(
-            (a.level, a.text.as_str()),
-            (Level::Critical, "Session & weekly limits almost reached")
-        );
-        let a = alert(80, 76).unwrap();
-        assert_eq!(
-            (a.level, a.text.as_str()),
-            (Level::High, "Session & weekly usage are getting high")
-        );
-        // One high, the other critical: combined, red.
-        let a = alert(95, 80).unwrap();
-        assert_eq!(
-            (a.level, a.text.as_str()),
-            (Level::Critical, "Session & weekly limits almost reached")
-        );
     }
 
     fn points(values: &[[u64; 2]]) -> Vec<DayPoint> {

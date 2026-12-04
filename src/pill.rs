@@ -13,7 +13,7 @@
 //!   pill while the pill shrinks away (340 ms). Once it is open the charts
 //!   replay.
 
-use crate::{fold, motion, place, prefs, window, AppWindow, Clock, Hover, PillWindow, Theme};
+use crate::{app, fold, motion, place, prefs, scale, window, AppWindow, Clock, Hover, PillWindow, Theme};
 use claude_usage::settings::Position;
 use slint::{ComponentHandle, PhysicalPosition};
 use std::cell::{Cell, RefCell};
@@ -88,13 +88,15 @@ fn get_ready(ui: &AppWindow, tries: u32) {
     if !folded() || motion::reduce() {
         return;
     }
+    // The panel opens on the pill's screen.
+    let (x, y) = pill().map_or((0, 0), |p| anchor_of_pill(&p, p.window().position()));
+    let scale = scale::at(x - 1, y + 1);
+    scale::set(ui, scale);
     ui.invoke_finish_charts();
     fold::prepare(ui);
-    // Slint sizes a hidden window only when it is shown, and knows the height
-    // of content it never drew only now. The new size needs a moment.
-    let (size, want) = (ui.window().size(), place::main_size(ui, ui.window().scale_factor()));
-    if !sized(size, want) && tries < 3 {
-        ui.window().set_size(slint::PhysicalSize::new(want.0 as u32, want.1 as u32));
+    // Slint knows the height of content it never drew only now. The new size
+    // needs a moment.
+    if !sized(ui.window().size(), place::main_size(ui, scale)) && tries < 3 {
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::from_millis(5), move || {
             if let Some(ui) = weak.upgrade() {
@@ -127,6 +129,7 @@ fn sync(ui: &AppWindow, pill: &PillWindow) {
     pill.set_session(ui.get_session());
     pill.set_week(ui.get_week());
     pill.set_pinned(ui.get_pinned());
+    pill.set_locked(ui.get_locked());
     // The pill only changes theme while hidden: no fade.
     let dark = ui.global::<Theme>().get_dark();
     pill.global::<Theme>().set_dark(dark);
@@ -223,7 +226,7 @@ pub fn start_folded(ui: &AppWindow, pill_pos: Option<Position>, fallback: (i32, 
     p.invoke_replay();
 }
 
-/// Double-click on the main window.
+/// Double-click on the main window, or the menu's "Collapse to pill".
 pub fn collapse(ui: &AppWindow) {
     let Some(p) = pill() else { return };
     if folded() || !ui.window().is_visible() {
@@ -233,7 +236,9 @@ pub fn collapse(ui: &AppWindow) {
     motion::mark("start");
     let turn = next_turn();
     FOLDED.with(|f| f.set(true));
+    // Gone at once: it is not part of the panel's picture.
     ui.set_menu_open(false);
+    ui.global::<Clock>().invoke_run(motion::MENU_FADE, -1.0, 0.0, 0, 0, 0);
     // No chart details in the panel's picture.
     ui.global::<Hover>().set_off(true);
 
@@ -292,6 +297,8 @@ fn hide_main(ui: &AppWindow, turn: u32) {
     // Nothing to see when the window is next shown.
     ui.set_folding(true);
     fold::clear();
+    // The tip how to collapse is over.
+    app::with_app(app::App::wake);
 }
 
 /// A click on the pill, or the tray's Show while collapsed.
@@ -310,6 +317,7 @@ pub fn expand(ui: &AppWindow) {
     let corner = anchor_of_pill(&p, pill_pos);
     let at = place::main_at_pill(ui, corner);
     ui.window().set_position(at);
+    scale::set(ui, scale::at(corner.0 - 1, corner.1 + 1));
     // Still transparent: the panel's picture comes first.
     let _ = ui.show();
     motion::mark("show");
@@ -330,6 +338,7 @@ fn grow(ui: &AppWindow, turn: u32, corner: (i32, i32), start: i64, tries: u32) {
     let win = ui.window();
     let (size, want) = (win.size(), place::main_size(ui, win.scale_factor()));
     if !sized(size, want) && tries < 40 {
+        scale::set(ui, win.scale_factor());
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::from_millis(5), move || {
             if let (Some(ui), true) = (weak.upgrade(), is_turn(turn)) {

@@ -6,14 +6,14 @@
 import { Theme, Anim, Motion, Clock, Channel, Curve } from "theme.slint";
 import { Hover } from "hover.slint";
 import { Header } from "header.slint";
-import { LimitData, RingShape, RingView, BarView, AlertLine } from "limits.slint";
+import { LimitData, RingShape, RingView, BarView, AlertLine, NoticeIcon } from "limits.slint";
 import { ModelRowData, ChartData, ModelsCard } from "models.slint";
 import { StatsData, MonthData, HeatCellData, StatsTab } from "stats.slint";
 import { MenuAction, Menu } from "menu.slint";
 import { PillWindow } from "pill.slint";
 import { ConnectScreen } from "connect.slint";
 
-export { Theme, Motion, Clock, Hover, RingShape, HeatCellData, MenuAction, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
+export { Theme, Motion, Clock, Hover, RingShape, HeatCellData, MenuAction, NoticeIcon, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
 export { ChartLineData, ChartDayData, ChartPointData, TickData } from "models.slint";
 
 export enum Tab { usage, stats }
@@ -110,6 +110,7 @@ component UsageTab inherits VerticalLayout {
     in property <bool> bar-view;
     in property <bool> show-models;
     in property <int> alert-level;
+    in property <NoticeIcon> alert-icon;
     in property <string> alert-text;
     in property <[ModelRowData]> models;
     in property <ChartData> chart;
@@ -144,6 +145,7 @@ component UsageTab inherits VerticalLayout {
 
     if root.alert-level > 0: AlertLine {
         level: root.alert-level;
+        icon: root.alert-icon;
         text: root.alert-text;
         connect => { root.connect(); }
     }
@@ -160,9 +162,9 @@ export component AppWindow inherits Window {
     // Ring (false) or bar (true) view, switched from the menu.
     in property <bool> bar-view;
     in property <bool> show-models: true;
-    // 0 none, 1 yellow, 2 red (warnings), 3 green (a limit has reset),
-    // 4 blue (limits not connected).
+    // The banner: 0 none, 1 yellow, 2 red, 3 green, 4 blue.
     in property <int> alert-level;
+    in property <NoticeIcon> alert-icon;
     in property <string> alert-text;
     in property <[ModelRowData]> models;
     in property <ChartData> chart;
@@ -179,8 +181,13 @@ export component AppWindow inherits Window {
 
     // ⋮ menu.
     in-out property <bool> menu-open;
+    // On its Settings page.
+    in-out property <bool> menu-settings;
     // Always on top.
     in property <bool> pinned: true;
+    in property <bool> locked;
+    in property <string> size-label: "Medium";
+    in property <bool> playful: true;
     in property <bool> launch-at-startup: true;
 
     // Connect screen instead of the tabs, until Connect or Skip.
@@ -200,6 +207,8 @@ export component AppWindow inherits Window {
     callback theme-changed(bool);
     callback tab-changed();
     callback menu-action(MenuAction);
+    // "Widget size" was clicked: the middle of its row.
+    callback next-size(length);
     callback cycle-range();
     callback toggle-focus(int);
 
@@ -246,10 +255,12 @@ export component AppWindow inherits Window {
         root.tab-changed();
     }
 
-    // Height of the content. Rust keeps the window on the screen when it
-    // changes, and knows it before the window is shown.
+    // Height of the content. Rust gives the window this size and keeps it on
+    // the screen (src/scale.rs, src/place.rs).
     out property <length> content-height: layout.preferred-height;
     callback content-resized();
+    // The native window exists and has its scale: until then nothing is drawn.
+    in property <bool> ready: true;
     changed content-height => { root.content-resized(); }
 
     title: "Claude Usage";
@@ -259,15 +270,21 @@ export component AppWindow inherits Window {
     // Transparent so the rounded corners of the panel below show through.
     background: transparent;
     default-font-family: Theme.font;
-    width: 380px;
-    height: layout.preferred-height;
+    // No fixed size: Slint would ask for it at Windows' scale, without the
+    // widget's own (src/scale.rs). Rust sets it.
+    min-width: 1px;
+    min-height: 1px;
+    max-width: 10000px;
+    max-height: 10000px;
+    preferred-width: 380px;
+    preferred-height: 755px;
 
     panel := Rectangle {
-        width: root.width;
-        height: root.height;
+        width: 380px;
+        height: layout.preferred-height;
         x: 0;
         y: 0;
-        visible: !root.folding;
+        visible: !root.folding && root.ready;
         border-radius: Theme.radius-window;
         background: Theme.window-bg;
         border-width: 1px;
@@ -287,8 +304,8 @@ export component AppWindow inherits Window {
         layout := VerticalLayout {
             x: 0;
             y: 0;
-            width: root.width;
-            height: root.height;
+            width: panel.width;
+            height: panel.height;
             padding-left: Theme.pad;
             padding-right: Theme.pad;
             padding-top: 16px;
@@ -297,12 +314,16 @@ export component AppWindow inherits Window {
             Header {
                 menu-open: root.menu-open;
                 show-menu: !root.setup;
+                locked: root.locked;
                 start-drag(x, y) => { root.start-drag(x, y); }
                 toggle-theme => {
                     Theme.toggle();
                     root.theme-changed(Theme.dark);
                 }
-                open-menu => { root.menu-open = !root.menu-open; }
+                open-menu => {
+                    root.menu-settings = false;
+                    root.menu-open = !root.menu-open;
+                }
             }
 
             if root.setup: ConnectScreen {
@@ -327,6 +348,7 @@ export component AppWindow inherits Window {
                 bar-view: root.bar-view;
                 show-models: root.show-models;
                 alert-level: root.alert-level;
+                alert-icon: root.alert-icon;
                 alert-text: root.alert-text;
                 models: root.models;
                 chart: root.chart;
@@ -377,19 +399,31 @@ export component AppWindow inherits Window {
     // while it fades out, but its items no longer act.
     if !root.folding && (root.menu-open || Clock.menu-fade > 0): Menu {
         scale: 0.94 + 0.06 * Clock.menu-grow;
-        x: root.width - self.width - 16px;
+        x: panel.width - self.width - 16px;
         y: 56px - 6px * (1 - Clock.menu-grow);
         opacity: Clock.menu-fade;
         compact: root.tab == Tab.usage && !root.show-models;
         bar-view: root.bar-view;
         show-models: root.show-models;
+        size-label: root.size-label;
         pinned: root.pinned;
+        locked: root.locked;
         launch-at-startup: root.launch-at-startup;
+        playful: root.playful;
         connected: root.connected;
+        settings <=> root.menu-settings;
         activated(action) => {
             if (root.menu-open) {
-                root.menu-open = false;
+                // Settings stay open, except for Disconnect and Connect.
+                if (action != MenuAction.toggle-startup && action != MenuAction.toggle-playful && action != MenuAction.open-browser) {
+                    root.menu-open = false;
+                }
                 root.menu-action(action);
+            }
+        }
+        size-clicked(y) => {
+            if (root.menu-open) {
+                root.next-size(y);
             }
         }
     }

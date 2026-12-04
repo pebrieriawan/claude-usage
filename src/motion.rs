@@ -25,6 +25,7 @@ const FRAME: Duration = Duration::from_micros(16_667);
 
 /// Channels of `Clock` (global `Channel` in ui/theme.slint).
 pub const CHANNELS: usize = 10;
+pub const MENU_FADE: i32 = 5;
 
 /// Easing curves (global `Curve` in ui/theme.slint).
 /// 0 (and any number not listed) is CSS `ease`.
