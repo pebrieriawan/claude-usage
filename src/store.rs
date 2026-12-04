@@ -142,6 +142,10 @@ pub struct Day {
     /// `sessionId` still count for tokens, messages and active days.
     #[serde(default)]
     pub sessions: BTreeMap<String, Span>,
+    /// Number of sessions according to `stats-cache.json`, for days known only
+    /// from there (no ids, so it counts for that day alone).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_count: Option<u64>,
 }
 
 impl Day {
@@ -149,14 +153,29 @@ impl Day {
         self.models.values().map(Tokens::total).sum()
     }
 
-    /// Tokens of one model, if their full split is known (not a total
-    /// imported from `stats-cache.json`). The Models section uses only these.
-    fn split_tokens(&self, model: &str) -> Option<&Tokens> {
-        self.models.get(model).filter(|t| t.unsplit == 0)
+    /// Model (`format::base_id`) and tokens wherever the full split is known
+    /// (not a total imported from `stats-cache.json`). The Models section uses
+    /// only these. A model may come more than once, under ids with and without
+    /// a date.
+    fn split_tokens(&self) -> impl Iterator<Item = (&str, &Tokens)> {
+        self.models
+            .iter()
+            .filter(|(_, t)| t.unsplit == 0)
+            .map(|(id, t)| (format::base_id(id), t))
     }
 
-    fn has_split(&self) -> bool {
-        self.models.values().any(|t| t.unsplit == 0)
+    /// Sessions on this day: from the JSONL, else the count in
+    /// `stats-cache.json`. 0 if neither knows.
+    fn sessions_shown(&self) -> u64 {
+        match self.sessions.keys().filter(|id| !id.is_empty()).count() {
+            0 => self.session_count.unwrap_or(0),
+            n => n as u64,
+        }
+    }
+
+    /// Known only from `stats-cache.json`: no line of it was ever read.
+    fn is_imported(&self) -> bool {
+        self.messages == 0 && self.sessions.is_empty()
     }
 
     fn add_event(&mut self, e: &UsageEvent) {
@@ -216,7 +235,7 @@ pub fn merge(archive: &Days, live: &Days) -> Days {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelRow {
-    /// Model id from the JSONL, e.g. `claude-opus-5-5`.
+    /// Model id without a date (`format::base_id`), e.g. `claude-opus-5-5`.
     pub model: String,
     /// Display name, e.g. `Opus 5.5`.
     pub name: String,
@@ -235,7 +254,7 @@ pub struct DayPoint {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Stats {
-    /// Id of the model with the most tokens, imported totals included.
+    /// Model (`format::base_id`) with the most tokens, imported totals included.
     pub favorite_model: Option<String>,
     pub tokens: Tokens,
     /// Unique `sessionId`s with any line in the range.
@@ -260,8 +279,8 @@ pub struct Stats {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DayTotal {
     pub tokens: u64,
-    /// 0 for days imported from `stats-cache.json`: not known.
-    pub sessions: usize,
+    /// 0 if not known.
+    pub sessions: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -329,11 +348,21 @@ impl UsageStore {
 
     /// Adds days from Claude Code's `stats-cache.json` that neither the JSONL
     /// nor `cache.json` know (call after both are in). They join the archive,
-    /// so `cache.json` keeps them. Returns how many days were added.
+    /// so `cache.json` keeps them. Days imported before get their number of
+    /// sessions if it was missing. Returns how many days were added.
     pub fn import_missing(&mut self, days: Days) -> usize {
         let mut added = 0;
         for (date, day) in days {
-            if self.days.contains_key(&date) || day.models.is_empty() {
+            if let Some(known) = self.days.get_mut(&date) {
+                if known.is_imported() && known.session_count.is_none() {
+                    known.session_count = day.session_count;
+                    if let Some(a) = self.archive.get_mut(&date) {
+                        a.session_count = day.session_count;
+                    }
+                }
+                continue;
+            }
+            if day.models.is_empty() {
                 continue;
             }
             self.archive.insert(date, day.clone());
@@ -423,6 +452,7 @@ impl UsageStore {
     }
 }
 
+/// Tokens per model id as written (ids with a date on their own), as `/stats`.
 fn per_model<'a>(days: &[(NaiveDate, &'a Day)]) -> HashMap<&'a str, Tokens> {
     let mut map: HashMap<&str, Tokens> = HashMap::new();
     for (_, day) in days {
@@ -438,10 +468,8 @@ fn per_model<'a>(days: &[(NaiveDate, &'a Day)]) -> HashMap<&'a str, Tokens> {
 fn model_rows(days: &[(NaiveDate, &Day)]) -> (Vec<ModelRow>, usize) {
     let mut per_model: HashMap<&str, Tokens> = HashMap::new();
     for (_, day) in days {
-        for model in day.models.keys() {
-            if let Some(t) = day.split_tokens(model) {
-                per_model.entry(model).or_default().add(t);
-            }
+        for (model, t) in day.split_tokens() {
+            per_model.entry(model).or_default().add(t);
         }
     }
     let grand: u64 = per_model.values().map(Tokens::total).sum();
@@ -475,7 +503,11 @@ fn daily_points(
     start: Option<NaiveDate>,
     today: NaiveDate,
 ) -> Vec<DayPoint> {
-    let oldest = || days.iter().find(|(_, day)| day.has_split()).map(|(d, _)| *d);
+    let oldest = || {
+        days.iter()
+            .find(|(_, day)| day.split_tokens().next().is_some())
+            .map(|(d, _)| *d)
+    };
     let Some(first) = start.or_else(oldest) else {
         return Vec::new();
     };
@@ -490,8 +522,11 @@ fn daily_points(
                 .map(|m| {
                     by_date
                         .get(&date)
-                        .and_then(|day| day.split_tokens(&m.model))
-                        .map_or(0, Tokens::total)
+                        .into_iter()
+                        .flat_map(|day| day.split_tokens())
+                        .filter(|(model, _)| *model == m.model)
+                        .map(|(_, t)| t.total())
+                        .sum()
                 })
                 .collect(),
         })
@@ -509,7 +544,7 @@ fn heatmap(days: &Days, today: NaiveDate) -> ([u8; HEATMAP_DAYS], Vec<DayTotal>,
         if idx < HEATMAP_DAYS {
             totals[idx] = DayTotal {
                 tokens: day.total(),
-                sessions: day.sessions.keys().filter(|id| !id.is_empty()).count(),
+                sessions: day.sessions_shown(),
             };
         }
     }
@@ -576,9 +611,13 @@ fn stats(
         .unwrap_or(0);
     let active: BTreeSet<NaiveDate> = days.iter().map(|(d, _)| *d).collect();
     let (longest_streak, current_streak) = streaks(&active, today);
-    let favorite_model = per_model(days)
+    let mut totals: HashMap<&str, u64> = HashMap::new();
+    for (id, t) in per_model(days) {
+        *totals.entry(format::base_id(id)).or_default() += t.total();
+    }
+    let favorite_model = totals
         .into_iter()
-        .max_by(|a, b| a.1.total().cmp(&b.1.total()).then_with(|| b.0.cmp(a.0)))
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0)))
         .map(|(model, _)| model.to_string());
 
     Stats {

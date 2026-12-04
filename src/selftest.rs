@@ -2347,13 +2347,18 @@ fn check_day(what: &str, week: usize, row: usize) {
         return;
     };
     let idle = d.tokens.is_empty();
-    let (w, h) = if idle { (104.0, 50.0) } else { (128.0, 69.0) };
+    let (w, h) = match (idle, d.sessions.is_empty()) {
+        (true, _) => (104.0, 50.0),
+        (_, true) => (128.0, 51.0),
+        _ => (128.0, 69.0),
+    };
     let left = (week as f32 * 18.0 + 7.0 - w / 2.0).clamp(-26.0, 282.0 - w) + HEAT.0;
-    let top = HEAT.1 + row as f32 * 18.0 + if row < 3 { 20.0 } else if idle { -52.0 } else { -72.0 };
+    let top = HEAT.1 + row as f32 * 18.0 + if row < 3 { 20.0 } else if idle { -52.0 } else { -h - 3.0 };
     let text = if idle {
         "No activity".to_string()
     } else {
-        format!("Tokens {}, Sessions {}", d.tokens, d.sessions)
+        let sessions = if d.sessions.is_empty() { "row hidden" } else { d.sessions.as_str() };
+        format!("Tokens {}, Sessions {sessions}", d.tokens)
     };
     let what = format!("{what}: {} ({text})", d.date);
     check_details(&what, ACTIVITY_CARD, (left, top, left + w, top + h));
@@ -2392,6 +2397,9 @@ fn idle_cpu(s: Script, what: &'static str) -> Script {
         check(!motion::running(), format!("{what}: frame timer on"));
     })
 }
+
+/// Days ago: just before the made-up history begins.
+const OLD_DAY: i64 = 64;
 
 fn hover_details() {
     // Nothing here may start an animation.
@@ -2467,16 +2475,20 @@ fn hover_details() {
         leave(ui().window());
     });
     s = idle_cpu(s, "pointer gone")
-        // 43. Heatmap, with a day known only from stats-cache.
+        // 43. Heatmap, with days known only from stats-cache: one with a
+        // number of sessions, one without.
         .then(0, || {
             begin(43, "Heatmap: details of a day");
             if let Some(d) = crate::demo::parse("main") {
                 let mut store = d.store;
-                let old = (Local::now() - chrono::Duration::days(80)).date_naive();
-                store.import_missing(claude_usage::collector::stats_cache::parse(
-                    &serde_json::json!({"dailyModelTokens":
-                        [{"date": old.to_string(), "tokensByModel": {"claude-opus-5-5": 310_000_000}}]}),
-                ));
+                let day = |ago| (Local::now() - chrono::Duration::days(ago)).date_naive().to_string();
+                let tokens = |ago| {
+                    serde_json::json!({"date": day(ago), "tokensByModel": {"claude-opus-5-5": 310_000_000}})
+                };
+                store.import_missing(claude_usage::collector::stats_cache::parse(&serde_json::json!({
+                    "dailyModelTokens": [tokens(OLD_DAY), tokens(80)],
+                    "dailyActivity": [{"date": day(OLD_DAY), "messageCount": 52, "sessionCount": 3}],
+                })));
                 app::with_app(|a| a.set_store(store));
             }
             click(ui().window(), STATS_TAB);
@@ -2486,7 +2498,7 @@ fn hover_details() {
             check_no_details("before");
         });
     type Pick = fn() -> (usize, usize);
-    let days: [(&'static str, Pick); 8] = [
+    let days: [(&'static str, Pick); 9] = [
         ("top left corner", || (0, 0)),
         ("bottom left corner", || (0, 6)),
         ("top right corner", || (14, 0)),
@@ -2494,7 +2506,14 @@ fn hover_details() {
         ("fourth row, card above", || (8, 3)),
         ("third row, card below", || (11, 2)),
         ("no activity", || (3, 4)),
-        ("known from stats-cache only", || find_day(0, |d| d.sessions == "–" && !d.tokens.is_empty())),
+        ("stats-cache only, sessions known", || {
+            let date = (Local::now() - chrono::Duration::days(OLD_DAY)).date_naive();
+            let date = claude_usage::format::day_date(date);
+            find_day(0, |d| d.date == date.as_str() && d.sessions == "3")
+        }),
+        ("stats-cache only, sessions not known", || {
+            find_day(0, |d| d.sessions.is_empty() && !d.tokens.is_empty())
+        }),
     ];
     for (name, pick) in days {
         s = s

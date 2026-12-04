@@ -1,11 +1,11 @@
 //! Model colours.
 //!
-//! The colour follows the model family. The newest version of a family gets
-//! the full colour; older versions are mixed with the card colour (60 %, then
+//! The colour follows the model family. Among the models shown, the newest
+//! version of a family gets the full colour; older versions are mixed with the card colour (60 %, then
 //! 38 %), so they read as the same family but quieter.
 
 use crate::format;
-use std::collections::HashMap;
+use std::collections::BTreeSet;
 
 /// `[r, g, b]`.
 pub type Rgb = [u8; 3];
@@ -77,66 +77,73 @@ fn mix(c: Rgb, base: Rgb, amount: f32) -> Rgb {
     out
 }
 
-/// Colours for every model id in use.
+/// Family colours. Which shade a model gets depends on what it is shown with
+/// (`shades`).
 #[derive(Debug, Default)]
 pub struct Palette {
-    colors: HashMap<String, ThemeColor>,
+    /// Families without their own colour, in order of first use.
+    spare: Vec<String>,
+}
+
+fn family_and_version(id: &str) -> (String, Vec<u32>) {
+    match format::parse_model(id) {
+        Some(m) => (m.family, m.version),
+        None => (id.to_string(), Vec::new()),
+    }
 }
 
 impl Palette {
     /// `models`: every model id known, in order of first use (new families
     /// take the spare colours in that order). Built from all days, not one
-    /// range, so a model keeps its colour when the range changes.
+    /// range, so a family keeps its colour when the range changes.
     pub fn new<'a>(models: impl IntoIterator<Item = &'a str>) -> Palette {
-        // (id, family, version) in order of first use, without repeats.
-        let mut seen: Vec<(String, String, Vec<u32>)> = Vec::new();
-        for id in models {
-            if seen.iter().any(|(s, _, _)| s == id) {
-                continue;
-            }
-            let (family, version) = match format::parse_model(id) {
-                Some(m) => (m.family, m.version),
-                None => (id.to_string(), Vec::new()),
-            };
-            seen.push((id.to_string(), family, version));
-        }
-
         let mut spare: Vec<String> = Vec::new();
-        let mut colors = HashMap::new();
-        for (id, family, version) in &seen {
-            let base = match FAMILIES.iter().find(|(f, _)| f == family) {
-                Some((_, c)) => *c,
-                None => {
-                    let i = spare.iter().position(|f| f == family).unwrap_or_else(|| {
-                        spare.push(family.clone());
-                        spare.len() - 1
-                    });
-                    SPARE[i % SPARE.len()]
-                }
-            };
-            // Distinct newer versions in the same family.
-            let mut newer: Vec<&Vec<u32>> = seen
-                .iter()
-                .filter(|(_, f, v)| f == family && v > version)
-                .map(|(_, _, v)| v)
-                .collect();
-            newer.sort();
-            newer.dedup();
-            let shade = SHADES[newer.len().min(SHADES.len() - 1)];
-            colors.insert(
-                id.clone(),
+        for id in models {
+            let (family, _) = family_and_version(id);
+            if !FAMILIES.iter().any(|(f, _)| *f == family) && !spare.contains(&family) {
+                spare.push(family);
+            }
+        }
+        Palette { spare }
+    }
+
+    fn family(&self, family: &str) -> ThemeColor {
+        match FAMILIES.iter().find(|(f, _)| *f == family) {
+            Some((_, c)) => *c,
+            None => {
+                let i = self.spare.iter().position(|f| f == family).unwrap_or(0);
+                SPARE[i % SPARE.len()]
+            }
+        }
+    }
+
+    /// Full colour of a model's family.
+    pub fn full(&self, id: &str) -> ThemeColor {
+        self.family(&family_and_version(id).0)
+    }
+
+    /// Colours of models shown together, in the same order. The newest version
+    /// of a family among them gets the full colour, so two versions never look
+    /// the same (the list shows 3 models, as many as there are shades).
+    pub fn shades(&self, shown: &[&str]) -> Vec<ThemeColor> {
+        let shown: Vec<_> = shown.iter().map(|id| family_and_version(id)).collect();
+        shown
+            .iter()
+            .map(|(family, version)| {
+                // Distinct newer versions in the same family.
+                let newer: BTreeSet<&Vec<u32>> = shown
+                    .iter()
+                    .filter(|(f, v)| f == family && v > version)
+                    .map(|(_, v)| v)
+                    .collect();
+                let shade = SHADES[newer.len().min(SHADES.len() - 1)];
+                let base = self.family(family);
                 ThemeColor {
                     light: mix(base.light, CARD.light, shade),
                     dark: mix(base.dark, CARD.dark, shade),
-                },
-            );
-        }
-        Palette { colors }
-    }
-
-    /// Colour of a model id; unknown ids get the first spare colour.
-    pub fn get(&self, id: &str) -> ThemeColor {
-        self.colors.get(id).copied().unwrap_or(SPARE[0])
+                }
+            })
+            .collect()
     }
 }
 
@@ -144,33 +151,40 @@ impl Palette {
 mod tests {
     use super::*;
 
+    const OPUS: Rgb = [0xD9, 0x77, 0x57];
+
+    fn light(p: &Palette, shown: &[&str]) -> Vec<Rgb> {
+        p.shades(shown).iter().map(|c| c.light).collect()
+    }
+
     #[test]
     fn families_and_older_versions() {
+        let p = Palette::default();
+        let c = p.shades(&["claude-opus-5", "claude-opus-5-5", "claude-opus-4-5"]);
+        assert_eq!((c[1].light, c[1].dark), (OPUS, [0xE8, 0x90, 0x6F]));
+        // One version older: 60 % of the colour over the card; two: 38 %.
+        assert_eq!(c[0].light, mix(OPUS, CARD.light, 0.6));
+        assert_eq!(c[2].dark, mix([0xE8, 0x90, 0x6F], CARD.dark, 0.38));
+        let c = p.shades(&["claude-sonnet-5", "claude-fable-5-2", "claude-haiku-6"]);
+        assert_eq!(c[0].light, [0x7C, 0x6C, 0xF0]);
+        assert_eq!(c[1].dark, [0x4C, 0xC3, 0xB5]);
+        assert_eq!(c[2].light, [0xD6, 0x40, 0x9F]);
+    }
+
+    #[test]
+    fn shades_count_only_the_models_shown() {
+        // Opus 5.6 and 5.5 are in the data, but not in the list.
         let p = Palette::new([
-            "claude-opus-5",
+            "claude-opus-5-6",
             "claude-opus-5-5",
-            "claude-sonnet-5",
+            "claude-opus-5",
             "claude-opus-4-5",
-            "claude-fable-5-2",
-            "claude-opus-5-5[1m]",
+            "claude-sonnet-5",
         ]);
-        let opus = p.get("claude-opus-5-5");
-        assert_eq!(opus.light, [0xD9, 0x77, 0x57]);
-        assert_eq!(opus.dark, [0xE8, 0x90, 0x6F]);
-        // Same version, other id: same colour.
-        assert_eq!(p.get("claude-opus-5-5[1m]"), opus);
-        // One version older: 60 % of the colour over the card.
         assert_eq!(
-            p.get("claude-opus-5").light,
-            mix([0xD9, 0x77, 0x57], CARD.light, 0.6)
+            light(&p, &["claude-opus-5", "claude-opus-4-5", "claude-sonnet-5"]),
+            [OPUS, mix(OPUS, CARD.light, 0.6), [0x7C, 0x6C, 0xF0]]
         );
-        // Two older: 38 %.
-        assert_eq!(
-            p.get("claude-opus-4-5").dark,
-            mix([0xE8, 0x90, 0x6F], CARD.dark, 0.38)
-        );
-        assert_eq!(p.get("claude-sonnet-5").light, [0x7C, 0x6C, 0xF0]);
-        assert_eq!(p.get("claude-fable-5-2").dark, [0x4C, 0xC3, 0xB5]);
     }
 
     #[test]
@@ -181,12 +195,13 @@ mod tests {
             "claude-verse-2",
             "claude-lyric-2",
         ]);
-        assert_eq!(p.get("claude-lyric-2").light, SPARE[0].light);
+        // The spare colour does not depend on what is shown.
+        assert_eq!(light(&p, &["claude-verse-2"]), [SPARE[1].light]);
         assert_eq!(
-            p.get("claude-lyric-1").light,
-            mix(SPARE[0].light, CARD.light, 0.6)
+            light(&p, &["claude-lyric-1", "claude-lyric-2"]),
+            [mix(SPARE[0].light, CARD.light, 0.6), SPARE[0].light]
         );
-        assert_eq!(p.get("claude-verse-2").light, SPARE[1].light);
-        assert_eq!(p.get("unknown"), SPARE[0]);
+        assert_eq!(p.full("claude-lyric-1"), SPARE[0]);
+        assert_eq!(p.full("unknown"), SPARE[0]);
     }
 }

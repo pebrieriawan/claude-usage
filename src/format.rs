@@ -172,6 +172,15 @@ pub fn parse_model(id: &str) -> Option<ModelName> {
     })
 }
 
+/// Model id without its date suffix: `claude-opus-5-6-20270115` →
+/// `claude-opus-5-6`. Both name the same model, so they are counted together.
+pub fn base_id(id: &str) -> &str {
+    match id.rsplit_once('-') {
+        Some((base, date)) if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => id,
+    }
+}
+
 /// Display name for a model id: `claude-opus-5-5` → `Opus 5.5`.
 /// Unknown formats are shown as-is.
 pub fn model_name(id: &str) -> String {
@@ -254,6 +263,8 @@ mod tests {
     #[test]
     fn model_names() {
         assert_eq!(model_name("claude-opus-5-5"), "Opus 5.5");
+        assert_eq!(model_name("claude-opus-5-6-20270115"), "Opus 5.6");
+        assert_eq!(model_name("claude-nova-1"), "Nova 1");
         assert_eq!(model_name("claude-fable-5-2"), "Fable 5.2");
         assert_eq!(model_name("claude-sonnet-5"), "Sonnet 5");
         assert_eq!(model_name("claude-sonnet-4-5-20250929"), "Sonnet 4.5");

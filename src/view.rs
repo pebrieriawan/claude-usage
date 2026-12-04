@@ -263,16 +263,31 @@ pub fn model_detail(t: &Tokens) -> String {
     )
 }
 
+/// All rows, focused or not: a focus never changes a colour.
 pub fn model_rows(models: &[ModelRow], palette: &Palette) -> Vec<ModelRowView> {
+    let shown: Vec<&str> = models.iter().map(|m| m.model.as_str()).collect();
     models
         .iter()
-        .map(|m| ModelRowView {
+        .zip(palette.shades(&shown))
+        .map(|(m, color)| ModelRowView {
             name: m.name.clone(),
             share: format::share(m.share),
             detail: model_detail(&m.tokens),
-            color: palette.get(&m.model),
+            color,
         })
         .collect()
+}
+
+/// Colour of the favorite model's dot: as in the Models list, or its family's
+/// full colour if it is not listed there.
+pub fn favorite_color(snapshot: &Snapshot, rows: &[ModelRowView], palette: &Palette) -> Option<ThemeColor> {
+    let id = snapshot.stats.favorite_model.as_deref()?;
+    let listed = snapshot.models.iter().position(|m| m.model == id);
+    Some(
+        listed
+            .and_then(|i| rows.get(i))
+            .map_or_else(|| palette.full(id), |r| r.color),
+    )
 }
 
 /// Chart box, in logical pixels (the Models card's inner width).
@@ -486,7 +501,7 @@ pub struct DayTip {
     pub date: String,
     /// `221M`; empty for a day without activity.
     pub tokens: String,
-    /// `7`, or `–` when only the day's tokens are known (stats-cache).
+    /// `7`; empty (row not shown) when the number is not known.
     pub sessions: String,
 }
 
@@ -500,7 +515,7 @@ pub fn day_tip(date: NaiveDate, day: DayTotal) -> DayTip {
             format::short(day.tokens)
         },
         sessions: if day.sessions == 0 {
-            NONE.into()
+            String::new()
         } else {
             day.sessions.to_string()
         },
@@ -928,8 +943,8 @@ mod tests {
         assert_eq!(tip(221_000_000, 7), want("221M", "7"));
         // Lines without tokens: still an active day.
         assert_eq!(tip(0, 2), want("0", "2"));
-        // Imported from stats-cache: the sessions are not known.
-        assert_eq!(tip(1_200_000_000, 0), want("1.2B", "–"));
+        // Sessions not known: no row.
+        assert_eq!(tip(1_200_000_000, 0), want("1.2B", ""));
         assert_eq!(tip(0, 0).1, "");
     }
 

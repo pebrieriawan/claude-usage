@@ -39,7 +39,7 @@ export struct HeatCellData {
     date: string,
     // "221M"; empty without activity.
     tokens: string,
-    // "7", or "–" if not known.
+    // "7"; empty if not known.
     sessions: string,
 }
 
@@ -82,9 +82,10 @@ component TipRow inherits HorizontalLayout {
 component DayTip inherits HoverCard {
     in property <HeatCellData> day;
     out property <bool> idle: root.day.tokens == "";
+    property <bool> has-sessions: !root.idle && root.day.sessions != "";
 
     width: max(root.idle ? 104px : 128px, list.preferred-width);
-    height: root.idle ? 50px : 69px;
+    height: root.idle ? 50px : root.has-sessions ? 69px : 51px;
 
     list := VerticalLayout {
         padding-left: 11px;
@@ -101,7 +102,7 @@ component DayTip inherits HoverCard {
 
         if root.idle: HoverText { text: "No activity"; }
         if !root.idle: TipRow { label: "Tokens"; value: root.day.tokens; }
-        if !root.idle: TipRow { label: "Sessions"; value: root.day.sessions; }
+        if root.has-sessions: TipRow { label: "Sessions"; value: root.day.sessions; }
     }
 }
 
@@ -191,7 +192,7 @@ component Heatmap inherits Rectangle {
     // Above the day; below it in the top three rows.
     if root.tip-on: DayTip {
         x: clamp(Heat.grid-x + root.week * Heat.pitch + 7px - self.width / 2, 2px, 310px - self.width);
-        y: Heat.grid-y + root.weekday * Heat.pitch + (root.weekday < 3 ? 20px : self.idle ? -52px : -72px);
+        y: Heat.grid-y + root.weekday * Heat.pitch + (root.weekday < 3 ? 20px : self.idle ? -52px : -self.height - 3px);
         day: root.pointed;
     }
 }

@@ -12,6 +12,12 @@
     { "date": "2026-11-28", "tokensByModel": { "claude-opus-5-5": 999999 } }
   ],
   "dailyModelTokensVersion": 5,
-  "dailyActivity": [{ "date": "2026-11-20", "messageCount": 50, "sessionCount": 3, "toolCallCount": 9 }],
+  "dailyActivity": [
+    { "date": "2026-11-20", "messageCount": 50, "sessionCount": 3, "toolCallCount": 9 },
+    { "date": "2026-11-21", "messageCount": 50 },
+    { "date": "2026-11-28", "messageCount": 50, "sessionCount": 99, "toolCallCount": 9 },
+    { "sessionCount": 1 },
+    "junk"
+  ],
   "futureField": { "x": 1 }
 }

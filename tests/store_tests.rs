@@ -6,10 +6,11 @@ use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
 use claude_usage::cache;
 use claude_usage::collector::jsonl::{JsonlReader, Usage, UsageEvent};
 use claude_usage::collector::{limits, stats_cache};
+use claude_usage::colors::Palette;
 use claude_usage::format;
 use claude_usage::settings::{self, Settings};
 use claude_usage::statusline;
-use claude_usage::store::{Days, Range, Tokens, UsageStore, HEATMAP_DAYS};
+use claude_usage::store::{Days, Range, Snapshot, Tokens, UsageStore, HEATMAP_DAYS};
 use claude_usage::view;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -444,7 +445,9 @@ fn stats_cache_parser_is_tolerant() {
         days[&date(2026, 11, 21)].models["claude-opus-5-5"],
         only_total(1000)
     );
-    // No sessions or messages come from stats-cache.json.
+    // Of the sessions only their number is known, and not for every day.
+    assert_eq!(nov20.session_count, Some(3));
+    assert_eq!(days[&date(2026, 11, 21)].session_count, None);
     assert!(days
         .values()
         .all(|d| d.sessions.is_empty() && d.messages == 0));
@@ -500,14 +503,27 @@ fn stats_cache_fills_only_missing_days() {
     assert_eq!(at(date(2026, 11, 21)), 1);
     // The card over a heatmap day uses the same data.
     let day = |d: NaiveDate| s.heatmap_days[(d - s.heatmap_start).num_days() as usize];
-    assert_eq!((day(date(2026, 11, 20)).tokens, day(date(2026, 11, 20)).sessions), (5100, 0));
-    assert_eq!((day(date(2026, 11, 28)).tokens, day(date(2026, 11, 22)).tokens), (6730, 0));
+    let shown = |m, d| (day(date(2026, m, d)).tokens, day(date(2026, m, d)).sessions);
+    // Sessions from dailyActivity; not known on Nov 21.
+    assert_eq!((shown(11, 20), shown(11, 21)), ((5100, 3), (1000, 0)));
+    // In the JSONL: its own count, not the 99 of dailyActivity.
+    let jsonl = full.days()[&date(2026, 11, 28)].sessions.len() as u64;
+    assert_eq!((shown(11, 28), shown(11, 22)), ((6730, jsonl), (0, 0)));
 
     // Saved to cache.json and loaded again: kept, and not imported twice.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(cache::FILE_NAME);
     cache::save(&path, store.days()).unwrap();
     let mut again = store_with(cache::load(&path).unwrap(), &fixtures().join("projects"));
+    assert_eq!(again.import_missing(fixture_stats_cache()), 0);
+    assert_eq!(again.days(), store.days());
+
+    // A cache.json from before the number of sessions was read: filled in.
+    let mut old = store.days().clone();
+    for day in old.values_mut() {
+        day.session_count = None;
+    }
+    let mut again = store_with(old, &fixtures().join("projects"));
     assert_eq!(again.import_missing(fixture_stats_cache()), 0);
     assert_eq!(again.days(), store.days());
 
@@ -666,4 +682,111 @@ fn model_ids_in_order_of_first_use() {
         store.model_ids(),
         ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5"]
     );
+}
+
+// ---------- Model names and colours ----------
+
+const OPUS: [u8; 3] = [0xD9, 0x77, 0x57];
+const OPUS_60: [u8; 3] = [0xE5, 0xAA, 0x96];
+const SONNET: [u8; 3] = [0x7C, 0x6C, 0xF0];
+
+fn store_of(models: &[(&str, u64, u32)]) -> UsageStore {
+    let mut store = UsageStore::new();
+    store.add(
+        models
+            .iter()
+            .map(|(id, total, day)| ev(local(2026, 11, *day, 9, 0), "s1", id, *total)),
+    );
+    store
+}
+
+fn rows_of(store: &UsageStore, s: &Snapshot) -> Vec<view::ModelRowView> {
+    view::model_rows(&s.models, &Palette::new(store.model_ids()))
+}
+
+#[test]
+fn ids_with_and_without_a_date_are_one_model() {
+    let mut store = store_of(&[
+        ("claude-opus-5-6", 300, 29),
+        ("claude-opus-5-6-20270115", 250, 29),
+        ("claude-opus-5-6-20270115", 50, 30),
+        ("claude-opus-5-5", 400, 30),
+        ("claude-nova-1", 100, 30),
+        ("claude-nova-1-20270115", 50, 30),
+        ("claude-haiku-6", 50, 30),
+    ]);
+    let s = store.snapshot(None, Range::AllTime, local(2026, 11, 30, 18, 0));
+    let rows: Vec<_> = rows_of(&store, &s)
+        .into_iter()
+        .map(|r| (r.name, r.share, r.color.light))
+        .collect();
+    let row = |name: &str, share: &str, color| (name.to_string(), share.to_string(), color);
+    assert_eq!(
+        rows,
+        [
+            row("Opus 5.6", "50.0%", OPUS),
+            row("Opus 5.5", "33.3%", OPUS_60),
+            // A new family: the first spare colour.
+            row("Nova 1", "12.5%", [0x5B, 0x6C, 0xE0]),
+        ]
+    );
+    assert_eq!(s.model_count, 4);
+    // Chart and the card over it.
+    let daily: Vec<_> = s.daily.iter().map(|d| d.tokens.clone()).collect();
+    assert_eq!(daily, [[550, 0, 0], [50, 400, 150]]);
+    let chart = view::chart(&s.daily, s.models.len(), Some(0));
+    assert_eq!(chart.days[0].points[0].1, "550");
+    // Opus 5.5 is ahead of either id of Opus 5.6, not of both together.
+    assert_eq!(view::stats(&s).favorite, "Opus 5.6");
+
+    // The same in days imported from stats-cache.json.
+    store.import_missing(stats_cache::parse(&serde_json::json!({"dailyModelTokens": [
+        {"date": "2026-11-01", "tokensByModel": {
+            "claude-sonnet-5-1": 500, "claude-sonnet-5-1-20270115": 500, "claude-opus-5-5": 200}}
+    ]})));
+    let s = store.snapshot(None, Range::AllTime, local(2026, 11, 30, 18, 0));
+    assert_eq!(s.stats.favorite_model.as_deref(), Some("claude-sonnet-5-1"));
+    // Not in the Models list: the family's full colour.
+    let palette = Palette::new(store.model_ids());
+    let fav = view::favorite_color(&s, &rows_of(&store, &s), &palette);
+    assert_eq!(fav.map(|c| c.light), Some(SONNET));
+}
+
+#[test]
+fn colours_follow_the_models_shown() {
+    let store = store_of(&[
+        ("claude-opus-5-6", 900, 1),
+        ("claude-opus-5-5", 800, 1),
+        ("claude-opus-5", 500, 29),
+        ("claude-opus-4-5", 400, 29),
+        ("claude-sonnet-5", 300, 29),
+    ]);
+    let snapshot = |range| store.snapshot(None, range, local(2026, 11, 30, 18, 0));
+    let colors = |s: &Snapshot| -> Vec<_> {
+        let rows = rows_of(&store, s);
+        rows.into_iter().map(|r| (r.name, r.color.light)).collect()
+    };
+    let want = |v: [(&str, [u8; 3]); 3]| v.map(|(n, c)| (n.to_string(), c));
+
+    // Opus 5.6 and 5.5 are in the data, but not in the last 7 days.
+    let week = snapshot(Range::Last7Days);
+    let shown = want([("Opus 5", OPUS), ("Opus 4.5", OPUS_60), ("Sonnet 5", SONNET)]);
+    assert_eq!(colors(&week), shown);
+    // All three from one family: three shades.
+    let all = want([
+        ("Opus 5.6", OPUS),
+        ("Opus 5.5", OPUS_60),
+        ("Opus 5", [0xEC, 0xC6, 0xB9]),
+    ]);
+    assert_eq!(colors(&snapshot(Range::AllTime)), all);
+
+    // A focused line still points at its own row, so at the same colour.
+    for i in 0..3 {
+        let c = view::chart(&week.daily, week.models.len(), Some(i));
+        assert_eq!((c.lines.len(), c.lines[0].model, c.area_model), (1, i, i));
+    }
+    // The favorite's dot is as in the list.
+    let palette = Palette::new(store.model_ids());
+    let fav = view::favorite_color(&week, &rows_of(&store, &week), &palette);
+    assert_eq!(fav.map(|c| c.light), Some(OPUS));
 }

@@ -191,7 +191,7 @@ impl App {
                 if !store.add(events) {
                     return;
                 }
-                // A new model takes the next colour; the others keep theirs.
+                // A new family takes the next colour; the others keep theirs.
                 self.palette = Palette::new(store.model_ids());
                 if let Some(c) = &mut self.cache {
                     c.dirty = true;
@@ -307,14 +307,10 @@ impl App {
         let rows = view::model_rows(&snapshot.models, &self.palette);
         let chart = view::chart(&snapshot.daily, snapshot.models.len(), self.focus);
         let color_of = |m: usize| {
-            snapshot
-                .models
-                .get(m)
-                .map(|row| self.palette.get(&row.model))
-                .unwrap_or(ThemeColor {
-                    light: [0; 3],
-                    dark: [0; 3],
-                })
+            rows.get(m).map(|r| r.color).unwrap_or(ThemeColor {
+                light: [0; 3],
+                dark: [0; 3],
+            })
         };
 
         ui.set_range_label(self.range.label().into());
@@ -408,7 +404,7 @@ impl App {
                 .collect(),
         ));
         let st = view::stats(&snapshot);
-        let favorite = snapshot.stats.favorite_model.as_ref().map(|m| self.palette.get(m));
+        let favorite = view::favorite_color(&snapshot, &rows, &self.palette);
         let fav = favorite.unwrap_or(ThemeColor {
             light: [0; 3],
             dark: [0; 3],
