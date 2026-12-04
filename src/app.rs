@@ -370,7 +370,7 @@ impl App {
                 .collect(),
         ));
         let st = view::stats(&snapshot);
-        let favorite = snapshot.models.first().map(|m| self.palette.get(&m.model));
+        let favorite = snapshot.stats.favorite_model.as_ref().map(|m| self.palette.get(m));
         let fav = favorite.unwrap_or(ThemeColor {
             light: [0; 3],
             dark: [0; 3],

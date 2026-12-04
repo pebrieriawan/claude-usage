@@ -247,26 +247,13 @@ pub struct ModelRowView {
     pub name: String,
     /// `58.0%`, `<0.01%`.
     pub share: String,
-    /// `In 68.6K · Out 33.4M · Cache 7.3B / 96.8M`, or `Total 12.3K · details
-    /// unavailable` for a model known only from stats-cache days.
+    /// `In 68.6K · Out 33.4M · Cache 7.3B / 96.8M`.
     pub detail: String,
     pub color: ThemeColor,
 }
 
-/// Text used when tokens are known only as a total (days imported from
-/// `stats-cache.json`).
-pub const NO_DETAILS: &str = "details unavailable";
-
-fn has_split(t: &Tokens) -> bool {
-    t.input + t.output + t.cache_read + t.cache_write > 0
-}
-
-/// Detail line of a model row. Only the split part of the tokens is
-/// listed; with no split at all, the total instead.
+/// Detail line of a model row.
 pub fn model_detail(t: &Tokens) -> String {
-    if !has_split(t) && t.unsplit > 0 {
-        return format!("Total {} · {NO_DETAILS}", format::compact(t.unsplit));
-    }
     format!(
         "In {} · Out {} · Cache {} / {}",
         format::compact(t.input),
@@ -481,8 +468,7 @@ pub struct StatsView {
     pub longest_streak: String,
     pub current_streak: String,
     /// `Input 68.6K · Output 33.4M` and `Cache read 7.3B · Cache write
-    /// 97.2M`; one `Total 12.3K · details unavailable` line when the range
-    /// holds totals only.
+    /// 97.2M`; no lines when the range holds totals only.
     pub tokens: Vec<String>,
 }
 
@@ -491,11 +477,8 @@ const NONE: &str = "–";
 pub fn stats(snapshot: &Snapshot) -> StatsView {
     let s = &snapshot.stats;
     let t = &s.tokens;
-    let tokens = if !has_split(t) && t.unsplit > 0 {
-        vec![format!(
-            "Total {} · {NO_DETAILS}",
-            format::compact(t.unsplit)
-        )]
+    let tokens = if t.unsplit > 0 && t.unsplit == t.total() {
+        Vec::new()
     } else {
         vec![
             format!(
@@ -511,7 +494,10 @@ pub fn stats(snapshot: &Snapshot) -> StatsView {
         ]
     };
     StatsView {
-        favorite: s.favorite_model.clone().unwrap_or_else(|| NONE.into()),
+        favorite: s
+            .favorite_model
+            .as_deref()
+            .map_or_else(|| NONE.into(), format::model_name),
         total: format::compact(t.total()),
         sessions: s.sessions.to_string(),
         active_days: s.active_days.to_string(),
@@ -833,17 +819,6 @@ mod tests {
             model_detail(&split),
             "In 68.6K · Out 33.4M · Cache 7.3B / 96.8M"
         );
-        // Mixed: only the split part is listed.
-        let mixed = Tokens {
-            unsplit: 5_000_000,
-            ..split
-        };
-        assert_eq!(model_detail(&mixed), model_detail(&split));
-        let only = Tokens {
-            unsplit: 12_300,
-            ..Tokens::default()
-        };
-        assert_eq!(model_detail(&only), "Total 12.3K · details unavailable");
         assert_eq!(
             model_detail(&Tokens::default()),
             "In 0 · Out 0 · Cache 0 / 0"

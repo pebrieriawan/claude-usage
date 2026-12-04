@@ -844,6 +844,11 @@ fn prepare_files(mode: Mode) -> Option<()> {
     let mut text = usage_line("h1", "claude-opus-5-5", 120_000, now - chrono::Duration::hours(26));
     text += &usage_line("h2", "claude-opus-5-5", 80_000, now - chrono::Duration::hours(2));
     append_file(&history_file(), &text);
+    // An old day known only as a total: in Stats, not in Models.
+    let old = (Local::now() - chrono::Duration::days(20)).date_naive();
+    let totals = serde_json::json!({"dailyModelTokens":
+        [{"date": old.to_string(), "tokensByModel": {"claude-fable-5-2": 210_000}}]});
+    std::fs::write(base.join("claude").join("stats-cache.json"), totals.to_string()).ok()?;
     let t = now.timestamp();
     let file = LimitsFile {
         five_hour: Some(WindowFile {
@@ -1009,11 +1014,12 @@ fn bridge(five: (f64, i64), seven: (f64, i64)) {
         child.wait_with_output()
     })();
     match run {
-        Ok(out) => note(format!(
-            "bridge ran {:.0} ms, printed \"{}\"",
-            ms(start.elapsed()),
-            String::from_utf8_lossy(&out.stdout)
-        )),
+        Ok(out) => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            note(format!("bridge ran {:.0} ms, printed \"{text}\"", ms(start.elapsed())));
+            // No old status line here.
+            check(text == claude_usage::statusline::CONNECTED, "bridge output");
+        }
         Err(e) => check(false, format!("bridge: {e}")),
     }
 }
@@ -1030,6 +1036,15 @@ fn realtime() {
             let ui = ui();
             note(format!("models {:?}, total {}", names(), total()));
             check(names() == ["Opus 5.5"], "models are not the history's");
+            let share = ui.get_models().row_data(0).map(|r| r.share.to_string());
+            check(share.as_deref() == Some("100%"), format!("Opus share {share:?}"));
+            // The imported 210K count in Stats only.
+            let st = ui.get_stats();
+            note(format!("Stats: favorite {}, total {}", st.favorite, st.total));
+            check(
+                st.favorite == "Fable 5.2" && total() == claude_usage::format::compact(410_000),
+                "Stats without the imported day",
+            );
             check(
                 session().pct == 40 && session().sub.starts_with("Resets in 2h"),
                 format!("session {}% \"{}\"", session().pct, session().sub),
@@ -1474,8 +1489,8 @@ fn status_line_in(i: usize) {
     match run_status_line(&path, &status_line_command(), &status_json(s, w)) {
         Some((out, took)) => {
             note(format!("{name}: \"{}\" in {:.0} ms", out.trim_end(), ms(took)));
-            let want = format!("OLD-STATUS | Session {s}% · Week {w}%");
-            check(out == want, format!("{name} output {out:?}"));
+            // The old line's output and nothing else.
+            check(out.trim_end() == "OLD-STATUS", format!("{name} output {out:?}"));
         }
         None => check(false, format!("could not run the status line in {name}")),
     }

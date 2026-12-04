@@ -263,14 +263,15 @@ component OverviewCard inherits Card {
             }
         }
 
-        Rectangle { height: 14px; }
-        Rectangle {
-            height: 1px;
-            background: Theme.border;
-        }
-        Rectangle { height: 13px; }
-
         // Token split.
+        if root.data.tokens.length > 0: VerticalLayout {
+            padding-top: 14px;
+            padding-bottom: 13px;
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+        }
         for line in root.data.tokens: Text {
             height: 16px;
             text: line;

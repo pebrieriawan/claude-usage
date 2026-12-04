@@ -7,6 +7,8 @@ use claude_usage::cache;
 use claude_usage::collector::jsonl::{JsonlReader, Usage, UsageEvent};
 use claude_usage::collector::{limits, stats_cache};
 use claude_usage::format;
+use claude_usage::settings::{self, Settings};
+use claude_usage::statusline;
 use claude_usage::store::{Days, Range, Tokens, UsageStore, HEATMAP_DAYS};
 use claude_usage::view;
 use std::io::Write;
@@ -142,7 +144,7 @@ fn snapshot_all_time_from_fixtures() {
     assert!((shown - (8060.0 / 8070.0)).abs() < 1e-9);
 
     let st = &s.stats;
-    assert_eq!(st.favorite_model.as_deref(), Some("Opus 5.5"));
+    assert_eq!(st.favorite_model.as_deref(), Some("claude-opus-5-5"));
     assert_eq!(st.tokens.total(), 8070);
     assert_eq!(
         st.tokens,
@@ -481,7 +483,18 @@ fn stats_cache_fills_only_missing_days() {
     assert_eq!(st.most_active_day, Some((date(2026, 11, 28), 9)));
     // The imported days are active days (Nov 20 – Dec 3 = 14 days).
     assert_eq!((st.active_days, st.span_days), (6, 14));
-    assert_eq!(s.models[0].tokens.total(), 7130 + 5000 + 1000);
+    // The Models section does not use them: same rows, shares and chart (from
+    // Nov 28) as without the import, in every range.
+    for range in [Range::AllTime, Range::Last30Days, Range::Last7Days] {
+        let (with, without) = (
+            store.snapshot(None, range, now()),
+            full.snapshot(None, range, now()),
+        );
+        assert_eq!(with.models, without.models, "{range:?}");
+        assert_eq!(with.model_count, without.model_count, "{range:?}");
+        assert_eq!(with.daily, without.daily, "{range:?}");
+    }
+    assert_eq!(s.daily[0].date, date(2026, 11, 28));
     let at = |d: NaiveDate| s.heatmap[(d - s.heatmap_start).num_days() as usize];
     assert_eq!(at(date(2026, 11, 20)), 4); // 5100 / 6730 = 76%
     assert_eq!(at(date(2026, 11, 21)), 1);
@@ -494,7 +507,8 @@ fn stats_cache_fills_only_missing_days() {
     assert_eq!(again.import_missing(fixture_stats_cache()), 0);
     assert_eq!(again.days(), store.days());
 
-    // Imported days only: tokens without a split, no messages or sessions.
+    // Imported days only: nothing in Models; Stats has the totals, but no
+    // split, messages or sessions.
     let mut only = UsageStore::new();
     only.import_missing(fixture_stats_cache());
     let s = only.snapshot(None, Range::AllTime, now());
@@ -503,11 +517,10 @@ fn stats_cache_fills_only_missing_days() {
     let v = view::stats(&s);
     assert_eq!(v.most_active_day, "–");
     assert_eq!(v.longest_session, "–");
-    assert_eq!(v.tokens, ["Total 1.0M · details unavailable"]);
-    assert!(s
-        .models
-        .iter()
-        .all(|m| view::model_detail(&m.tokens).ends_with("· details unavailable")));
+    assert_eq!((v.favorite.as_str(), v.total.as_str()), ("Opus 5.5", "1.0M"));
+    assert!(v.tokens.is_empty());
+    assert!(s.models.is_empty() && s.daily.is_empty());
+    assert_eq!(s.model_count, 0);
 }
 
 // ---------- --summary ----------
@@ -555,6 +568,7 @@ fn summary_range_option_and_cache() {
 fn run_statusline(app_dir: &Path, input: &str) -> String {
     let mut child = Command::new(env!("CARGO_BIN_EXE_claude-usage-bridge"))
         .env("CLAUDE_USAGE_DIR", app_dir)
+        .env_remove(statusline::CHAINED_VAR)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -575,7 +589,7 @@ fn update_limits_file_from_fixture() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("sub").join(limits::FILE_NAME);
     let input = std::fs::read_to_string(fixtures().join("statusline.json")).unwrap();
-    let l = claude_usage::statusline::update_limits_file(&path, &input, 1_764_800_000).unwrap();
+    let l = statusline::update_limits_file(&path, &input, 1_764_800_000).unwrap();
     assert_eq!(l.five_hour.unwrap().resets_at, 4_102_444_800);
     assert_eq!(limits::read_file(&path), Some(l));
 }
@@ -587,7 +601,7 @@ fn statusline_writes_limits_json() {
     let input = std::fs::read_to_string(fixtures().join("statusline.json")).unwrap();
 
     let out = run_statusline(&app_dir, &input);
-    assert_eq!(out, "Session 43% · Week 12%");
+    assert_eq!(out, "Claude Usage connected");
 
     let path = app_dir.join(limits::FILE_NAME);
     let l = limits::load(&path).expect("limits.json written");
@@ -602,16 +616,37 @@ fn statusline_writes_limits_json() {
     // Input without rate_limits (before the first response) keeps the file.
     let before = std::fs::read(&path).unwrap();
     let out = run_statusline(&app_dir, r#"{"model":{"id":"claude-opus-5-5"}}"#);
-    assert_eq!(out, "Session 43% · Week 12%");
+    assert_eq!(out, "Claude Usage connected");
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
 
 #[test]
-fn statusline_bad_input_prints_nothing() {
+fn statusline_bad_input_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(run_statusline(dir.path(), "this is not json"), "");
-    assert_eq!(run_statusline(dir.path(), ""), "");
+    for input in ["this is not json", ""] {
+        assert_eq!(run_statusline(dir.path(), input), statusline::CONNECTED);
+    }
     assert!(!dir.path().join(limits::FILE_NAME).exists());
+}
+
+#[test]
+fn statusline_prints_only_the_old_status_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = std::fs::read_to_string(fixtures().join("statusline.json")).unwrap();
+    let path = dir.path().join(limits::FILE_NAME);
+    // The second one prints nothing: still nothing of ours.
+    for (command, want) in [("echo OLD-STATUS", "OLD-STATUS\r\n"), ("exit 1", "")] {
+        Settings {
+            previous_status_line: Some(serde_json::json!({"type":"command","command":command})),
+            ..Settings::default()
+        }
+        .save(&dir.path().join(settings::FILE_NAME))
+        .unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(run_statusline(dir.path(), &input), want);
+        let l = limits::load(&path).expect("limits.json written");
+        assert_eq!(format::percent(l.five_hour.unwrap().used_pct), 43);
+    }
 }
 
 #[test]

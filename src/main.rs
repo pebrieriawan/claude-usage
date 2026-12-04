@@ -493,10 +493,21 @@ fn summary(ranges: &[Range]) {
         if totals.iter().any(|(_, t)| t.unsplit > 0) {
             println!("  * Days imported from stats-cache.json: total only, no split.");
         }
+        // The widget's Models section leaves those days out.
+        let shares: Vec<String> = s
+            .models
+            .iter()
+            .map(|m| format!("{} {}", m.name, format::share(m.share)))
+            .collect();
+        if let Some(first) = s.daily.first() {
+            println!("  Models section: from {}: {}", first.date, shares.join(", "));
+        }
         println!();
         println!(
             "  Favorite model   {}",
-            st.favorite_model.as_deref().unwrap_or("-")
+            st.favorite_model
+                .as_deref()
+                .map_or_else(|| "-".into(), format::model_name)
         );
         println!(
             "  Total tokens     {} ({})",

@@ -3,9 +3,9 @@
 //!
 //! Claude Code pipes a JSON object to stdin. Its `rate_limits.five_hour` and
 //! `rate_limits.seven_day` (each `used_percentage` 0–100 and `resets_at` Unix
-//! epoch seconds) are written to `limits.json` atomically, and a short status
-//! text is printed. On any error the output is empty and the exit code is 0:
-//! the status line must never break Claude Code.
+//! epoch seconds) are written to `limits.json` atomically. The limits are not
+//! printed: the widget shows them. The exit code is always 0: the status line
+//! must never break Claude Code.
 //!
 //! `rate_limits` only exists for Pro/Max/Ultra, only after the first response
 //! of a session, and a window can disappear once it resets. So a missing
@@ -14,8 +14,9 @@
 //! Chaining: a status line the user had before Connect is
 //! stored in the app's `settings.json` (`previous_status_line`). The bridge
 //! starts that command first, with the same stdin, in the same kind of shell
-//! that started the bridge, and prints its output followed by ` | ` and its
-//! own text. A command that takes over 3 s is dropped from the output.
+//! that started the bridge, and prints its output unchanged, nothing else. A
+//! command that takes over 3 s is stopped and nothing is printed. Without an
+//! old status line, `CONNECTED` is printed.
 
 use crate::collector::limits::{self, LimitsFile, WindowFile};
 use crate::write_atomic;
@@ -30,36 +31,34 @@ use std::time::Duration;
 pub const CHAINED_VAR: &str = "CLAUDE_USAGE_BRIDGE_CHAINED";
 /// How long the chained command may take.
 pub const CHAIN_TIMEOUT: Duration = Duration::from_secs(3);
-/// Between the chained command's output and ours.
-pub const SEPARATOR: &str = " | ";
+/// Printed when there was no status line before Connect.
+pub const CONNECTED: &str = "Claude Usage connected";
 
 /// Entry point of `claude-usage-bridge.exe`. Always returns exit code 0.
 pub fn run() -> i32 {
     let mut input = Vec::new();
     let _ = io::stdin().read_to_end(&mut input);
     let dir = crate::app_dir();
+    let previous = dir.as_deref().and_then(previous_command);
     // Started first, so both run at the same time.
-    let chained = dir
-        .as_deref()
-        .and_then(previous_command)
-        .and_then(|cmd| Chained::spawn(&cmd, &input));
-    let text = String::from_utf8_lossy(&input);
-    let ours = dir
-        .and_then(|d| our_text(&d, &text))
-        .unwrap_or_default();
-    let theirs = chained.and_then(|c| c.output(CHAIN_TIMEOUT));
-    let out = combine(theirs.as_deref(), &ours);
+    let chained = previous.as_deref().and_then(|cmd| Chained::spawn(cmd, &input));
+    if let Some(dir) = &dir {
+        let text = String::from_utf8_lossy(&input);
+        let now = chrono::Utc::now().timestamp();
+        update_limits_file(&dir.join(limits::FILE_NAME), &text, now);
+    }
+    let out = if previous.is_some() {
+        chained.and_then(|c| c.output(CHAIN_TIMEOUT)).unwrap_or_default()
+    } else if std::env::var_os(CHAINED_VAR).is_some() {
+        // Started by the old status line itself: add nothing to its output.
+        Vec::new()
+    } else {
+        CONNECTED.into()
+    };
     let mut stdout = io::stdout().lock();
     let _ = stdout.write_all(&out);
     let _ = stdout.flush();
     0
-}
-
-fn our_text(dir: &Path, input: &str) -> Option<String> {
-    let path = dir.join(limits::FILE_NAME);
-    let now = chrono::Utc::now().timestamp();
-    let next = update_limits_file(&path, input, now)?;
-    Some(status_text(&next, now))
 }
 
 /// The user's previous status line command, stored at Connect. Never the
@@ -72,22 +71,6 @@ pub fn previous_command(app_dir: &Path) -> Option<String> {
     let line = settings.previous_status_line?;
     let cmd = crate::setup::command_of(&line)?.trim();
     (!cmd.is_empty() && !crate::setup::is_bridge_command(cmd)).then(|| cmd.to_string())
-}
-
-/// Their output (trailing line breaks removed), then ours on the same line.
-pub fn combine(theirs: Option<&[u8]>, ours: &str) -> Vec<u8> {
-    let mut theirs = theirs.unwrap_or(&[]);
-    while let [rest @ .., b'\n' | b'\r'] = theirs {
-        theirs = rest;
-    }
-    let mut out = theirs.to_vec();
-    if !ours.is_empty() {
-        if !out.is_empty() {
-            out.extend_from_slice(SEPARATOR.as_bytes());
-        }
-        out.extend_from_slice(ours.as_bytes());
-    }
-    out
 }
 
 /// The kind of shell that started the bridge, so the chained command runs
@@ -363,19 +346,6 @@ fn epoch_secs(v: &Value) -> Option<i64> {
     )
 }
 
-/// Short text shown in Claude Code's status line, e.g. `Session 12% · Week 40%`.
-pub fn status_text(l: &LimitsFile, now: i64) -> String {
-    let part = |label: &str, w: Option<WindowFile>| {
-        w.filter(|w| w.resets_at > now)
-            .map(|w| format!("{label} {}%", w.used_percentage.round() as i64))
-    };
-    [part("Session", l.five_hour), part("Week", l.seven_day)]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,7 +375,6 @@ mod tests {
         assert_eq!(l.five_hour.unwrap().used_percentage, 12.4);
         assert_eq!(l.seven_day.unwrap().resets_at, NOW + 86400);
         assert_eq!(l.updated_at, NOW);
-        assert_eq!(status_text(&l, NOW), "Session 12% · Week 40%");
     }
 
     #[test]
@@ -441,7 +410,6 @@ mod tests {
         )
         .unwrap();
         assert!(l.five_hour.is_none());
-        assert_eq!(status_text(&l, NOW + 61), "Week 31%");
     }
 
     #[test]
@@ -463,15 +431,6 @@ mod tests {
         // Missing fields → that window is ignored.
         let s = r#"{"rate_limits":{"five_hour":{"used_percentage":5}}}"#;
         assert_eq!(parse_rate_limits(s), Some((None, None)));
-    }
-
-    #[test]
-    fn combine_outputs() {
-        assert_eq!(combine(None, "Session 1%"), b"Session 1%");
-        assert_eq!(combine(Some(b"old\r\n"), "Session 1%"), b"old | Session 1%");
-        assert_eq!(combine(Some(b"line1\nline2\n"), "S"), b"line1\nline2 | S");
-        assert_eq!(combine(Some(b"old\n"), ""), b"old");
-        assert_eq!(combine(Some(b"\n"), ""), b"");
     }
 
     #[test]

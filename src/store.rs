@@ -149,6 +149,16 @@ impl Day {
         self.models.values().map(Tokens::total).sum()
     }
 
+    /// Tokens of one model, if their full split is known (not a total
+    /// imported from `stats-cache.json`). The Models section uses only these.
+    fn split_tokens(&self, model: &str) -> Option<&Tokens> {
+        self.models.get(model).filter(|t| t.unsplit == 0)
+    }
+
+    fn has_split(&self) -> bool {
+        self.models.values().any(|t| t.unsplit == 0)
+    }
+
     fn add_event(&mut self, e: &UsageEvent) {
         if let Some(u) = &e.usage {
             self.models.entry(u.model.clone()).or_default().add_usage(u);
@@ -211,7 +221,8 @@ pub struct ModelRow {
     /// Display name, e.g. `Opus 5.5`.
     pub name: String,
     pub tokens: Tokens,
-    /// Share of all tokens in the range, 0–1 (counted over every model).
+    /// Share of all tokens with a full split in the range, 0–1 (counted over
+    /// every model).
     pub share: f64,
 }
 
@@ -224,7 +235,7 @@ pub struct DayPoint {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Stats {
-    /// Display name of the model with the most tokens.
+    /// Id of the model with the most tokens, imported totals included.
     pub favorite_model: Option<String>,
     pub tokens: Tokens,
     /// Unique `sessionId`s with any line in the range.
@@ -250,11 +261,14 @@ pub struct Snapshot {
     /// `None` until the status line bridge has written limits ("Waiting for Claude Code…").
     pub limits: Option<Limits>,
     pub range: Range,
-    /// Top 3 models by share in the range.
+    /// Top 3 models by share in the range. Like `model_count` and `daily`,
+    /// only from tokens with a full split; `heatmap` and `stats` use
+    /// everything.
     pub models: Vec<ModelRow>,
     /// Number of models used in the range (the list shows at most 3).
     pub model_count: usize,
-    /// One point per day of the range, oldest first, for the line chart.
+    /// One point per day of the range, oldest first, for the line chart. All
+    /// time starts at the oldest day with a full split.
     pub daily: Vec<DayPoint>,
     /// 15 weeks × 7 days, index `week * 7 + weekday` (week 0 = oldest,
     /// weekday 0 = Sunday). Level 0–4. Days after today are 0.
@@ -368,7 +382,7 @@ impl UsageStore {
         let (models, model_count) = model_rows(&in_range);
         let daily = daily_points(&in_range, &models, range.start(today), today);
         let (heatmap, heatmap_start) = heatmap(&self.days, today);
-        let stats = stats(&in_range, &models, range.start(today), today);
+        let stats = stats(&in_range, range.start(today), today);
         let last_event = self
             .days
             .values()
@@ -408,9 +422,17 @@ fn per_model<'a>(days: &[(NaiveDate, &'a Day)]) -> HashMap<&'a str, Tokens> {
     map
 }
 
-/// Top models by tokens; shares are counted over every model.
+/// Top models by tokens with a full split; shares are counted over every
+/// model.
 fn model_rows(days: &[(NaiveDate, &Day)]) -> (Vec<ModelRow>, usize) {
-    let per_model = per_model(days);
+    let mut per_model: HashMap<&str, Tokens> = HashMap::new();
+    for (_, day) in days {
+        for model in day.models.keys() {
+            if let Some(t) = day.split_tokens(model) {
+                per_model.entry(model).or_default().add(t);
+            }
+        }
+    }
     let grand: u64 = per_model.values().map(Tokens::total).sum();
     let count = per_model.len();
     let mut rows: Vec<ModelRow> = per_model
@@ -442,7 +464,8 @@ fn daily_points(
     start: Option<NaiveDate>,
     today: NaiveDate,
 ) -> Vec<DayPoint> {
-    let Some(first) = start.or_else(|| days.first().map(|(d, _)| *d)) else {
+    let oldest = || days.iter().find(|(_, day)| day.has_split()).map(|(d, _)| *d);
+    let Some(first) = start.or_else(oldest) else {
         return Vec::new();
     };
     let by_date: HashMap<NaiveDate, &Day> = days.iter().copied().collect();
@@ -456,7 +479,7 @@ fn daily_points(
                 .map(|m| {
                     by_date
                         .get(&date)
-                        .and_then(|day| day.models.get(&m.model))
+                        .and_then(|day| day.split_tokens(&m.model))
                         .map_or(0, Tokens::total)
                 })
                 .collect(),
@@ -501,7 +524,6 @@ fn heatmap(days: &Days, today: NaiveDate) -> ([u8; HEATMAP_DAYS], NaiveDate) {
 
 fn stats(
     days: &[(NaiveDate, &Day)],
-    models: &[ModelRow],
     start: Option<NaiveDate>,
     today: NaiveDate,
 ) -> Stats {
@@ -540,9 +562,13 @@ fn stats(
         .unwrap_or(0);
     let active: BTreeSet<NaiveDate> = days.iter().map(|(d, _)| *d).collect();
     let (longest_streak, current_streak) = streaks(&active, today);
+    let favorite_model = per_model(days)
+        .into_iter()
+        .max_by(|a, b| a.1.total().cmp(&b.1.total()).then_with(|| b.0.cmp(a.0)))
+        .map(|(model, _)| model.to_string());
 
     Stats {
-        favorite_model: models.first().map(|m| m.name.clone()),
+        favorite_model,
         tokens,
         sessions: sessions.len(),
         active_days: active.len() as u32,
