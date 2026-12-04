@@ -14,6 +14,12 @@ export struct LimitData {
     off: bool,
 }
 
+// Set by Rust (`dashed_ring` in src/view.rs).
+export global RingShape {
+    // The dashes of a ring that is not connected.
+    in property <string> dashes;
+}
+
 // "10%": number with a smaller, quieter percent sign on the same baseline.
 component Percent inherits Rectangle {
     in property <int> value;
@@ -46,7 +52,8 @@ component Percent inherits Rectangle {
     }
 }
 
-// 112 px ring, 8 px stroke, filled clockwise from the top.
+// 112 px ring, 8 px stroke, filled clockwise from the top. `fit: preserve`:
+// otherwise Path shrinks the circle to make room for its stroke.
 component Ring inherits Rectangle {
     in property <LimitData> data;
 
@@ -57,24 +64,21 @@ component Ring inherits Rectangle {
     width: 112px;
     height: 112px;
 
-    // Not connected: 32 dashes that divide the ring exactly (2π·50 / 32),
-    // as the design draws it.
+    // Not connected: 32 dashes that divide the ring exactly.
+    // Shapes of their own: a dash pattern along one circle
+    // drifts.
     if root.data.off: Path {
         width: 112px;
         height: 112px;
-        viewbox-width: 112;
-        viewbox-height: 112;
-        stroke: Theme.track;
-        stroke-width: 8px;
-        stroke-dash-array: [3.272px, 6.545px];
-        commands: "M 56 6 A 50 50 0 1 1 56 106 A 50 50 0 1 1 56 6";
+        fit: preserve;
+        fill: Theme.track;
+        commands: RingShape.dashes;
     }
 
     if !root.data.off: Path {
         width: 112px;
         height: 112px;
-        viewbox-width: 112;
-        viewbox-height: 112;
+        fit: preserve;
         stroke: Theme.track;
         stroke-width: 8px;
         commands: "M 56 6 A 50 50 0 1 1 56 106 A 50 50 0 1 1 56 6 Z";
@@ -83,8 +87,7 @@ component Ring inherits Rectangle {
     if root.shown > 0.05 && !root.data.off: Path {
         width: 112px;
         height: 112px;
-        viewbox-width: 112;
-        viewbox-height: 112;
+        fit: preserve;
         stroke: Theme.level-color(root.data.level);
         stroke-width: 8px;
         stroke-line-cap: round;

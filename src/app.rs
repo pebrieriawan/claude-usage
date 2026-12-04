@@ -8,7 +8,8 @@
 //! end of the green "… has reset" line, or midnight.
 
 use crate::{
-    AppWindow, ChartData, ChartLineData, LimitData, ModelRowData, MonthData, StatsData, TickData,
+    AppWindow, ChartData, ChartDayData, ChartLineData, ChartPointData, HeatCellData, LimitData,
+    ModelRowData, MonthData, RingShape, StatsData, TickData,
 };
 use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
 use claude_usage::cache;
@@ -104,6 +105,7 @@ impl App {
         save_cache: bool,
     ) -> Rc<RefCell<App>> {
         ui.set_range_label(range.label().into());
+        ui.global::<RingShape>().set_dashes(view::dashed_ring().into());
         let now = now();
         let cache = save_cache
             .then(claude_usage::app_dir)
@@ -336,6 +338,7 @@ impl App {
                     .map(|l| {
                         let c = color_of(l.model);
                         ChartLineData {
+                            name: rows.get(l.model).map(|r| r.name.as_str()).unwrap_or_default().into(),
                             commands: l.commands.as_str().into(),
                             light: rgb(c.light),
                             dark: rgb(c.dark),
@@ -358,12 +361,42 @@ impl App {
                     })
                     .collect(),
             ),
+            days: model(
+                chart
+                    .days
+                    .iter()
+                    .map(|d| ChartDayData {
+                        date: d.date.as_str().into(),
+                        x: d.x,
+                        points: model(
+                            d.points
+                                .iter()
+                                .map(|(y, value)| ChartPointData {
+                                    y: *y,
+                                    value: value.as_str().into(),
+                                })
+                                .collect(),
+                        ),
+                    })
+                    .collect(),
+            ),
         });
         ui.set_focused_model(self.focus.map_or(-1, |f| f as i32));
 
         let heat = view::heatmap(&snapshot.heatmap, snapshot.heatmap_start, now.date_naive());
         ui.set_heat_cells(model(
-            heat.cells.iter().map(|c| c.map_or(-1, i32::from)).collect(),
+            (heat.cells.iter().zip(&snapshot.heatmap_days).enumerate())
+                .map(|(i, (cell, day))| {
+                    let date = snapshot.heatmap_start + Duration::days(i as i64);
+                    let tip = view::day_tip(date, *day);
+                    HeatCellData {
+                        level: cell.map_or(-1, i32::from),
+                        date: tip.date.into(),
+                        tokens: tip.tokens.into(),
+                        sessions: tip.sessions.into(),
+                    }
+                })
+                .collect(),
         ));
         ui.set_heat_months(model(
             heat.months

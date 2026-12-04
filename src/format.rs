@@ -28,6 +28,25 @@ pub fn compact(n: u64) -> String {
     }
 }
 
+/// Shorter token counts for the chart's axis and the cards under the pointer:
+/// `620K`, `87M`, `1.2B`, `2B`.
+pub fn short(n: u64) -> String {
+    let round = |unit: u64| (n + unit / 2) / unit;
+    if n < 1000 {
+        n.to_string()
+    } else if round(1000) < 1000 {
+        format!("{}K", round(1000))
+    } else if round(1_000_000) < 1000 {
+        format!("{}M", round(1_000_000))
+    } else {
+        let tenths = round(100_000_000);
+        match tenths % 10 {
+            0 => format!("{}B", tenths / 10),
+            t => format!("{}.{t}B", tenths / 10),
+        }
+    }
+}
+
 /// A model's share of all tokens (`share` is 0–1), as the design
 /// writes it: one decimal (`58.0%`), two from 99.5% up and
 /// below 0.1% (`99.95%`, `0.03%`), then `<0.01%`. A model that is not alone
@@ -91,6 +110,11 @@ pub fn days(n: u32) -> String {
 /// `Oct 19`.
 pub fn short_date(d: NaiveDate) -> String {
     d.format("%b %-d").to_string()
+}
+
+/// `Sun, Oct 11`.
+pub fn day_date(d: NaiveDate) -> String {
+    d.format("%a, %b %-d").to_string()
 }
 
 /// Model family and version parsed from a model id.
@@ -159,6 +183,23 @@ pub fn model_name(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_numbers() {
+        for (n, want) in [
+            (0, "0"),
+            (950, "950"),
+            (620_000, "620K"),
+            (999_600, "1M"),
+            (60_500_000, "61M"),
+            (884_000_000, "884M"),
+            (999_700_000, "1B"),
+            (1_160_000_000, "1.2B"),
+            (2_000_000_000, "2B"),
+        ] {
+            assert_eq!(short(n), want);
+        }
+    }
 
     #[test]
     fn compact_numbers() {

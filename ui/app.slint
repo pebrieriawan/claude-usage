@@ -4,16 +4,17 @@
 // The collapsed pill is a window of its own: pill.slint.
 
 import { Theme, Anim, Motion, Clock, Channel, Curve } from "theme.slint";
+import { Hover } from "hover.slint";
 import { Header } from "header.slint";
-import { LimitData, RingView, BarView, AlertLine } from "limits.slint";
+import { LimitData, RingShape, RingView, BarView, AlertLine } from "limits.slint";
 import { ModelRowData, ChartData, ModelsCard } from "models.slint";
-import { StatsData, MonthData, StatsTab } from "stats.slint";
+import { StatsData, MonthData, HeatCellData, StatsTab } from "stats.slint";
 import { MenuAction, Menu } from "menu.slint";
 import { PillWindow } from "pill.slint";
 import { ConnectScreen } from "connect.slint";
 
-export { Theme, Motion, Clock, MenuAction, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
-export { ChartLineData, TickData } from "models.slint";
+export { Theme, Motion, Clock, Hover, RingShape, HeatCellData, MenuAction, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
+export { ChartLineData, ChartDayData, ChartPointData, TickData } from "models.slint";
 
 export enum Tab { usage, stats }
 
@@ -172,8 +173,8 @@ export component AppWindow inherits Window {
 
     // Stats tab.
     in property <StatsData> stats;
-    // 15 weeks × 7 days, level 0–4, -1 after today.
-    in property <[int]> heat-cells;
+    // 15 weeks × 7 days.
+    in property <[HeatCellData]> heat-cells;
     in property <[MonthData]> heat-months;
 
     // ⋮ menu.

@@ -13,7 +13,7 @@
 //!   pill while the pill shrinks away (340 ms). Once it is open the charts
 //!   replay.
 
-use crate::{fold, motion, place, prefs, window, AppWindow, Clock, PillWindow, Theme};
+use crate::{fold, motion, place, prefs, window, AppWindow, Clock, Hover, PillWindow, Theme};
 use claude_usage::settings::Position;
 use slint::{ComponentHandle, PhysicalPosition};
 use std::cell::{Cell, RefCell};
@@ -185,6 +185,8 @@ pub fn collapse(ui: &AppWindow) {
     let turn = next_turn();
     FOLDED.with(|f| f.set(true));
     ui.set_menu_open(false);
+    // No chart details in the panel's picture.
+    ui.global::<Hover>().set_off(true);
     crate::save_position(ui);
 
     let pos = ui.window().position();
@@ -218,6 +220,7 @@ pub fn expand(ui: &AppWindow) {
     let turn = next_turn();
     FOLDED.with(|f| f.set(false));
     save_pill_position();
+    ui.global::<Hover>().set_off(true);
 
     let corner = anchor_of_pill(&p, p.window().position());
     let at = place::main_at_pill(ui, corner);

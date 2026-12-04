@@ -3,6 +3,7 @@
 // Geometry matches src/view.rs (CHART_* and PLOT_* constants).
 
 import { Theme, Anim, Tween } from "theme.slint";
+import { HoverArea, HoverCard, HoverText } from "hover.slint";
 
 export struct ModelRowData {
     name: string,
@@ -15,6 +16,7 @@ export struct ModelRowData {
 }
 
 export struct ChartLineData {
+    name: string,
     // SVG path commands in chart pixels (310 × 96).
     commands: string,
     light: color,
@@ -27,6 +29,20 @@ export struct TickData {
     x: length,
 }
 
+export struct ChartPointData {
+    y: length,
+    // "884M".
+    value: string,
+}
+
+export struct ChartDayData {
+    // "Sun, Oct 11".
+    date: string,
+    x: length,
+    // One per line, in the order of `ChartData.lines`.
+    points: [ChartPointData],
+}
+
 export struct ChartData {
     // Drawn in order; the biggest model is last, on top.
     lines: [ChartLineData],
@@ -37,6 +53,8 @@ export struct ChartData {
     y-max: string,
     y-mid: string,
     ticks: [TickData],
+    // Every day, oldest first.
+    days: [ChartDayData],
 }
 
 // Tooltip with the widget's own colours.
@@ -111,6 +129,82 @@ component DottedLine inherits Rectangle {
     }
 }
 
+// One day of the chart: guide line, a dot on each line, and a card with the
+// day's tokens per model.
+component ChartDetails inherits Rectangle {
+    in property <[ChartLineData]> lines;
+    in property <ChartDayData> day;
+
+    // On whole pixels, so every dash is the same.
+    property <length> guide: round(root.day.x / 1phx) * 1phx;
+    property <length> dash: round(2px / 1phx) * 1phx;
+
+    for i in floor(86px / (2 * root.dash)): Rectangle {
+        x: root.guide;
+        y: 4px + i * 2 * root.dash;
+        width: 1phx;
+        height: root.dash;
+        background: Theme.text-secondary.with-alpha(0.45);
+    }
+
+    for line[i] in root.lines: Path {
+        x: root.guide + 0.5phx - 6px;
+        y: root.day.points[i].y - 6px;
+        width: 12px;
+        height: 12px;
+        fit: preserve;
+        commands: "M 6 2.5 A 3.5 3.5 0 1 1 6 9.5 A 3.5 3.5 0 1 1 6 2.5 Z";
+        fill: Theme.pick(line.light, line.dark);
+        stroke: Theme.card;
+        stroke-width: 2px;
+    }
+
+    // Right of the guide while it fits in the chart, else left of it.
+    HoverCard {
+        x: root.day.x + 152px <= root.width ? root.day.x + 12px : max(0px, root.day.x - 152px);
+        y: -2px;
+        width: 140px;
+        height: 34px + root.lines.length * 19px;
+
+        HoverText {
+            x: 11px;
+            y: 9px;
+            text: root.day.date;
+            strong: true;
+        }
+
+        // The biggest model is drawn last, but listed first.
+        for line[i] in root.lines: HorizontalLayout {
+            x: 11px;
+            y: 28px + (root.lines.length - 1 - i) * 19px;
+            width: 118px;
+            height: 16px;
+            spacing: 6px;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: Theme.pick(line.light, line.dark);
+                }
+            }
+
+            HoverText {
+                text: line.name;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+
+            HoverText {
+                text: root.day.points[i].value;
+                strong: true;
+            }
+        }
+    }
+}
+
 component Chart inherits Rectangle {
     in property <ChartData> data;
 
@@ -154,8 +248,7 @@ component Chart inherits Rectangle {
             y: 0;
             width: 310px;
             height: 96px;
-            viewbox-width: 310;
-            viewbox-height: 96;
+            fit: preserve;
             commands: root.data.area;
             fill: Theme.pick(root.data.area-light, root.data.area-dark)
                 .with-alpha(0.12 * max(0, (Anim.t - 0.4) / 0.6));
@@ -165,10 +258,10 @@ component Chart inherits Rectangle {
         for line in root.data.lines: Path {
             x: 0;
             y: 0;
-            width: 310px;
+            // Room for the stroke at the last day.
+            width: 312px;
             height: 96px;
-            viewbox-width: 310;
-            viewbox-height: 96;
+            fit: preserve;
             commands: line.commands;
             stroke: Theme.pick(line.light, line.dark);
             stroke-width: 1.75px;
@@ -185,6 +278,30 @@ component Chart inherits Rectangle {
         font-size: 10px;
         color: Theme.text-secondary;
         vertical-alignment: center;
+    }
+
+    // The day nearest to the pointer. Set on moves, not bound to the
+    // pointer's place: only another day draws anything.
+    property <int> day;
+
+    area := HoverArea {
+        x: 34px;
+        y: 0;
+        width: 276px;
+        height: 96px;
+        mouse-cursor: crosshair;
+        pointed => {
+            root.day = round(clamp(self.mouse-x / self.width, 0, 1) * (root.data.days.length - 1));
+        }
+    }
+
+    if area.on && root.day < root.data.days.length: ChartDetails {
+        x: 0;
+        y: 0;
+        width: 310px;
+        height: 96px;
+        lines: root.data.lines;
+        day: root.data.days[root.day];
     }
 }
 

@@ -96,6 +96,89 @@ fn at(ms: i64) {
     motion::tick();
 }
 
+/// The middle of the ring near `(cx, cy)` (logical pixels): the layout
+/// decides on the exact place, so it is measured (centre of mass).
+fn ring_middle(f: &Frame, scale: f32, (cx, cy): (f32, f32)) -> (f32, f32) {
+    let (mut sx, mut sy, mut sum) = (0.0, 0.0, 0.0);
+    for (i, p) in f.pixels.iter().enumerate() {
+        let x = ((i as u32 % f.width) as f32 + 0.5) / scale;
+        let y = ((i as u32 / f.width) as f32 + 0.5) / scale;
+        if (44.0..58.0).contains(&(x - cx).hypot(y - cy)) && p.blue < 0xF5 {
+            let w = (0xF5 - p.blue) as f32;
+            sx += w * x;
+            sy += w * y;
+            sum += w;
+        }
+    }
+    (sx / sum, sy / sum)
+}
+
+/// The gaps (degrees) between the dashes of the ring around `(cx, cy)`
+/// (logical pixels), measured on the drawn pixels: each dash's middle and
+/// length come from the pixels it covers, partly covered ones in part.
+fn ring_gaps(f: &Frame, scale: f32, (cx, cy): (f32, f32)) -> Vec<f64> {
+    // Blue of the card and of the track, light theme.
+    const CARD: f64 = 0xF5 as f64;
+    const TRACK: f64 = 0xD0 as f64;
+    const BINS: usize = 720;
+    let scale = scale as f64;
+    let (cx, cy) = (cx as f64 * scale, cy as f64 * scale);
+    let mut ring = Vec::new();
+    let mut profile = [0.0; BINS];
+    for (i, p) in f.pixels.iter().enumerate() {
+        let x = (i as u32 % f.width) as f64 + 0.5 - cx;
+        let y = (i as u32 / f.width) as f64 + 0.5 - cy;
+        let r = x.hypot(y) / scale;
+        let cover = ((CARD - p.blue as f64) / (CARD - TRACK)).clamp(0.0, 1.0);
+        if (44.0..56.0).contains(&r) && cover > 0.0 {
+            let deg = y.atan2(x).to_degrees().rem_euclid(360.0);
+            ring.push((deg, cover));
+            // Spread over 2°, wider than a pixel, narrower than a gap.
+            for k in 0..5 {
+                profile[((deg * 2.0) as usize + BINS + k - 2) % BINS] += cover;
+            }
+        }
+    }
+    // A dash is cut off from the next one at the emptiest angle between
+    // them: where the profile is below its average.
+    let mean = profile.iter().sum::<f64>() / BINS as f64;
+    let low = |i: usize| profile[i % BINS] < mean;
+    let first = (0..BINS).find(|&i| !low(i) && low(i + 1)).expect("no gap at all");
+    let (mut cuts, mut start) = (Vec::new(), None);
+    for i in first + 1..=first + BINS {
+        match (low(i), start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                cuts.push((s + i) as f64 / 4.0);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    let dashes: Vec<(f64, f64)> = (0..cuts.len())
+        .map(|k| {
+            let from = cuts[k];
+            let to = cuts.get(k + 1).copied().unwrap_or(cuts[0] + 360.0);
+            let (mut area, mut sum) = (0.0, 0.0);
+            for (deg, cover) in &ring {
+                let d = (deg - from).rem_euclid(360.0);
+                if d < to - from {
+                    area += cover;
+                    sum += cover * d;
+                }
+            }
+            // 8 px thick at radius 50.
+            (from + sum / area, (area / (scale * scale) / 400.0).to_degrees())
+        })
+        .collect();
+    (0..dashes.len())
+        .map(|k| {
+            let (a, b) = (dashes[k], dashes[(k + 1) % dashes.len()]);
+            (b.0 - a.0).rem_euclid(360.0) - (a.1 + b.1) / 2.0
+        })
+        .collect()
+}
+
 /// Physical size of a window whose logical size is given.
 fn phys(w: f32, h: f32) -> (u32, u32) {
     ((w * SCALE).round() as u32, (h * SCALE).round() as u32)
@@ -258,7 +341,34 @@ fn offscreen() {
     }
     save_strip("stats-heatmap", &frames, [0x12, 0x12, 0x14]);
 
+    // Rings that are not connected: the same gaps at every display scale.
+    now += 2_000;
+    ui.set_tab(Tab::Usage);
+    ui.global::<Theme>().set_dark(false);
+    ui.global::<Clock>().set_theme(0.0);
+    ui.set_connected(false);
+    state.borrow_mut().set_connected(false);
+    at(now);
+    for scale in [1.0, 1.25, 1.5] {
+        main_win.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        at(now + 2_000);
+        let size = ((380.0 * scale) as u32, (755.0 * scale) as u32);
+        let f = draw(&main_win, size);
+        for x in [102.0, 278.0] {
+            let gaps = ring_gaps(&f, scale, ring_middle(&f, scale, (x, 193.0)));
+            let min = gaps.iter().copied().fold(f64::MAX, f64::min);
+            let max = gaps.iter().copied().fold(0.0, f64::max);
+            println!("Ring at {scale}x: {} gaps, {min:.2} to {max:.2} degrees", gaps.len());
+            assert_eq!(gaps.len(), 32);
+            assert!(max - min <= 0.5, "uneven gaps at {scale}x: {gaps:.2?}");
+            assert!((min - 7.5).abs() < 0.5 && (max - 7.5).abs() < 0.5, "{min} {max}");
+        }
+        save_strip(&format!("ring-{}", (scale * 100.0) as u32), &[f], light_bg);
+    }
+    main_win.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
+
     // Idle: nothing left to draw once the clock is past every animation.
+    now += 2_000;
     at(now + 5_000);
     let _ = draw(&main_win, main_size);
     assert!(!main_win.draw_if_needed(|_| {}), "idle window still redraws");

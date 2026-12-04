@@ -256,6 +256,14 @@ pub struct Stats {
     pub current_streak: u32,
 }
 
+/// What one day of the heatmap adds up to, every source included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DayTotal {
+    pub tokens: u64,
+    /// 0 for days imported from `stats-cache.json`: not known.
+    pub sessions: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     /// `None` until the status line bridge has written limits ("Waiting for Claude Code…").
@@ -273,6 +281,8 @@ pub struct Snapshot {
     /// 15 weeks × 7 days, index `week * 7 + weekday` (week 0 = oldest,
     /// weekday 0 = Sunday). Level 0–4. Days after today are 0.
     pub heatmap: [u8; HEATMAP_DAYS],
+    /// The days behind `heatmap`, same index.
+    pub heatmap_days: Vec<DayTotal>,
     /// Date of `heatmap[0]` (a Sunday).
     pub heatmap_start: NaiveDate,
     pub stats: Stats,
@@ -381,7 +391,7 @@ impl UsageStore {
 
         let (models, model_count) = model_rows(&in_range);
         let daily = daily_points(&in_range, &models, range.start(today), today);
-        let (heatmap, heatmap_start) = heatmap(&self.days, today);
+        let (heatmap, heatmap_days, heatmap_start) = heatmap(&self.days, today);
         let stats = stats(&in_range, range.start(today), today);
         let last_event = self
             .days
@@ -398,6 +408,7 @@ impl UsageStore {
             model_count,
             daily,
             heatmap,
+            heatmap_days,
             heatmap_start,
             stats,
             last_event,
@@ -488,21 +499,24 @@ fn daily_points(
 }
 
 /// Level 0 = no tokens; 1–4 = quarter of the busiest day in the 15 weeks.
-fn heatmap(days: &Days, today: NaiveDate) -> ([u8; HEATMAP_DAYS], NaiveDate) {
+fn heatmap(days: &Days, today: NaiveDate) -> ([u8; HEATMAP_DAYS], Vec<DayTotal>, NaiveDate) {
     let this_sunday = today - Duration::days(today.weekday().num_days_from_sunday() as i64);
     let start = this_sunday - Duration::weeks(HEATMAP_WEEKS as i64 - 1);
 
-    let mut totals = [0u64; HEATMAP_DAYS];
+    let mut totals = vec![DayTotal::default(); HEATMAP_DAYS];
     for (d, day) in days.range(start..=today) {
         let idx = (*d - start).num_days() as usize;
         if idx < HEATMAP_DAYS {
-            totals[idx] += day.total();
+            totals[idx] = DayTotal {
+                tokens: day.total(),
+                sessions: day.sessions.keys().filter(|id| !id.is_empty()).count(),
+            };
         }
     }
-    let max = totals.iter().copied().max().unwrap_or(0);
+    let max = totals.iter().map(|t| t.tokens).max().unwrap_or(0);
     let mut levels = [0u8; HEATMAP_DAYS];
     if max > 0 {
-        for (level, &t) in levels.iter_mut().zip(&totals) {
+        for (level, t) in levels.iter_mut().zip(totals.iter().map(|t| t.tokens)) {
             *level = if t == 0 {
                 0
             } else {
@@ -519,7 +533,7 @@ fn heatmap(days: &Days, today: NaiveDate) -> ([u8; HEATMAP_DAYS], NaiveDate) {
             };
         }
     }
-    (levels, start)
+    (levels, totals, start)
 }
 
 fn stats(

@@ -40,6 +40,9 @@
 //! - `polish` (steps 30-36): the widget stays on the
 //!   screen, the menu, the Connect screen, Not connected, the models' share,
 //!   the collapse/expand frames and "Last updated".
+//! - `hover` (steps 40-45): details under the pointer in the
+//!   models' chart and the heatmap. The cards are found in the window's own
+//!   pixels, so their place is what was really drawn.
 //!
 //! The Run entry is written only under `HKCU\Software\ClaudeUsageSelftest`
 //! (`CLAUDE_USAGE_RUN_KEY`), which every run deletes at its start and end.
@@ -72,6 +75,7 @@ pub enum Mode {
     Setup,
     Boot,
     Polish,
+    Hover,
 }
 
 impl Mode {
@@ -146,6 +150,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         Some("setup") => Mode::Setup,
         Some("boot") => Mode::Boot,
         Some("polish") => Mode::Polish,
+        Some("hover") => Mode::Hover,
         _ => return None,
     };
     // The Run entry goes to the test key only, empty at the start.
@@ -343,6 +348,7 @@ fn finish() {
         Mode::Setup => "setup",
         Mode::Boot => "boot",
         Mode::Polish => "polish",
+        Mode::Hover => "hover",
     };
     // Never leave a test Run entry behind.
     let _ = startup::delete_test_key(startup::TEST_KEY);
@@ -465,6 +471,7 @@ pub fn start() {
         Mode::Setup => setup(),
         Mode::Boot => boot(),
         Mode::Polish => polish(),
+        Mode::Hover => hover_details(),
     }
 }
 
@@ -2235,6 +2242,330 @@ fn polish() {
             finish();
         })
         .play();
+}
+
+// --- Details under the pointer -------------------------------------------
+
+/// Top-left corner of the chart and of the heatmap's first day, and the
+/// cards they are in (left, top, right, bottom); logical pixels.
+const CHART: (f32, f32) = (35.0, 371.0);
+const HEAT: (f32, f32) = (63.0, 183.0);
+const MODELS_CARD: (f32, f32, f32, f32) = (20.0, 326.0, 360.0, 642.0);
+const ACTIVITY_CARD: (f32, f32, f32, f32) = (20.0, 116.0, 360.0, 344.0);
+
+/// The details card drawn inside `area`, found by its background colour:
+/// left, top, right, bottom in logical pixels. `None`: no card.
+fn details(area: (f32, f32, f32, f32)) -> Option<(f32, f32, f32, f32)> {
+    motion::record::skip_next();
+    let ui = ui();
+    let scale = ui.window().scale_factor();
+    let dark = ui.global::<Theme>().get_dark();
+    let bg = if dark { [0x28, 0x28, 0x2C] } else { [0xFF, 0xFF, 0xFF] };
+    let buf = ui.window().take_snapshot().ok()?;
+    let w = buf.width() as usize;
+    let px = |v: f32| (v * scale).round() as usize;
+    let (x0, y0, x1, y1) = (px(area.0) + 2, px(area.1) + 2, px(area.2) - 2, px(area.3) - 2);
+    let hit = |x: usize, y: usize| {
+        let p = buf.as_slice()[y * w + x];
+        [p.r, p.g, p.b] == bg
+    };
+    // A card fills long stretches; single pixels of text do not count.
+    let cols: Vec<usize> =
+        (x0..x1).filter(|&x| (y0..y1).filter(|&y| hit(x, y)).count() > 20).collect();
+    let rows: Vec<usize> =
+        (y0..y1).filter(|&y| (x0..x1).filter(|&x| hit(x, y)).count() > 20).collect();
+    // The 1 px border belongs to the card.
+    let lo = |v: usize| v as f32 / scale - 1.0;
+    let hi = |v: usize| (v + 1) as f32 / scale + 1.0;
+    Some((lo(*cols.first()?), lo(*rows.first()?), hi(*cols.last()?), hi(*rows.last()?)))
+}
+
+/// The card in `area` is where it should be, and inside `area`.
+fn check_details(what: &str, area: (f32, f32, f32, f32), want: (f32, f32, f32, f32)) {
+    let Some(got) = details(area) else {
+        check(false, format!("{what}: no card"));
+        return;
+    };
+    let off = [got.0 - want.0, got.1 - want.1, got.2 - want.2, got.3 - want.3];
+    let worst = off.iter().fold(0.0f32, |m, d| m.max(d.abs()));
+    note(format!(
+        "{what}: card x {:.0}-{:.0}, y {:.0}-{:.0} (off by {worst:.1} px at most)",
+        got.0, got.2, got.1, got.3
+    ));
+    check(worst <= 1.6, format!("{what}: expected {want:?}, got {got:?}"));
+    check(
+        got.0 >= area.0 && got.1 >= area.1 && got.2 <= area.2 && got.3 <= area.3,
+        format!("{what}: card leaves its panel"),
+    );
+}
+
+fn check_no_details(what: &str) {
+    let area = if ui().get_tab() == Tab::Usage { MODELS_CARD } else { ACTIVITY_CARD };
+    let got = details(area);
+    note(format!("{what}: {}", if got.is_none() { "nothing shown" } else { "still shown" }));
+    check(got.is_none(), format!("{what}: {got:?}"));
+}
+
+/// Points at the chart, `x` (0-1) along the plot and `y` px down.
+fn point_chart(x: f32, y: f32) {
+    hover(ui().window(), (CHART.0 + 34.0 + 276.0 * x, CHART.1 + y));
+}
+
+/// Checks the card for the pointer `x` (0-1) along the plot.
+fn check_chart(what: &str, x: f32) {
+    let data = ui().get_chart();
+    let i = (x * (data.days.row_count() - 1) as f32).round() as usize;
+    let Some(day) = data.days.row_data(i) else {
+        check(false, "no such day");
+        return;
+    };
+    let lines = data.lines.row_count();
+    let values: Vec<String> = (0..lines)
+        .rev()
+        .filter_map(|l| Some(format!("{} {}", data.lines.row_data(l)?.name, day.points.row_data(l)?.value)))
+        .collect();
+    let right = day.x + 12.0 + 140.0 <= 310.0;
+    let left = CHART.0 + if right { day.x + 12.0 } else { day.x - 152.0 };
+    let top = CHART.1 - 2.0;
+    let what = format!(
+        "{what}: {} ({}), card on the {}",
+        day.date,
+        values.join(", "),
+        if right { "right" } else { "left" }
+    );
+    check_details(&what, MODELS_CARD, (left, top, left + 140.0, top + 34.0 + 19.0 * lines as f32));
+}
+
+fn point_day(week: usize, row: usize) {
+    let at = |o: f32, i: usize| o + i as f32 * 18.0 + 7.0;
+    hover(ui().window(), (at(HEAT.0, week), at(HEAT.1, row)));
+}
+
+fn check_day(what: &str, week: usize, row: usize) {
+    let Some(d) = ui().get_heat_cells().row_data(week * 7 + row) else {
+        check(false, "no such day");
+        return;
+    };
+    let idle = d.tokens.is_empty();
+    let (w, h) = if idle { (104.0, 50.0) } else { (128.0, 69.0) };
+    let left = (week as f32 * 18.0 + 7.0 - w / 2.0).clamp(-26.0, 282.0 - w) + HEAT.0;
+    let top = HEAT.1 + row as f32 * 18.0 + if row < 3 { 20.0 } else if idle { -52.0 } else { -72.0 };
+    let text = if idle {
+        "No activity".to_string()
+    } else {
+        format!("Tokens {}, Sessions {}", d.tokens, d.sessions)
+    };
+    let what = format!("{what}: {} ({text})", d.date);
+    check_details(&what, ACTIVITY_CARD, (left, top, left + w, top + h));
+}
+
+/// First day of the heatmap from `from` on that fits.
+fn find_day(from: usize, ok: impl Fn(&crate::HeatCellData) -> bool) -> (usize, usize) {
+    let cells = ui().get_heat_cells();
+    let i = (from..cells.row_count()).find(|&i| cells.row_data(i).is_some_and(|d| ok(&d)));
+    check(i.is_some(), "no such day in the heatmap");
+    let i = i.unwrap_or(0);
+    (i / 7, i % 7)
+}
+
+/// CPU time this process has used, ms.
+fn cpu_ms() -> f64 {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let mut t = [FILETIME::default(); 4];
+    let [a, b, kernel, user] = &mut t;
+    let read = unsafe { GetProcessTimes(GetCurrentProcess(), a, b, kernel, user) };
+    check(read.is_ok(), "no CPU time");
+    let ms = |f: &FILETIME| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64 / 1e4;
+    ms(kernel) + ms(user)
+}
+
+/// The next 10 s must use no CPU.
+fn idle_cpu(s: Script, what: &'static str) -> Script {
+    let start = Rc::new(Cell::new(0.0));
+    let from = start.clone();
+    s.then(1000, move || from.set(cpu_ms())).then(10_000, move || {
+        let used = cpu_ms() - start.get();
+        note(format!("{what}: {used:.1} ms CPU in 10 s = {:.2} %", used / 100.0));
+        // Windows counts in steps of 15.6 ms.
+        check(used < 16.0, format!("{what}: not idle"));
+        check(!motion::running(), format!("{what}: frame timer on"));
+    })
+}
+
+fn hover_details() {
+    // Nothing here may start an animation.
+    let quiet = |what: &'static str| {
+        let (gaps, animated) = motion::record::take();
+        note(format!("{what}: {animated} animations, {} frames", gaps.len()));
+        check(animated == 0 && gaps.is_empty(), format!("{what}: something animated"));
+        check(near(ui().global::<Clock>().get_chart(), 1.0), "charts replayed");
+    };
+    let mut s = Script::new().then(1500, || {
+        begin(40, "Chart: details of a day");
+        let _ = motion::record::take();
+        check_no_details("before");
+    });
+    for (name, x, y) in [
+        ("left edge", 0.0f32, 50.0f32),
+        ("peak", 10.0 / 63.0, 50.0),
+        ("middle, top edge", 0.40, 0.5),
+        ("last day that fits on the right", 28.0 / 63.0, 50.0),
+        ("first day on the left", 29.0 / 63.0, 50.0),
+        ("three quarters, bottom edge", 0.75, 95.5),
+        ("right edge", 0.999, 50.0),
+    ] {
+        s = s.then(60, move || point_chart(x, y)).then(60, move || {
+            check_chart(name, x);
+            snap(&format!("40-chart-{}", name.replace([' ', ','], "-")), ui().window());
+        });
+    }
+    s = s
+        .then(60, || hover(ui().window(), EMPTY))
+        .then(60, || {
+            check_no_details("pointer on another card");
+            point_chart(0.5, 50.0);
+        })
+        .then(60, || {
+            check(details(MODELS_CARD).is_some(), "card not back");
+            leave(ui().window());
+        })
+        .then(60, move || {
+            check_no_details("pointer out of the window");
+            quiet("all moves");
+        })
+        // 41. Focus, dark, three models with values.
+        .then(60, || {
+            begin(41, "Chart: focus, dark, many models");
+            app::with_app(|a| a.set_focus(Some(0)));
+        })
+        .then(1200, || point_chart(10.0 / 63.0, 50.0))
+        .then(60, || {
+            check_chart("focused", 10.0 / 63.0);
+            snap("41-chart-focus", ui().window());
+            app::with_app(|a| a.set_focus(None));
+            ui().global::<Theme>().invoke_toggle();
+        })
+        .then(1200, || {
+            check_chart("dark", 10.0 / 63.0);
+            snap("41-chart-dark", ui().window());
+            ui().global::<Theme>().invoke_toggle();
+            if let Some(d) = crate::demo::parse("many") {
+                app::with_app(|a| a.set_store(d.store));
+            }
+        })
+        .then(1200, || point_chart(49.0 / 63.0, 50.0))
+        .then(60, || {
+            check_chart("three models", 49.0 / 63.0);
+            snap("41-chart-many", ui().window());
+            begin(42, "Idle with the details shown, and after");
+            let _ = motion::record::take();
+        });
+    s = idle_cpu(s, "pointer still on the chart");
+    s = s.then(0, || {
+        check(details(MODELS_CARD).is_some(), "card gone while the pointer is still");
+        leave(ui().window());
+    });
+    s = idle_cpu(s, "pointer gone")
+        // 43. Heatmap, with a day known only from stats-cache.
+        .then(0, || {
+            begin(43, "Heatmap: details of a day");
+            if let Some(d) = crate::demo::parse("main") {
+                let mut store = d.store;
+                let old = (Local::now() - chrono::Duration::days(80)).date_naive();
+                store.import_missing(claude_usage::collector::stats_cache::parse(
+                    &serde_json::json!({"dailyModelTokens":
+                        [{"date": old.to_string(), "tokensByModel": {"claude-opus-5-5": 310_000_000}}]}),
+                ));
+                app::with_app(|a| a.set_store(store));
+            }
+            click(ui().window(), STATS_TAB);
+        })
+        .then(1300, || {
+            let _ = motion::record::take();
+            check_no_details("before");
+        });
+    type Pick = fn() -> (usize, usize);
+    let days: [(&'static str, Pick); 8] = [
+        ("top left corner", || (0, 0)),
+        ("bottom left corner", || (0, 6)),
+        ("top right corner", || (14, 0)),
+        ("bottom, last full week", || (13, 6)),
+        ("fourth row, card above", || (8, 3)),
+        ("third row, card below", || (11, 2)),
+        ("no activity", || (3, 4)),
+        ("known from stats-cache only", || find_day(0, |d| d.sessions == "–" && !d.tokens.is_empty())),
+    ];
+    for (name, pick) in days {
+        s = s
+            .then(60, move || {
+                let (week, row) = pick();
+                point_day(week, row);
+            })
+            .then(60, move || {
+                let (week, row) = pick();
+                check_day(name, week, row);
+                snap(&format!("43-day-{}", name.replace([' ', ','], "-")), ui().window());
+            });
+    }
+    s = s
+        .then(60, || {
+            let (week, row) = find_day(0, |d| d.level < 0);
+            point_day(week, row);
+        })
+        .then(60, || {
+            check_no_details("a day to come");
+            snap("43-day-to-come", ui().window());
+            point_day(11, 2);
+        })
+        .then(60, || {
+            check(details(ACTIVITY_CARD).is_some(), "card not back");
+            leave(ui().window());
+        })
+        .then(60, move || {
+            check_no_details("pointer out of the window");
+            quiet("all moves");
+            ui().global::<Theme>().invoke_toggle();
+            point_day(11, 2);
+        })
+        .then(600, || {
+            check_day("dark", 11, 2);
+            snap("43-day-dark", ui().window());
+            ui().global::<Theme>().invoke_toggle();
+        })
+        .then(600, || begin(44, "Idle on the heatmap"));
+    s = idle_cpu(s, "pointer still on a day");
+    s.then(0, || {
+        // 45. A double-click on a chart still collapses, and the
+        // card is gone when the window opens again.
+        begin(45, "Collapse from a chart");
+        double_click(ui().window(), (HEAT.0 + 100.0, HEAT.1 + 60.0));
+    })
+    .then(60, || snap("45-collapsing", ui().window()))
+    .then(900, || {
+        check(pill::folded(), "heatmap: not collapsed");
+        pill::expand(&ui());
+    })
+    .then(1600, || {
+        check_no_details("opened again");
+        click(ui().window(), USAGE_TAB);
+    })
+    .then(1200, || double_click(ui().window(), (CHART.0 + 150.0, CHART.1 + 50.0)))
+    .then(900, || {
+        check(pill::folded(), "chart: not collapsed");
+        pill::expand(&ui());
+    })
+    .then(1600, || {
+        check_no_details("opened again");
+        point_chart(0.3, 40.0);
+    })
+    .then(60, || {
+        check_chart("pointed at again", 0.3);
+        leave(ui().window());
+        check_real_untouched();
+        finish();
+    })
+    .play();
 }
 
 /// Tells the widget's own hidden window that the screens changed.

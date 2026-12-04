@@ -6,7 +6,7 @@
 use crate::collector::limits::{Limits, Window};
 use crate::colors::{Palette, ThemeColor};
 use crate::format;
-use crate::store::{DayPoint, ModelRow, Snapshot, Tokens, HEATMAP_DAYS, HEATMAP_WEEKS};
+use crate::store::{DayPoint, DayTotal, ModelRow, Snapshot, Tokens, HEATMAP_DAYS, HEATMAP_WEEKS};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 
 /// Colour level of a ring or bar.
@@ -301,6 +301,17 @@ pub struct Tick {
     pub x: f32,
 }
 
+/// One day of the chart, shown while the pointer is near it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartDay {
+    /// `Sun, Oct 11`.
+    pub date: String,
+    /// Where the day is, chart pixels.
+    pub x: f32,
+    /// Height (chart pixels) and tokens (`884M`) per line, as `Chart::lines`.
+    pub points: Vec<(f32, String)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Chart {
     /// Drawn in order: the biggest model last, on top.
@@ -313,6 +324,8 @@ pub struct Chart {
     pub y_max: String,
     pub y_mid: String,
     pub ticks: Vec<Tick>,
+    /// Every day of the range, oldest first.
+    pub days: Vec<ChartDay>,
 }
 
 /// Line chart of tokens per day. `focus` is an index into the
@@ -394,6 +407,19 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>) -> Ch
         });
     }
 
+    let days = daily
+        .iter()
+        .enumerate()
+        .map(|(i, d)| ChartDay {
+            date: format::day_date(d.date),
+            x: x(i),
+            points: shown
+                .iter()
+                .map(|&m| (y(value(d, m)), format::short(value(d, m))))
+                .collect(),
+        })
+        .collect();
+
     Chart {
         lines,
         area,
@@ -401,14 +427,15 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>) -> Ch
         y_max: if max == 0 {
             String::new()
         } else {
-            format::compact(max)
+            format::short(max)
         },
         y_mid: if max == 0 {
             String::new()
         } else {
-            format::compact(max / 2)
+            format::short(max / 2)
         },
         ticks,
+        days,
     }
 }
 
@@ -450,6 +477,61 @@ pub fn heatmap(levels: &[u8; HEATMAP_DAYS], start: NaiveDate, today: NaiveDate) 
         })
         .collect();
     HeatmapView { cells, months }
+}
+
+/// Card over a heatmap day while the pointer is on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DayTip {
+    /// `Wed, Oct 21`.
+    pub date: String,
+    /// `221M`; empty for a day without activity.
+    pub tokens: String,
+    /// `7`, or `–` when only the day's tokens are known (stats-cache).
+    pub sessions: String,
+}
+
+pub fn day_tip(date: NaiveDate, day: DayTotal) -> DayTip {
+    let idle = day == DayTotal::default();
+    DayTip {
+        date: format::day_date(date),
+        tokens: if idle {
+            String::new()
+        } else {
+            format::short(day.tokens)
+        },
+        sessions: if day.sessions == 0 {
+            NONE.into()
+        } else {
+            day.sessions.to_string()
+        },
+    }
+}
+
+/// Ring of a limit that is not connected: 32 separate dashes, each 3.75° of
+/// a 100 px circle, 8 px thick with flat ends, centred every 11.25° from the
+/// top. SVG path commands for a filled shape in the ring's 112 px box.
+pub fn dashed_ring() -> String {
+    const DASHES: u32 = 32;
+    const STEP: f64 = 360.0 / DASHES as f64;
+    const ARC: f64 = STEP / 3.0;
+    let point = |deg: f64, r: f64| {
+        let a = deg.to_radians();
+        format!("{:.4} {:.4}", 56.0 + r * a.cos(), 56.0 + r * a.sin())
+    };
+    (0..DASHES)
+        .map(|i| {
+            let mid = -90.0 + f64::from(i) * STEP;
+            let (a, b) = (mid - ARC / 2.0, mid + ARC / 2.0);
+            format!(
+                "M{} L{} A54 54 0 0 1 {} L{} A46 46 0 0 0 {} Z ",
+                point(a, 46.0),
+                point(a, 54.0),
+                point(b, 54.0),
+                point(b, 46.0),
+                point(a, 46.0),
+            )
+        })
+        .collect()
 }
 
 /// The Stats overview as text.
@@ -787,8 +869,18 @@ mod tests {
         let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
         assert_eq!(labels, ["Oct 1", "Oct 3", "Oct 5", "Oct 7"]);
 
+        // Hovering a day: the values in the order of the lines.
+        assert_eq!(c.days.len(), 8);
+        assert_eq!((c.days[0].date.as_str(), c.days[0].x), ("Thu, Oct 1", 34.0));
+        assert_eq!(c.days[7].x, 310.0);
+        assert_eq!(
+            c.days[1].points,
+            [(90.0 - 84.0 * 0.05, "20".to_string()), (6.0, "400".to_string())]
+        );
+
         // Focus on the small model: the y axis fits it.
         let c = chart(&daily, 2, Some(1));
+        assert_eq!(c.days[2].points, [(6.0, "40".to_string())]);
         assert_eq!(c.lines.len(), 1);
         assert_eq!((c.lines[0].model, c.area_model), (1, 1));
         assert_eq!(c.y_max, "40");
@@ -823,6 +915,31 @@ mod tests {
             model_detail(&Tokens::default()),
             "In 0 · Out 0 · Cache 0 / 0"
         );
+    }
+
+    #[test]
+    fn day_tips() {
+        let date = NaiveDate::from_ymd_opt(2026, 10, 21).unwrap();
+        let tip = |tokens, sessions| {
+            let t = day_tip(date, DayTotal { tokens, sessions });
+            (t.date, t.tokens, t.sessions)
+        };
+        let want = |t: &str, s: &str| ("Wed, Oct 21".to_string(), t.to_string(), s.to_string());
+        assert_eq!(tip(221_000_000, 7), want("221M", "7"));
+        // Lines without tokens: still an active day.
+        assert_eq!(tip(0, 2), want("0", "2"));
+        // Imported from stats-cache: the sessions are not known.
+        assert_eq!(tip(1_200_000_000, 0), want("1.2B", "–"));
+        assert_eq!(tip(0, 0).1, "");
+    }
+
+    #[test]
+    fn dashes_divide_the_ring() {
+        let ring = dashed_ring();
+        let dashes: Vec<&str> = ring.split('Z').filter(|s| !s.trim().is_empty()).collect();
+        assert_eq!(dashes.len(), 32);
+        // First dash: from -91.875° to -88.125°, on the inner edge.
+        assert!(dashes[0].starts_with("M54.4949 10.0246 L54.2332 2.0289 A54 54 0 0 1 57.7668 2.0289"));
     }
 
     #[test]

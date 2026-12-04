@@ -242,6 +242,12 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         }
     });
     let weak = ui.as_weak();
+    ui.global::<Hover>().on_double_clicked(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.invoke_collapse();
+        }
+    });
+    let weak = ui.as_weak();
     ui.on_content_resized(move || {
         if let Some(ui) = weak.upgrade() {
             place::fit_main(&ui);

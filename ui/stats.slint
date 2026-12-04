@@ -4,6 +4,7 @@
 
 import { Theme, Anim } from "theme.slint";
 import { RangeButton } from "models.slint";
+import { HoverArea, HoverCard, HoverText } from "hover.slint";
 
 export struct StatsData {
     // "Opus 5.5", or "–" without usage.
@@ -31,6 +32,17 @@ export struct MonthData {
     week: int,
 }
 
+export struct HeatCellData {
+    // 0–4, -1 for days after today.
+    level: int,
+    // "Wed, Oct 21".
+    date: string,
+    // "221M"; empty without activity.
+    tokens: string,
+    // "7", or "–" if not known.
+    sessions: string,
+}
+
 // Grid geometry.
 global Heat {
     out property <length> cell: 14px;
@@ -48,11 +60,56 @@ component Label inherits Text {
     height: 14px;
 }
 
+component TipRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+
+    spacing: 12px;
+    padding-bottom: 2px;
+
+    HoverText {
+        text: root.label;
+        horizontal-stretch: 1;
+    }
+
+    HoverText {
+        text: root.value;
+        strong: true;
+    }
+}
+
+// Card of one day, as wide as its text needs.
+component DayTip inherits HoverCard {
+    in property <HeatCellData> day;
+    out property <bool> idle: root.day.tokens == "";
+
+    width: max(root.idle ? 104px : 128px, list.preferred-width);
+    height: root.idle ? 50px : 69px;
+
+    list := VerticalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        padding-top: 8px;
+        alignment: start;
+
+        HoverText {
+            text: root.day.date;
+            strong: true;
+        }
+
+        Rectangle { height: root.idle ? 2px : 3px; }
+
+        if root.idle: HoverText { text: "No activity"; }
+        if !root.idle: TipRow { label: "Tokens"; value: root.day.tokens; }
+        if !root.idle: TipRow { label: "Sessions"; value: root.day.sessions; }
+    }
+}
+
 // 15 weeks × 7 days. Columns appear left to right (as the design:
 // each cell fades in and grows from 60 %, a column a little after the one on
-// its left). Cells: level 0–4, -1 for days after today.
+// its left).
 component Heatmap inherits Rectangle {
-    in property <[int]> cells;
+    in property <[HeatCellData]> cells;
     in property <[MonthData]> months;
 
     width: 310px;
@@ -70,7 +127,7 @@ component Heatmap inherits Rectangle {
         text: day.label;
     }
 
-    for level[i] in root.cells: Rectangle {
+    for cell[i] in root.cells: Rectangle {
         // 0 → 1 as this cell's column comes in.
         property <float> grow: clamp(Anim.e * 1.6 - floor(i / 7) / 15 * 0.6, 0, 1);
         width: Heat.cell * (0.6 + 0.4 * self.grow);
@@ -78,8 +135,8 @@ component Heatmap inherits Rectangle {
         x: Heat.grid-x + floor(i / 7) * Heat.pitch + (Heat.cell - self.width) / 2;
         y: Heat.grid-y + mod(i, 7) * Heat.pitch + (Heat.cell - self.height) / 2;
         border-radius: 3px * (0.6 + 0.4 * self.grow);
-        visible: level >= 0 && self.grow > 0;
-        background: Theme.heat(level).with-alpha(self.grow);
+        visible: cell.level >= 0 && self.grow > 0;
+        background: Theme.heat(cell.level).with-alpha(self.grow);
     }
 
     // Legend.
@@ -103,6 +160,40 @@ component Heatmap inherits Rectangle {
         y: 152px;
         text: "More";
     }
+
+    // The day under the pointer; the gaps belong to the nearest day.
+    property <int> week;
+    property <int> weekday;
+    property <HeatCellData> pointed: root.cells[root.week * 7 + root.weekday];
+    property <bool> tip-on: area.on && root.cells.length > 0 && root.pointed.level >= 0;
+
+    area := HoverArea {
+        x: Heat.grid-x;
+        y: Heat.grid-y;
+        width: 15 * Heat.pitch - 4px;
+        height: 7 * Heat.pitch - 4px;
+        pointed => {
+            root.week = clamp(floor((self.mouse-x + 2px) / Heat.pitch), 0, 14);
+            root.weekday = clamp(floor((self.mouse-y + 2px) / Heat.pitch), 0, 6);
+        }
+    }
+
+    if root.tip-on: Rectangle {
+        x: Heat.grid-x + root.week * Heat.pitch - 2.5px;
+        y: Heat.grid-y + root.weekday * Heat.pitch - 2.5px;
+        width: Heat.cell + 5px;
+        height: Heat.cell + 5px;
+        border-radius: 5.5px;
+        border-width: 1.5px;
+        border-color: Theme.text;
+    }
+
+    // Above the day; below it in the top three rows.
+    if root.tip-on: DayTip {
+        x: clamp(Heat.grid-x + root.week * Heat.pitch + 7px - self.width / 2, 2px, 310px - self.width);
+        y: Heat.grid-y + root.weekday * Heat.pitch + (root.weekday < 3 ? 20px : self.idle ? -52px : -72px);
+        day: root.pointed;
+    }
 }
 
 component Card inherits Rectangle {
@@ -113,7 +204,7 @@ component Card inherits Rectangle {
 }
 
 component ActivityCard inherits Card {
-    in property <[int]> cells;
+    in property <[HeatCellData]> cells;
     in property <[MonthData]> months;
     in property <string> range-label;
     callback cycle-range();
@@ -285,7 +376,7 @@ component OverviewCard inherits Card {
 
 export component StatsTab inherits VerticalLayout {
     in property <StatsData> stats;
-    in property <[int]> heat-cells;
+    in property <[HeatCellData]> heat-cells;
     in property <[MonthData]> heat-months;
     in property <string> range-label;
     callback cycle-range();

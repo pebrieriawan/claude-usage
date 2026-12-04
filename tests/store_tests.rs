@@ -498,6 +498,10 @@ fn stats_cache_fills_only_missing_days() {
     let at = |d: NaiveDate| s.heatmap[(d - s.heatmap_start).num_days() as usize];
     assert_eq!(at(date(2026, 11, 20)), 4); // 5100 / 6730 = 76%
     assert_eq!(at(date(2026, 11, 21)), 1);
+    // The card over a heatmap day uses the same data.
+    let day = |d: NaiveDate| s.heatmap_days[(d - s.heatmap_start).num_days() as usize];
+    assert_eq!((day(date(2026, 11, 20)).tokens, day(date(2026, 11, 20)).sessions), (5100, 0));
+    assert_eq!((day(date(2026, 11, 28)).tokens, day(date(2026, 11, 22)).tokens), (6730, 0));
 
     // Saved to cache.json and loaded again: kept, and not imported twice.
     let dir = tempfile::tempdir().unwrap();

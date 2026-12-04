@@ -1,0 +1,48 @@
+// Details under the pointer: the models' chart and the Activity heatmap
+// (tests/look/chart-hover.png). No animation and no timer:
+// a still pointer draws nothing.
+
+import { Theme } from "theme.slint";
+
+export global Hover {
+    // Rust sets this when the window collapses or opens again; the next move
+    // of the pointer clears it. A hidden window may never hear that the
+    // pointer left.
+    in-out property <bool> off;
+    // A double-click on a chart collapses the window, as on any other
+    // part without its own click.
+    callback double-clicked();
+}
+
+export component HoverArea inherits TouchArea {
+    out property <bool> on: self.has-hover && !Hover.off;
+    callback pointed();
+
+    pointer-event(event) => {
+        if (event.kind == PointerEventKind.move) {
+            Hover.off = false;
+            root.pointed();
+        }
+    }
+    double-clicked => { Hover.double-clicked(); }
+}
+
+export component HoverCard inherits Rectangle {
+    border-radius: 9px;
+    background: Theme.menu-bg;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 32px;
+    drop-shadow-offset-y: 12px;
+    drop-shadow-color: Theme.menu-shadow;
+}
+
+export component HoverText inherits Text {
+    in property <bool> strong;
+
+    height: 16px;
+    font-size: 11.5px;
+    font-weight: root.strong ? 600 : 400;
+    color: root.strong ? Theme.text : Theme.text-secondary;
+    vertical-alignment: center;
+}
