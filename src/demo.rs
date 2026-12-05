@@ -4,7 +4,7 @@
 //!
 //! Scenarios: `main` (weekly 98 %), `normal` (no warning), `near` (weekly
 //! 82 %), `session` (session 92 %), `both` (both near the limit), `many`
-//! (7 models, top 3 shown), `focus` (7 models, Sonnet 5 focused),
+//! (7 models, top 3 shown), `one` and `two` (that many models), `focus` (7 models, Sonnet 5 focused),
 //! `waiting` (no limit data yet). `stats` opens on the Stats tab, `hidden`
 //! hides Models, `menu` opens the ⋮ menu, `pill` starts collapsed, `setup`
 //! opens on the Connect screen (its Connect writes nothing), `off` shows the
@@ -99,11 +99,12 @@ pub fn parse(arg: &str) -> Option<Demo> {
         "both" => (92.0, 98.0, false, None),
         "many" => (10.0, 45.0, true, None),
         "focus" => (10.0, 45.0, true, Some(1)),
+        "one" | "two" => (10.0, 45.0, false, None),
         "waiting" => (0.0, 0.0, false, None),
         _ => return None,
     };
 
-    let models: Vec<(&str, Vec<f64>)> = if many {
+    let mut models: Vec<(&str, Vec<f64>)> = if many {
         vec![
             ("claude-opus-5-5", scaled(1.0, 1, false)),
             ("claude-sonnet-5", scaled(0.31, 2, false)),
@@ -126,6 +127,12 @@ pub fn parse(arg: &str) -> Option<Demo> {
             ),
         ]
     };
+
+    models.truncate(match scenario {
+        "one" => 1,
+        "two" => 2,
+        _ => models.len(),
+    });
 
     // The 63 days end yesterday, as in the design (Dec 2, opened Dec 3).
     let now = Local::now();

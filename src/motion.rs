@@ -24,8 +24,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const FRAME: Duration = Duration::from_micros(16_667);
 
 /// Channels of `Clock` (global `Channel` in ui/theme.slint).
-pub const CHANNELS: usize = 10;
+pub const CHANNELS: usize = 11;
 pub const MENU_FADE: i32 = 5;
+pub const PANEL_GROW: i32 = 10;
 
 /// Easing curves (global `Curve` in ui/theme.slint).
 /// 0 (and any number not listed) is CSS `ease`.
@@ -338,6 +339,7 @@ macro_rules! wire {
                         7 => c.set_pill_fade(v),
                         8 => c.set_chart(v),
                         9 => c.set_chart_t(v),
+                        10 => c.set_panel_grow(v),
                         _ => {}
                     }
                     Some(())
@@ -359,6 +361,7 @@ macro_rules! wire {
                         7 => c.get_pill_fade(),
                         8 => c.get_chart(),
                         9 => c.get_chart_t(),
+                        10 => c.get_panel_grow(),
                         _ => 0.0,
                     })
                 }

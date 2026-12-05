@@ -2,7 +2,7 @@
 // The empty part of the header drags the window.
 
 import { Hover } from "hover.slint";
-import { Theme, Clock, Tween } from "theme.slint";
+import { Theme, Clock, Tween, Metrics } from "theme.slint";
 
 // Sun (dark theme) or moon (light theme), 16 px. Drawn as paths rather than
 // an SVG image, so the new icon can spin in (from -90° and 40 %, 420 ms):
@@ -131,14 +131,14 @@ export component Header inherits Rectangle {
             alignment: center;
             Image {
                 source: @image-url("../assets/logo.svg");
-                width: 24px;
-                height: 24px;
+                width: Metrics.compact ? 20px : 24px;
+                height: self.width;
             }
         }
 
         Text {
             text: "Claude Usage";
-            font-size: 16px;
+            font-size: Metrics.compact ? 15px : 16px;
             font-weight: 600;
             color: Theme.text;
             vertical-alignment: center;

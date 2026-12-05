@@ -17,6 +17,7 @@ use claude_usage::collector::limits::{self, Limits};
 use claude_usage::collector::{jsonl::JsonlReader, stats_cache};
 use claude_usage::colors::{Palette, ThemeColor};
 use claude_usage::notice::{self, Facts, Kind, Pace, Tone};
+use claude_usage::settings::WidgetSize;
 use claude_usage::store::{Range, UsageStore};
 use claude_usage::view::{self, Level, ResetTracker, Resets};
 use claude_usage::watcher::Change;
@@ -42,7 +43,7 @@ fn notice_icon(k: Kind) -> NoticeIcon {
         Kind::FastSession | Kind::FastWeek => NoticeIcon::Zap,
         Kind::JustReset => NoticeIcon::Check,
         Kind::LateNight => NoticeIcon::Moon,
-        Kind::LotsLeft => NoticeIcon::Gift,
+        Kind::LotsLeft => NoticeIcon::Hourglass,
         Kind::Tip => NoticeIcon::Bulb,
     }
 }
@@ -332,6 +333,15 @@ impl App {
         self.refresh(true);
     }
 
+    /// Another widget size or view: the chart and the banner's text differ.
+    pub fn relayout(&mut self) {
+        if self.store.is_some() {
+            self.refresh(false);
+        } else {
+            self.show_limits();
+        }
+    }
+
     /// Focuses one model of the top 3 (`None`: all).
     pub fn set_focus(&mut self, focus: Option<usize>) {
         self.focus = focus;
@@ -352,7 +362,9 @@ impl App {
         }
 
         let rows = view::model_rows(&snapshot.models, &self.palette);
-        let chart = view::chart(&snapshot.daily, snapshot.models.len(), self.focus);
+        let models = snapshot.models.len();
+        let size = view::chart_size(crate::prefs::get().size, ui.get_bar_view(), models);
+        let chart = view::chart(&snapshot.daily, models, self.focus, size);
         let color_of = |m: usize| {
             rows.get(m).map(|r| r.color).unwrap_or(ThemeColor {
                 light: [0; 3],
@@ -374,6 +386,8 @@ impl App {
         ));
         let area = color_of(chart.area_model);
         ui.set_chart(ChartData {
+            width: size.0,
+            height: size.1,
             lines: model(
                 chart
                     .lines
@@ -535,7 +549,7 @@ impl App {
                 || (seen && settings.late_night != tonight && notice::is_late_night(self.last_event, now)),
             tip: settings.setup_done && settings.pill.is_none(),
         };
-        let Some(n) = notice::choose(&facts, settings.playful) else {
+        let Some(n) = notice::choose(&facts, settings.playful, settings.size == WidgetSize::Compact) else {
             self.notice = None;
             ui.set_alert_level(0);
             return;

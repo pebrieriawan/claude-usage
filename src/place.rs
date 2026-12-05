@@ -19,12 +19,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// left, top, right, bottom.
 pub type Area = (i32, i32, i32, i32);
 
-/// Main window width in logical pixels (ui/app.slint).
-pub const MAIN_WIDTH: f32 = 380.0;
-
 thread_local! {
     /// Windows is moving one of the windows with the mouse.
     static DRAGGING: Cell<bool> = const { Cell::new(false) };
+    /// Where the panel was before it moved up for its menu, and where to.
+    static BEFORE_MENU: Cell<Option<((i32, i32), (i32, i32))>> = const { Cell::new(None) };
     /// The hidden window of `watch_screens`.
     static SCREENS: Cell<Option<HWND>> = const { Cell::new(None) };
 }
@@ -52,7 +51,7 @@ fn fit_on_screen(pos: (i32, i32), size: (i32, i32)) -> (i32, i32) {
 /// content (known before the window is shown).
 pub fn main_size(ui: &AppWindow, scale: f32) -> (i32, i32) {
     (
-        (MAIN_WIDTH * scale).round() as i32,
+        (ui.get_content_width() * scale).round() as i32,
         (ui.get_content_height() * scale).round() as i32,
     )
 }
@@ -92,10 +91,26 @@ pub fn fit_main(ui: &AppWindow) {
     }
     scale::apply(ui);
     let p = win.position();
-    let (x, y) = fit_on_screen((p.x, p.y), main_size(ui, win.scale_factor()));
-    if (x, y) != (p.x, p.y) {
-        win.set_position(PhysicalPosition::new(x, y));
+    let mut at = (p.x, p.y);
+    if !ui.get_menu_grown() {
+        // The panel is no longer longer than its content: back to its place.
+        if let Some((before, _)) = BEFORE_MENU.with(|b| b.take()).filter(|b| b.1 == at) {
+            at = before;
+        }
     }
+    let to = fit_on_screen(at, main_size(ui, win.scale_factor()));
+    if ui.get_menu_grown() && to != at {
+        let before = BEFORE_MENU.with(|b| b.get()).map_or(at, |b| b.0);
+        BEFORE_MENU.with(|b| b.set(Some((before, to))));
+    }
+    if to != (p.x, p.y) {
+        win.set_position(PhysicalPosition::new(to.0, to.1));
+    }
+}
+
+/// The panel was put somewhere else: that is its place now.
+pub fn forget_menu() {
+    BEFORE_MENU.with(|b| b.set(None));
 }
 
 /// The pill's top-right corner, moved so the pill (`size`) is inside its
@@ -134,6 +149,7 @@ pub fn after_drag(save: fn()) {
             return;
         }
         DRAGGING.with(|d| d.set(false));
+        forget_menu();
         fit_shown();
         save();
         keep.stop();

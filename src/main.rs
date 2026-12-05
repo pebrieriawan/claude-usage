@@ -24,7 +24,7 @@ mod window;
 use claude_usage::cache;
 use claude_usage::collector::{jsonl::JsonlReader, limits, stats_cache};
 use claude_usage::format;
-use claude_usage::settings::{LimitView, Position, TabChoice, ThemeMode};
+use claude_usage::settings::{LimitView, Position, TabChoice, ThemeMode, WidgetSize};
 use claude_usage::store::{Range, UsageStore};
 use claude_usage::watcher;
 use slint::ComponentHandle;
@@ -140,7 +140,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     ui.set_launch_at_startup(settings.launch_at_startup);
     ui.set_locked(settings.locked);
     ui.set_playful(settings.playful);
-    ui.set_size_label(settings.size.label().into());
+    show_size(&ui, settings.size);
     scale::watch(&ui);
     // Keep the Run entry's path current, in case the exe was moved.
     // Not before the setup is done: Connect or Skip decides.
@@ -237,9 +237,9 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         prefs::update(|s| s.tab = tab);
     });
     let weak = ui.as_weak();
-    ui.on_next_size(move |y| {
+    ui.on_next_size(move || {
         if let Some(ui) = weak.upgrade() {
-            next_size(&ui, y);
+            next_size(&ui);
         }
     });
     let weak = ui.as_weak();
@@ -318,20 +318,29 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     ui.hide()
 }
 
+pub(crate) fn show_size(ui: &AppWindow, size: WidgetSize) {
+    ui.set_size_label(size.label().into());
+    ui.global::<Metrics>().set_choice(size.index());
+}
+
 /// "Widget size": the next one, with the menu still open. The panel grows or
-/// shrinks from its right edge, and the row that was clicked (its middle at
-/// `y`) stays under the pointer.
-fn next_size(ui: &AppWindow, y: f32) {
+/// shrinks from its right edge, and the row that was clicked stays under the
+/// pointer.
+fn next_size(ui: &AppWindow) {
+    let win = ui.window();
+    let (at, width) = (win.position(), win.size().width as i32);
+    let row = ui.get_size_row() * win.scale_factor();
     let size = prefs::get().size.next();
     prefs::update(|s| s.size = size);
-    ui.set_size_label(size.label().into());
-    let win = ui.window();
-    let (at, width, old) = (win.position(), win.size().width as i32, win.scale_factor());
+    show_size(ui, size);
+    app::with_app(app::App::relayout);
+    place::forget_menu();
     scale::apply(ui);
     let new = win.scale_factor();
     let x = at.x + width - place::main_size(ui, new).0;
-    let y = at.y + (y * (old - new)).round() as i32;
+    let y = at.y + (row - ui.get_size_row() * new).round() as i32;
     win.set_position(place::main_start(ui, x, y));
+    ui.invoke_replay();
 }
 
 /// Runs a ⋮ menu item. The menu has closed already, unless the
@@ -339,11 +348,15 @@ fn next_size(ui: &AppWindow, y: f32) {
 fn menu_action(ui: &AppWindow, action: MenuAction) {
     match action {
         MenuAction::OpenBrowser => {
-            let _ = open::that_detached(USAGE_URL);
+            // A self-test only looks at the menu.
+            if !selftest_active() {
+                let _ = open::that_detached(USAGE_URL);
+            }
         }
         MenuAction::ToggleView => {
             let bar = !ui.get_bar_view();
             ui.set_bar_view(bar);
+            app::with_app(app::App::relayout);
             ui.invoke_replay();
             prefs::update(|s| s.view = if bar { LimitView::Bar } else { LimitView::Ring });
         }
@@ -436,7 +449,7 @@ pub(crate) fn selftest_active() -> bool {
 }
 
 /// Sets the theme without the fade (start, demo).
-fn set_dark(ui: &AppWindow, dark: bool) {
+pub(crate) fn set_dark(ui: &AppWindow, dark: bool) {
     ui.global::<Theme>().set_dark(dark);
     ui.global::<Clock>().set_theme(if dark { 1.0 } else { 0.0 });
 }

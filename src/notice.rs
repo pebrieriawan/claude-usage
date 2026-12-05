@@ -96,8 +96,45 @@ fn used(w: Option<Window>, now: DateTime<Local>) -> u32 {
     w.filter(|w| !w.is_expired(now)).map_or(0, |w| format::percent(w.used_pct))
 }
 
-/// The banner to show now, if any.
-pub fn choose(f: &Facts, playful: bool) -> Option<Notice> {
+const WEEK: Duration = Duration::days(7);
+
+/// When the session runs out, if that is worth a warning: soon, and before
+/// its reset. `runs_out`: at its current pace (`Pace`).
+pub fn fast_session(w: Option<Window>, runs_out: Option<Duration>, now: DateTime<Local>) -> Option<Duration> {
+    let resets_at = w.filter(|w| !w.is_expired(now))?.resets_at;
+    runs_out.filter(|t| used(w, now) >= 30 && *t <= Duration::minutes(60) && now + *t < resets_at)
+}
+
+/// Much more of the week's limit is used than of the week is over.
+pub fn fast_week(w: Option<Window>, now: DateTime<Local>) -> bool {
+    let Some(left) = w.filter(|w| !w.is_expired(now)).map(|w| w.resets_at - now) else {
+        return false;
+    };
+    let passed = 100.0 * (1.0 - left.num_seconds() as f64 / WEEK.num_seconds() as f64);
+    let week = used(w, now);
+    week >= 40 && week as f64 - passed >= 25.0
+}
+
+/// "1 day", "5 more hours".
+fn count(n: i64, unit: &str) -> String {
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
+/// Time left as "9h" and "9 more hours", below an hour as "45m" and "45 more
+/// minutes".
+fn hours(left: Duration) -> (String, String) {
+    let mins = ((left.num_seconds() + 59) / 60).max(1);
+    if mins < 60 {
+        (format!("{mins}m"), count(mins, "more minute"))
+    } else {
+        (format!("{}h", mins / 60), count(mins / 60, "more hour"))
+    }
+}
+
+/// The banner to show now, if any. `short`: for the Compact widget, which has
+/// room for about 34 characters. Both have
+/// the same lines in the same order.
+pub fn choose(f: &Facts, playful: bool, short: bool) -> Option<Notice> {
     let now = f.now;
     let (five, seven) = f.limits.map_or((None, None), |l| (l.five_hour, l.seven_day));
     let (session, week) = (used(five, now), used(seven, now));
@@ -112,7 +149,8 @@ pub fn choose(f: &Facts, playful: bool) -> Option<Notice> {
             ("Session", left(five))
         };
         let secs = (wait.num_milliseconds() + 999) / 1000;
-        let text = format!("{name} limit reached · resets in {}", format::countdown(secs));
+        let what = if short { "hit" } else { "reached" };
+        let text = format!("{name} limit {what}, resets in {}", format::countdown(secs));
         return notice(Kind::LimitReached, vec![], text);
     }
 
@@ -122,58 +160,131 @@ pub fn choose(f: &Facts, playful: bool) -> Option<Notice> {
     let rest = 100 - top;
     // 2.
     if top >= 90 {
-        let text = if both {
-            "Session & weekly limits almost reached".into()
-        } else {
-            format!("{name} limit almost reached · {rest}% left")
+        let text = match (both, short) {
+            (true, false) => "Session & weekly limits almost reached".into(),
+            (true, true) => "Both limits almost reached".into(),
+            (false, false) => format!("{name} limit almost reached, {rest}% left"),
+            (false, true) => format!("{name} limit almost hit, {rest}% left"),
         };
         return notice(Kind::AlmostReached, vec![], text);
     }
     // 3.
-    if let Some(t) = f.runs_out.filter(|t| {
-        session >= 30 && *t <= Duration::minutes(60) && five.is_some_and(|w| now + *t < w.resets_at)
-    }) {
-        let mins = ((t.num_seconds() + 59) / 60).max(1);
-        let fun = ["Speedrun mode", "Easy, turbo", "Hot streak"]
-            .map(|s| format!("{s} · session runs out in ~{mins}m"));
-        return notice(Kind::FastSession, fun.into(), format!("At this pace the session runs out in ~{mins}m"));
+    if let Some(t) = fast_session(five, f.runs_out, now) {
+        let m = ((t.num_seconds() + 59) / 60).max(1);
+        let (fun, plain) = if short {
+            (
+                vec![
+                    format!("Coffee kicked in, ~{m}m left"),
+                    format!("Prompts are flying, ~{m}m left"),
+                    format!("Speedrun mode, ~{m}m left"),
+                    format!("Slow down, cowboy, ~{m}m left"),
+                ],
+                format!("Session runs out in ~{m}m"),
+            )
+        } else {
+            (
+                vec![
+                    format!("Coffee kicked in, session ends in ~{m}m"),
+                    format!("Prompts are flying, ~{m}m left at this pace"),
+                    format!("Speedrun mode, session ends in ~{m}m"),
+                    format!("Slow down, cowboy, session ends in ~{m}m"),
+                ],
+                format!("At this pace the session runs out in ~{m}m"),
+            )
+        };
+        return notice(Kind::FastSession, fun, plain);
     }
     // 4.
-    let passed = 100.0 * (1.0 - left(seven).num_seconds() as f64 / Duration::days(7).num_seconds() as f64);
-    if week >= 40 && week as f64 - passed >= 25.0 {
-        let day = now.format("%A");
-        let fun = vec![
-            format!("Payday energy · {week}% of the week used"),
-            format!("Weekly budget on fast-forward · {week}% used"),
-            format!("{week}% gone by {day} · pace yourself"),
-        ];
-        return notice(Kind::FastWeek, fun, format!("{week}% of weekly limit used by {day}"));
+    if fast_week(seven, now) {
+        let (rest, n) = (100 - week, left(seven).num_days());
+        let (days, more) = (count(n, "day"), count(n, "more day"));
+        let (fun, plain) = if short {
+            (
+                vec![
+                    format!("{rest}% for {days}, pace yourself"),
+                    format!("Big week? {rest}% left, {days} to go"),
+                    format!("It's a marathon, {rest}% for {days}"),
+                    format!("Week on fast-forward, {rest}% left"),
+                ],
+                format!("{rest}% weekly left, {days} to go"),
+            )
+        } else {
+            (
+                vec![
+                    format!("{rest}% left, {days} to go, pace yourself"),
+                    format!("Big week already? {rest}% left, {days} to go"),
+                    format!("It's a marathon, {rest}% left for {more}"),
+                    format!("Weekly budget on fast-forward, {rest}% left"),
+                ],
+                format!("{rest}% of weekly limit left with {days} to go"),
+            )
+        };
+        return notice(Kind::FastWeek, fun, plain);
     }
     // 5.
     if both {
-        let fun = vec!["Both limits getting cozy".into(), "Session & week both running low".into()];
-        return notice(Kind::GettingHigh, fun, "Session & weekly usage are getting high".into());
+        let (fun, plain) = if short {
+            (
+                ["Both limits in sight", "Both limits low, prompt wisely", "Session and week running low"],
+                "Session & weekly usage high",
+            )
+        } else {
+            (
+                [
+                    "Both limits in sight, pick your battles",
+                    "Both limits low, time to prompt wisely",
+                    "Session and week both running low",
+                ],
+                "Session & weekly usage are getting high",
+            )
+        };
+        return notice(Kind::GettingHigh, fun.map(String::from).into(), plain.into());
     }
     if top >= 75 {
-        let fun = vec![
-            format!("{name} limit getting cozy · {rest}% left"),
-            format!("{name} running a bit low · {rest}% left"),
-        ];
-        return notice(Kind::GettingHigh, fun, format!("{name} usage is getting high · {rest}% left"));
+        let of = if name == "Weekly" { "week" } else { "session" };
+        let (fun, plain) = if short {
+            (
+                vec![
+                    format!("{name} limit in sight, {rest}% left"),
+                    format!("Prompt wisely, {rest}% of {of} left"),
+                    format!("Pick your battles, {rest}% left"),
+                ],
+                format!("{name} usage high, {rest}% left"),
+            )
+        } else {
+            (
+                vec![
+                    format!("The limit is in sight, {rest}% of the {of} left"),
+                    format!("Time to prompt wisely, {rest}% of the {of} left"),
+                    format!("Pick your battles, {rest}% of the {of} left"),
+                ],
+                format!("{name} usage is getting high, {rest}% left"),
+            )
+        };
+        return notice(Kind::GettingHigh, fun, plain);
     }
     // 6.
     if f.resets.any() {
+        let pick = |long: &'static str, brief: &'static str| if short { brief } else { long };
         let (fun, plain) = match (f.resets.session, f.resets.week) {
             (true, true) => (
-                ["Everything reset · full tank again", "Fresh session and a brand-new week"],
-                "Session & weekly limits have reset",
+                [
+                    pick("Full reset, the backlog is all yours", "Full reset, backlog is all yours"),
+                    pick("Everything reset, full tank again", "Everything reset, full tank"),
+                    pick("Fresh session and a brand-new week", "Fresh session, brand-new week"),
+                ],
+                pick("Session & weekly limits have reset", "Both limits have reset"),
             ),
             (true, false) => (
-                ["Fresh session, full tank", "Session reset · clean slate"],
+                [
+                    pick("Session reset, the bugs won't fix themselves", "Reset, bugs won't fix themselves"),
+                    "Fresh session, go build something",
+                    "Fresh session, full tank",
+                ],
                 "Session limit has reset",
             ),
             _ => (
-                ["New week, clean slate", "Weekly limit reset · full tank"],
+                ["New week, same bugs, full tank", "New week, clean slate", "Weekly limit reset, full tank"],
                 "Weekly limit has reset",
             ),
         };
@@ -182,10 +293,19 @@ pub fn choose(f: &Facts, playful: bool) -> Option<Notice> {
     // 7. Playful only.
     if f.late_night && playful {
         let hour = now.format("%-I %p");
-        let fun = vec![
-            format!("It's {hour} · the bugs can wait till morning"),
-            format!("Night owl mode · still going at {hour}"),
-        ];
+        let fun = if short {
+            vec![
+                format!("{hour}, the bugs can wait"),
+                format!("{hour} commits rarely age well"),
+                format!("Night owl mode at {hour}"),
+            ]
+        } else {
+            vec![
+                format!("It's {hour}, the bugs can wait till morning"),
+                format!("{hour} commits rarely age well"),
+                format!("Night owl mode, still going at {hour}"),
+            ]
+        };
         return notice(Kind::LateNight, fun, String::new());
     }
     // 8.
@@ -193,20 +313,50 @@ pub fn choose(f: &Facts, playful: bool) -> Option<Notice> {
         !w.is_expired(now) && w.resets_at - now < Duration::hours(24) && week <= 50
     }) {
         let rest = 100 - week;
-        let day = if w.resets_at.date_naive() == now.date_naive() { "today" } else { "tomorrow" };
-        let fun = vec![
-            format!("Use it or lose it · {rest}% left, resets {day}"),
-            format!("{rest}% still on the table · resets {day}"),
-        ];
-        return notice(Kind::LotsLeft, fun, format!("Week resets {day} · {rest}% unused"));
+        let (h, more) = hours(w.resets_at - now);
+        let (fun, plain) = if short {
+            (
+                vec![
+                    format!("Side project? {rest}% left for {h}"),
+                    format!("Use it or lose it, {rest}% for {h}"),
+                    format!("{rest}% on the table, resets in {h}"),
+                ],
+                format!("Resets in {h} with {rest}% left"),
+            )
+        } else {
+            (
+                vec![
+                    format!("Side project time? {rest}% left, resets in {h}"),
+                    format!("Use it or lose it, {rest}% left for {more}"),
+                    format!("{rest}% still on the table, resets in {h}"),
+                ],
+                format!("Week resets in {h} with {rest}% left"),
+            )
+        };
+        return notice(Kind::LotsLeft, fun, plain);
     }
     // 9.
     if f.tip {
-        let fun = vec![
-            "Tip: double-click empty space to shrink me".into(),
-            "Psst · double-click empty space to collapse".into(),
-        ];
-        return notice(Kind::Tip, fun, "Tip: double-click empty space to collapse".into());
+        let (fun, plain) = if short {
+            (
+                [
+                    "Double-click empty space to shrink",
+                    "Need room? Double-click to shrink",
+                    "Psst, double-click to collapse",
+                ],
+                "Tip: double-click to collapse",
+            )
+        } else {
+            (
+                [
+                    "Tip: double-click empty space to shrink me",
+                    "Need room? Double-click empty space to shrink",
+                    "Psst, double-click empty space to collapse",
+                ],
+                "Tip: double-click empty space to collapse",
+            )
+        };
+        return notice(Kind::Tip, fun.map(String::from).into(), plain.into());
     }
     None
 }
@@ -310,127 +460,205 @@ mod tests {
     const DAY: i64 = 24 * 60;
 
     /// Kind, playful lines and the plain line.
-    fn lines(f: &Facts) -> Option<(Kind, Vec<String>, String)> {
-        let n = choose(f, true)?;
+    fn lines(f: &Facts, short: bool) -> Option<(Kind, Vec<String>, String)> {
+        let n = choose(f, true, short)?;
         let fun = (0..n.variants()).map(|i| n.text(true, i).to_string()).collect();
         Some((n.kind, fun, n.text(false, 0).to_string()))
     }
 
-    fn plain(f: &Facts) -> String {
-        choose(f, false).map(|n| n.text(false, 0).to_string()).unwrap_or_default()
+    fn kind(f: &Facts) -> Option<Kind> {
+        choose(f, true, false).map(|n| n.kind)
+    }
+
+    /// The plain line, then the one for Compact.
+    fn plain(f: &Facts) -> (String, String) {
+        let text = |short| choose(f, false, short).map(|n| n.text(false, 0).to_string()).unwrap_or_default();
+        (text(false), text(true))
+    }
+
+    fn pair(a: &str, b: &str) -> (String, String) {
+        (a.into(), b.into())
     }
 
     #[test]
     fn red_is_plain() {
-        let (kind, fun, text) = lines(&facts(limits(100.0, 42, 45.0, 3 * DAY))).unwrap();
+        let (kind, fun, _) = lines(&facts(limits(100.0, 42, 45.0, 3 * DAY)), false).unwrap();
         assert_eq!((kind, fun.len()), (Kind::LimitReached, 0));
-        assert_eq!(text, "Session limit reached · resets in 42m");
-        assert_eq!(plain(&facts(limits(100.0, 42, 100.0, 28 * 60))), "Weekly limit reached · resets in 1d 4h");
-        assert_eq!(plain(&facts(limits(100.0, 42, 100.0, 10))), "Session limit reached · resets in 42m");
-        assert_eq!(plain(&facts(limits(10.0, 42, 98.0, DAY))), "Weekly limit almost reached · 2% left");
-        assert_eq!(plain(&facts(limits(91.0, 42, 40.0, DAY))), "Session limit almost reached · 9% left");
-        assert_eq!(plain(&facts(limits(95.0, 42, 80.0, DAY))), "Session & weekly limits almost reached");
+        for (l, want, brief) in [
+            (limits(100.0, 42, 45.0, 3 * DAY), "Session limit reached, resets in 42m", "Session limit hit, resets in 42m"),
+            (limits(100.0, 42, 100.0, 28 * 60), "Weekly limit reached, resets in 1d 4h", "Weekly limit hit, resets in 1d 4h"),
+            (limits(100.0, 42, 100.0, 10), "Session limit reached, resets in 42m", "Session limit hit, resets in 42m"),
+            (limits(10.0, 42, 98.0, DAY), "Weekly limit almost reached, 2% left", "Weekly limit almost hit, 2% left"),
+            (limits(91.0, 42, 40.0, DAY), "Session limit almost reached, 9% left", "Session limit almost hit, 9% left"),
+            (limits(95.0, 42, 80.0, DAY), "Session & weekly limits almost reached", "Both limits almost reached"),
+        ] {
+            assert_eq!(plain(&facts(l)), pair(want, brief));
+        }
     }
 
     #[test]
-    fn fast_session() {
+    fn fast_sessions() {
         let mut f = facts(limits(62.0, 180, 45.0, 3 * DAY));
         f.runs_out = Some(Duration::minutes(25));
-        let (kind, fun, text) = lines(&f).unwrap();
-        assert_eq!(kind, Kind::FastSession);
-        assert_eq!(fun[0], "Speedrun mode · session runs out in ~25m");
-        assert_eq!((fun.len(), text.as_str()), (3, "At this pace the session runs out in ~25m"));
+        let (kind_, fun, text) = lines(&f, false).unwrap();
+        assert_eq!(kind_, Kind::FastSession);
+        assert_eq!(fun[0], "Coffee kicked in, session ends in ~25m");
+        assert_eq!((fun.len(), text.as_str()), (4, "At this pace the session runs out in ~25m"));
+        assert_eq!(lines(&f, true).unwrap().1[3], "Slow down, cowboy, ~25m left");
         // Over an hour, after the reset, or hardly used: not shown.
         f.runs_out = Some(Duration::minutes(61));
-        assert_eq!(choose(&f, true), None);
+        assert_eq!(kind(&f), None);
         f.runs_out = Some(Duration::minutes(25));
         f.limits = limits(62.0, 20, 45.0, 3 * DAY);
-        assert_eq!(choose(&f, true), None);
+        assert_eq!(kind(&f), None);
         f.limits = limits(29.0, 180, 45.0, 3 * DAY);
-        assert_eq!(choose(&f, true), None);
+        assert_eq!(kind(&f), None);
         // Before "getting high", after red.
         f.limits = limits(80.0, 180, 45.0, 3 * DAY);
-        assert_eq!(choose(&f, true).unwrap().kind, Kind::FastSession);
+        assert_eq!(kind(&f), Some(Kind::FastSession));
         f.limits = limits(90.0, 180, 45.0, 3 * DAY);
-        assert_eq!(choose(&f, true).unwrap().kind, Kind::AlmostReached);
+        assert_eq!(kind(&f), Some(Kind::AlmostReached));
     }
 
     #[test]
-    fn fast_week() {
+    fn fast_weeks() {
         // 5 days left: 28.6 % of the week is over.
-        let (kind, fun, text) = lines(&facts(limits(10.0, 60, 60.0, 5 * DAY))).unwrap();
-        assert_eq!(kind, Kind::FastWeek);
+        let f = facts(limits(10.0, 60, 60.0, 5 * DAY + 90));
+        let (kind_, fun, text) = lines(&f, false).unwrap();
+        assert_eq!(kind_, Kind::FastWeek);
         assert_eq!(
             fun,
             [
-                "Payday energy · 60% of the week used",
-                "Weekly budget on fast-forward · 60% used",
-                "60% gone by Tuesday · pace yourself"
+                "40% left, 5 days to go, pace yourself",
+                "Big week already? 40% left, 5 days to go",
+                "It's a marathon, 40% left for 5 more days",
+                "Weekly budget on fast-forward, 40% left"
             ]
         );
-        assert_eq!(text, "60% of weekly limit used by Tuesday");
-        assert_eq!(choose(&facts(limits(10.0, 60, 53.0, 5 * DAY)), true), None);
+        assert_eq!(text, "40% of weekly limit left with 5 days to go");
+        assert_eq!(lines(&f, true).unwrap().1[0], "40% for 5 days, pace yourself");
+        // Whole days; one is "1 day".
+        let f = facts(limits(10.0, 60, 89.0, 2 * DAY - 10));
+        assert_eq!(kind(&f), Some(Kind::GettingHigh), "72 % of the week is over");
+        assert_eq!((count(1, "day"), count(1, "more day")), pair("1 day", "1 more day"));
+        assert_eq!(kind(&facts(limits(10.0, 60, 53.0, 5 * DAY))), None);
         // 25 points ahead, but below 40 %.
-        assert_eq!(choose(&facts(limits(10.0, 60, 39.0, 7 * DAY - 60)), true), None);
+        assert_eq!(kind(&facts(limits(10.0, 60, 39.0, 7 * DAY - 60))), None);
     }
 
     #[test]
     fn getting_high() {
-        let (kind, fun, text) = lines(&facts(limits(10.0, 60, 82.0, DAY))).unwrap();
-        assert_eq!(kind, Kind::GettingHigh);
-        assert_eq!(fun, ["Weekly limit getting cozy · 18% left", "Weekly running a bit low · 18% left"]);
-        assert_eq!(text, "Weekly usage is getting high · 18% left");
-        assert_eq!(plain(&facts(limits(77.0, 60, 40.0, 3 * DAY))), "Session usage is getting high · 23% left");
-        let (_, fun, text) = lines(&facts(limits(80.0, 60, 76.0, DAY))).unwrap();
-        assert_eq!(fun[0], "Both limits getting cozy");
-        assert_eq!(text, "Session & weekly usage are getting high");
-        assert_eq!(choose(&facts(limits(74.0, 60, 74.0, DAY)), true), None);
+        let f = facts(limits(10.0, 60, 82.0, DAY));
+        let (kind_, fun, _) = lines(&f, false).unwrap();
+        assert_eq!(kind_, Kind::GettingHigh);
+        assert_eq!(
+            fun,
+            [
+                "The limit is in sight, 18% of the week left",
+                "Time to prompt wisely, 18% of the week left",
+                "Pick your battles, 18% of the week left"
+            ]
+        );
+        assert_eq!(lines(&f, true).unwrap().1[1], "Prompt wisely, 18% of week left");
+        assert_eq!(plain(&f), pair("Weekly usage is getting high, 18% left", "Weekly usage high, 18% left"));
+        let f = facts(limits(77.0, 60, 40.0, 3 * DAY));
+        assert_eq!(lines(&f, false).unwrap().1[0], "The limit is in sight, 23% of the session left");
+        assert_eq!(plain(&f), pair("Session usage is getting high, 23% left", "Session usage high, 23% left"));
+        let f = facts(limits(80.0, 60, 76.0, DAY));
+        assert_eq!(lines(&f, false).unwrap().1[0], "Both limits in sight, pick your battles");
+        assert_eq!(plain(&f), pair("Session & weekly usage are getting high", "Session & weekly usage high"));
+        assert_eq!(kind(&facts(limits(74.0, 60, 74.0, DAY))), None);
     }
 
     #[test]
     fn resets() {
         let mut f = facts(limits(0.0, 300, 45.0, 3 * DAY));
         f.resets.session = true;
-        let (kind, fun, text) = lines(&f).unwrap();
-        assert_eq!((kind, fun[0].as_str()), (Kind::JustReset, "Fresh session, full tank"));
+        let (kind_, fun, text) = lines(&f, false).unwrap();
+        assert_eq!((kind_, fun[0].as_str()), (Kind::JustReset, "Session reset, the bugs won't fix themselves"));
         assert_eq!(text, "Session limit has reset");
         f.resets.week = true;
-        assert_eq!(plain(&f), "Session & weekly limits have reset");
+        assert_eq!(plain(&f), pair("Session & weekly limits have reset", "Both limits have reset"));
         f.resets.session = false;
-        assert_eq!(plain(&f), "Weekly limit has reset");
-        assert_eq!(lines(&f).unwrap().1[0], "New week, clean slate");
+        assert_eq!(plain(&f), pair("Weekly limit has reset", "Weekly limit has reset"));
+        assert_eq!(lines(&f, false).unwrap().1[0], "New week, same bugs, full tank");
         // A warning wins.
         f.limits = limits(80.0, 60, 45.0, 3 * DAY);
-        assert_eq!(choose(&f, true).unwrap().kind, Kind::GettingHigh);
+        assert_eq!(kind(&f), Some(Kind::GettingHigh));
     }
 
     #[test]
     fn blue_ones_in_order() {
-        let mut f = facts(limits(10.0, 60, 30.0, 20 * 60));
-        f.now = at(14, 0);
+        let mut f = facts(limits(10.0, 60, 30.0, 9 * 60 + 50));
         f.late_night = true;
         f.tip = true;
-        assert_eq!(choose(&f, true).unwrap().kind, Kind::LateNight);
-        assert_eq!(choose(&f, true).unwrap().text(true, 0), "It's 2 PM · the bugs can wait till morning");
+        let n = choose(&f, true, false).unwrap();
+        assert_eq!((n.kind, n.text(true, 0)), (Kind::LateNight, "It's 2 PM, the bugs can wait till morning"));
         // Never without playful messages.
-        assert_eq!(choose(&f, false).unwrap().kind, Kind::LotsLeft);
+        assert_eq!(choose(&f, false, false).unwrap().kind, Kind::LotsLeft);
         f.late_night = false;
-        let (_, fun, text) = lines(&f).unwrap();
         assert_eq!(
-            fun,
-            ["Use it or lose it · 70% left, resets tomorrow", "70% still on the table · resets tomorrow"]
+            lines(&f, false).unwrap().1,
+            [
+                "Side project time? 70% left, resets in 9h",
+                "Use it or lose it, 70% left for 9 more hours",
+                "70% still on the table, resets in 9h"
+            ]
         );
-        assert_eq!(text, "Week resets tomorrow · 70% unused");
-        f.limits = limits(10.0, 60, 50.0, 9 * 60);
-        assert_eq!(plain(&f), "Week resets today · 50% unused");
+        assert_eq!(plain(&f), pair("Week resets in 9h with 70% left", "Resets in 9h with 70% left"));
+        f.limits = limits(10.0, 60, 50.0, 45);
+        assert_eq!(lines(&f, false).unwrap().1[1], "Use it or lose it, 50% left for 45 more minutes");
+        assert_eq!(plain(&f).0, "Week resets in 45m with 50% left");
+        f.limits = limits(10.0, 60, 50.0, 60);
+        assert_eq!(lines(&f, false).unwrap().1[1], "Use it or lose it, 50% left for 1 more hour");
         // Less than half left, or a day to go: only the tip remains.
         for l in [limits(10.0, 60, 51.0, 9 * 60), limits(10.0, 60, 30.0, DAY), None] {
             f.limits = l;
-            assert_eq!(choose(&f, true).unwrap().kind, Kind::Tip);
+            assert_eq!(kind(&f), Some(Kind::Tip));
         }
-        assert_eq!(plain(&f), "Tip: double-click empty space to collapse");
+        assert_eq!(plain(&f), pair("Tip: double-click empty space to collapse", "Tip: double-click to collapse"));
         f.tip = false;
-        assert_eq!(choose(&f, true), None);
+        assert_eq!(kind(&f), None);
+    }
+
+    /// Compact: one line of at most about 34 characters, and as many lines as
+    /// the long ones, so a banner keeps its joke when the size changes.
+    #[test]
+    fn short_lines_fit() {
+        let with = |l| facts(l);
+        let mut all = vec![
+            with(limits(100.0, 42, 45.0, 3 * DAY)),
+            with(limits(10.0, 42, 98.0, DAY)),
+            with(limits(95.0, 42, 80.0, DAY)),
+            with(limits(10.0, 60, 60.0, 5 * DAY)),
+            with(limits(10.0, 60, 82.0, DAY)),
+            with(limits(80.0, 60, 40.0, DAY)),
+            with(limits(80.0, 60, 76.0, DAY)),
+            with(limits(10.0, 60, 30.0, 11 * 60)),
+        ];
+        let mut f = facts(limits(62.0, 180, 45.0, 3 * DAY));
+        f.runs_out = Some(Duration::minutes(25));
+        all.push(f);
+        for (session, week) in [(true, false), (false, true), (true, true)] {
+            let mut f = facts(limits(0.0, 300, 45.0, 3 * DAY));
+            f.resets = Resets { session, week };
+            all.push(f);
+        }
+        let mut f = facts(None);
+        f.tip = true;
+        all.push(f.clone());
+        f.late_night = true;
+        all.push(f);
+        for f in &all {
+            let (long, short) = (lines(f, false).unwrap(), lines(f, true).unwrap());
+            assert_eq!((long.0, long.1.len()), (short.0, short.1.len()));
+            for t in short.1.iter().chain([&short.2]) {
+                assert!(t.len() <= 35, "{t}: {}", t.len());
+            }
+            for t in long.1.iter().chain([&long.2]).chain(&short.1).chain([&short.2]) {
+                assert!(!t.contains('·'), "{t}");
+            }
+        }
     }
 
     #[test]

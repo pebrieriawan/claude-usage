@@ -1,6 +1,6 @@
-//! `--selftest look` (steps 59-66): the menu's two pages, the
-//! widget sizes, every banner, Lock position, Collapse to pill and the scale
-//! that follows the screen.
+//! `--selftest look` (steps 59-67): every picture in tests/look that shows
+//! the panel, the menu's two pages, the widget sizes, every banner, Lock
+//! position, Collapse to pill and the scale that follows the screen.
 //!
 //! The screen is a made-up one (`window::FAKE_SCREEN`), so each picture has the
 //! pixels of its PNG in tests/look. Both are saved side by side
@@ -10,11 +10,11 @@
 
 use super::*;
 use crate::window::{FakeScreen, FAKE_SCREEN};
-use crate::{prefs, scale};
+use crate::{prefs, scale, Metrics};
 use claude_usage::collector::jsonl::UsageEvent;
 use claude_usage::collector::limits::{Limits, Window};
 use claude_usage::notice;
-use claude_usage::settings::WidgetSize;
+use claude_usage::settings::WidgetSize::{self, Compact, Spacious, Standard};
 use claude_usage::watcher::Change;
 
 /// 100 %, with room for every size.
@@ -22,21 +22,59 @@ const ROOMY: FakeScreen = ((0, 0, 1920, 1040), 1.0);
 /// Share of pixels that may differ strongly from the design's.
 const FAR_APART: f64 = 0.10;
 
-// Rows of the menu (the PNGs' y; x in the middle).
-const X: f32 = 256.0;
-const SIZE: f32 = 167.0;
-const LOCK: f32 = 266.0;
-const COLLAPSE: f32 = 298.0;
-const SETTINGS: f32 = 339.0;
+// Rows of the menu's main page.
+const SIZE: i32 = 2;
+const LOCK: i32 = 4;
+const COLLAPSE: i32 = 5;
+const SETTINGS: i32 = 6;
+// Places on the Settings page in Standard (menu-settings.png).
 const BACK: f32 = 77.0;
 const STARTUP: f32 = 144.0;
 const PLAYFUL: f32 = 176.0;
+const BROWSER: f32 = 243.0;
 
-fn menu(y: f32) {
-    click(ui().window(), (X, y));
+/// Middle of a row of the main page.
+fn row(i: i32) -> f32 {
+    let ui = ui();
+    let m = ui.global::<Metrics>();
+    let short = m.get_compact() || (ui.get_tab() == Tab::Usage && !ui.get_show_models());
+    let (title, high) = if short { (0, 28) } else { (26, 32) };
+    let mut y = 5 + title + i * high + high / 2;
+    if i >= 3 {
+        y += 9 + title;
+    }
+    if i >= 6 {
+        y += 9;
+    }
+    m.get_menu_top() + y as f32
 }
 
-fn rgb(win: &slint::Window) -> Option<(u32, u32, Vec<u8>)> {
+fn menu_at(y: f32) {
+    let x = ui().get_content_width() - 120.0;
+    click(ui().window(), (x, y));
+}
+
+fn menu(i: i32) {
+    menu_at(row(i));
+}
+
+/// The ⋮ button.
+fn more() {
+    let w = ui().get_content_width();
+    let at = if ui().global::<Metrics>().get_compact() { (w - 30.0, 28.0) } else { (w - 36.0, 36.0) };
+    click(ui().window(), at);
+}
+
+/// Beside the menu: closes it.
+fn outside() {
+    click(ui().window(), (8.0, 300.0));
+}
+
+/// Width, height, RGB.
+pub type Picture = (u32, u32, Vec<u8>);
+
+pub fn rgb(win: &slint::Window) -> Option<Picture> {
+    motion::record::skip_next();
     let b = win.take_snapshot().ok()?;
     let bg = [0xE9u32, 0xE9, 0xEC];
     let px = b.as_slice().iter().flat_map(|p| {
@@ -47,8 +85,8 @@ fn rgb(win: &slint::Window) -> Option<(u32, u32, Vec<u8>)> {
     Some((b.width(), b.height(), px.collect()))
 }
 
-fn design(name: &str) -> Option<(u32, u32, Vec<u8>)> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/look").join(name);
+fn design(name: &str) -> Option<Picture> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/look").join(format!("{name}.png"));
     let mut dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?));
     dec.set_transformations(png::Transformations::normalize_to_color8());
     let mut r = dec.read_info().ok()?;
@@ -59,34 +97,36 @@ fn design(name: &str) -> Option<(u32, u32, Vec<u8>)> {
     Some((i.width, i.height, px.collect()))
 }
 
-/// The main window next to the design's picture of the same state.
-fn compare(name: &str) {
-    motion::record::skip_next();
-    let (Some(a), Some(b)) = (rgb(ui().window()), design(&format!("{name}.png"))) else {
-        check(false, format!("{name}: no picture"));
-        return;
-    };
+pub fn cut(p: &Picture, at: (u32, u32), size: (u32, u32)) -> Picture {
+    let (w, h) = (size.0.min(p.0 - at.0), size.1.min(p.1 - at.1));
+    let px = (at.1..at.1 + h).flat_map(|y| {
+        let i = ((y * p.0 + at.0) * 3) as usize;
+        p.2[i..i + (w * 3) as usize].iter().copied()
+    });
+    (w, h, px.collect())
+}
+
+/// Checks `a` (ours) against `b` and saves them side by side.
+fn side_by_side(name: &str, a: &Picture, b: &Picture) {
     let (w, h) = (a.0.min(b.0), a.1.min(b.1));
-    let at = |p: &(u32, u32, Vec<u8>), x: u32, y: u32| {
+    let at = |p: &Picture, x: u32, y: u32| {
         let i = ((y * p.0 + x) * 3) as usize;
         [p.2[i], p.2[i + 1], p.2[i + 2]]
     };
     let far = (0..w * h)
         .filter(|i| {
-            let (p, q) = (at(&a, i % w, i / w), at(&b, i % w, i / w));
+            let (p, q) = (at(a, i % w, i / w), at(b, i % w, i / w));
             p.iter().zip(q).any(|(p, q)| p.abs_diff(q) > 64)
         })
         .count() as f64
         / (w * h) as f64;
     note(format!("{name}: {}x{} (design {}x{}), {:.1}% far apart", a.0, a.1, b.0, b.1, far * 100.0));
-    // Text is a little higher or lower in the other font.
-    check(a.0.abs_diff(b.0) <= 1 && a.1.abs_diff(b.1) <= 14, format!("{name}: another size than the design"));
     check(far <= FAR_APART, format!("{name}: does not look like the design"));
 
     let gap = 12;
     let (tw, th) = (a.0 + gap + b.0, a.1.max(b.1));
     let mut out = vec![0x80u8; (tw * th * 3) as usize];
-    for (p, left) in [(&a, 0), (&b, a.0 + gap)] {
+    for (p, left) in [(a, 0), (b, a.0 + gap)] {
         for y in 0..p.1 {
             let to = ((y * tw + left) * 3) as usize;
             let from = (y * p.0 * 3) as usize;
@@ -97,7 +137,18 @@ fn compare(name: &str) {
     save(&format!("60-{name}.png"), tw, th, &out);
 }
 
-fn save(file: &str, w: u32, h: u32, rgb: &[u8]) {
+/// The main window next to the design's picture of the same state.
+fn compare(name: &str) {
+    let (Some(a), Some(b)) = (rgb(ui().window()), design(name)) else {
+        check(false, format!("{name}: no picture"));
+        return;
+    };
+    // Text is a little higher or lower in the other font.
+    check(a.0 == b.0 && a.1.abs_diff(b.1) <= 3, format!("{name}: another size than the design"));
+    side_by_side(name, &a, &b);
+}
+
+pub fn save(file: &str, w: u32, h: u32, rgb: &[u8]) {
     let done = (|| -> Result<(), Box<dyn std::error::Error>> {
         let out = std::io::BufWriter::new(std::fs::File::create(dir().join(file))?);
         let mut enc = png::Encoder::new(out, w, h);
@@ -113,7 +164,7 @@ fn save(file: &str, w: u32, h: u32, rgb: &[u8]) {
 }
 
 /// Limits as from the bridge: percentages, and minutes to the resets.
-fn give(session: f32, s_mins: i64, week: f32, w_mins: i64) {
+pub fn give(session: f32, s_mins: i64, week: f32, w_mins: i64) {
     let now = app::now();
     let w = |used_pct, mins: i64| {
         Some(Window { used_pct, resets_at: now + chrono::Duration::seconds(mins * 60 - 20) })
@@ -122,276 +173,284 @@ fn give(session: f32, s_mins: i64, week: f32, w_mins: i64) {
     app::with_app(|a| a.apply(Change::Limits(Some(l))));
 }
 
-const DAY: i64 = 24 * 60;
+pub const DAY: i64 = 24 * 60;
 
-/// The banner of the design's pictures, where nothing is the matter.
-fn calm() {
+/// No banner.
+pub fn calm() {
     give(10.0, 4, 45.0, 3 * DAY);
 }
 
 /// The same, after any green line: the clock's jumps end limits too.
-fn settle() {
+pub fn settle() {
     calm();
     pass(notice::RESET_SECS + 1);
     calm();
 }
 
 /// Moves the widget's clock on.
-fn pass(secs: i64) {
+pub fn pass(secs: i64) {
     app::CLOCK_OFFSET.with(|o| o.set(o.get() + chrono::Duration::seconds(secs)));
     app::with_app(app::App::wake);
 }
 
-thread_local! {
-    /// Pictures of the banners, for one tall picture.
-    static BANNERS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
-}
-
-/// The banner's picture at 100 %: 340 × 36 px, under the models.
-fn keep_banner() {
-    let Some((w, _, px)) = rgb(ui().window()) else { return };
-    let crop = (654..690).flat_map(|y| {
-        let i = ((y * w + 20) * 3) as usize;
-        px[i..i + 340 * 3].to_vec()
-    });
-    BANNERS.with(|b| b.borrow_mut().push(crop.collect()));
-}
-
-/// The banner with each playful line, then with Playful messages off.
-/// `make`: brings it about; the banner must not be showing before.
-fn banner(level: i32, fun: &[&str], plain: &str, make: impl Fn()) {
-    let clear = || {
-        settle();
-        check(alert().0 == 0, format!("{plain}: \"{}\" shows before", alert().1));
-    };
-    let lines = if fun.is_empty() { vec![plain] } else { fun.to_vec() };
-    for (i, want) in lines.iter().enumerate() {
-        clear();
-        app::VARIANT.with(|v| v.set(Some(i)));
-        make();
-        check(alert() == (level, want.to_string()), format!("{:?} instead of \"{want}\"", alert()));
-        // It keeps its line until it goes.
-        app::VARIANT.with(|v| v.set(Some(i + 1)));
-        app::with_app(app::App::wake);
-        check(alert().1 == *want, format!("\"{want}\" turned into \"{}\"", alert().1));
-        keep_banner();
-    }
-    playful(false);
-    check(alert() == (level, plain.to_string()), format!("off: {:?} instead of \"{plain}\"", alert()));
-    if !fun.is_empty() {
-        keep_banner();
-    }
-    playful(true);
-    note(format!("{} playful + \"{plain}\"", fun.len()));
-}
-
-/// "Playful messages", as the menu does it.
-fn playful(on: bool) {
-    if ui().get_playful() != on {
-        ui().invoke_menu_action(crate::MenuAction::TogglePlayful);
-    }
-    check(saved().playful == on, "Playful messages not saved");
-}
-
 /// The session at 62 %, 25 minutes from its end.
-fn rush() {
+pub fn rush() {
     give(31.5, 180, 45.0, 3 * DAY);
     pass(20 * 60);
     give(62.0, 160, 45.0, 3 * DAY);
 }
 
-fn use_claude() {
+pub fn use_claude() {
     let ts = app::now() - chrono::Duration::seconds(20);
     let e = UsageEvent { ts, session_id: format!("night-{}", ts.timestamp()), message: true, usage: None };
     app::with_app(|a| a.apply(Change::Events { events: vec![e], written: None }));
 }
 
-fn notices() {
-    begin(62, "Banners");
-    banner(2, &[], "Session limit reached · resets in 42m", || give(100.0, 42, 45.0, 3 * DAY));
-    banner(2, &[], "Weekly limit almost reached · 2% left", || give(10.0, 4, 98.0, 3 * DAY));
-    let offset = app::CLOCK_OFFSET.with(|o| o.get());
-    banner(
-        1,
-        &[
-            "Speedrun mode · session runs out in ~25m",
-            "Easy, turbo · session runs out in ~25m",
-            "Hot streak · session runs out in ~25m",
-        ],
-        "At this pace the session runs out in ~25m",
-        rush,
-    );
-    settle();
-    app::CLOCK_OFFSET.with(|o| o.set(offset));
-    let day = app::now().format("%A").to_string();
-    banner(
-        1,
-        &[
-            "Payday energy · 60% of the week used",
-            "Weekly budget on fast-forward · 60% used",
-            &format!("60% gone by {day} · pace yourself"),
-        ],
-        &format!("60% of weekly limit used by {day}"),
-        || give(10.0, 4, 60.0, 5 * DAY),
-    );
-    banner(
-        1,
-        &["Weekly limit getting cozy · 18% left", "Weekly running a bit low · 18% left"],
-        "Weekly usage is getting high · 18% left",
-        || give(10.0, 4, 82.0, DAY),
-    );
-    let reset = |week: bool| {
-        give(10.0, if week { 4 } else { 1 }, 45.0, if week { 1 } else { 3 * DAY });
-        pass(41);
-    };
-    let gone = || {
-        pass(9);
-        check(alert().0 != 3, "green line stays");
-    };
-    for (week, fun, plain) in [
-        (false, ["Fresh session, full tank", "Session reset · clean slate"], "Session limit has reset"),
-        (true, ["New week, clean slate", "Weekly limit reset · full tank"], "Weekly limit has reset"),
-    ] {
-        banner(3, &fun, plain, || reset(week));
-        gone();
-    }
-    // Late at night, once, for a minute; not without playful messages.
-    let late = "It's 2 AM · the bugs can wait till morning";
-    for (i, want) in [late, "Night owl mode · still going at 2 AM"].iter().enumerate() {
-        set_clock(i as i64, (2, 0, 0));
-        settle();
-        app::VARIANT.with(|v| v.set(Some(i)));
-        playful(false);
-        use_claude();
-        check(alert().0 == 0, format!("off: {:?} at night", alert()));
-        playful(true);
-        check(alert() == (4, want.to_string()), format!("{:?} instead of \"{want}\"", alert()));
-        keep_banner();
-        pass(59);
-        check(alert().0 == 4, "gone before a minute");
-        pass(2);
-        check(alert().0 == 0, format!("{:?} after a minute", alert()));
-        pass(600);
-        settle();
-        use_claude();
-        check(alert().0 == 0, "twice in one night");
-    }
-    set_clock(0, (14, 0, 0));
-    banner(
-        4,
-        &["Use it or lose it · 70% left, resets tomorrow", "70% still on the table · resets tomorrow"],
-        "Week resets tomorrow · 70% unused",
-        || give(10.0, 4, 30.0, 20 * 60),
-    );
-    // Not connected goes before everything, as before.
-    give(100.0, 42, 45.0, 3 * DAY);
-    app::with_app(|a| a.set_connected(false));
-    check(alert() == (4, "Limits not connected".into()), format!("{:?}", alert()));
-    app::with_app(|a| a.set_connected(true));
-    app::CLOCK_OFFSET.with(|o| o.set(chrono::Duration::zero()));
-    settle();
+pub fn session_reset() {
+    give(10.0, 1, 45.0, 3 * DAY);
+    pass(41);
 }
 
-/// The tip shows until the first collapse.
-fn tip() {
-    begin(63, "Tip until the first collapse");
+pub fn week_reset() {
+    give(10.0, 4, 45.0, 1);
+    pass(41);
+}
+
+fn red() {
+    give(10.0, 4, 98.0, 11 * 60 + 44);
+}
+
+fn disconnect() {
+    ui().set_connected(false);
+    app::with_app(|a| a.set_connected(false));
+}
+
+fn first_run() {
     prefs::update(|s| s.pill = None);
-    for (i, want) in [
-        "Tip: double-click empty space to shrink me",
-        "Psst · double-click empty space to collapse",
-    ]
-    .iter()
-    .enumerate()
-    {
-        // Away and back, for another line.
-        give(100.0, 42, 45.0, 3 * DAY);
-        app::VARIANT.with(|v| v.set(Some(i)));
-        calm();
-        check(alert() == (4, want.to_string()), format!("{:?}", alert()));
-        keep_banner();
-    }
-    playful(false);
-    check(alert().1 == "Tip: double-click empty space to collapse", format!("{:?}", alert()));
-    keep_banner();
-    playful(true);
-    BANNERS.with(|b| {
-        let gap = [0xFFu8; 340 * 3 * 6];
-        let mut out = Vec::new();
-        for p in b.borrow().iter() {
-            out.extend_from_slice(p);
-            out.extend_from_slice(&gap);
-        }
-        save("62-banners.png", 340, out.len() as u32 / (340 * 3), &out);
-    });
+    calm();
+}
+
+fn late() {
+    prefs::update(|s| s.late_night = None);
+    set_clock(5, (2, 0, 0));
+    settle();
+    use_claude();
+    // Its line of the history is in the future: the next scene reads it anew.
+    HISTORY.with(|h| h.set(""));
 }
 
 fn choose_size(size: WidgetSize) {
     prefs::update(|s| s.size = size);
-    ui().set_size_label(size.label().into());
+    crate::show_size(&ui(), size);
+    app::with_app(app::App::relayout);
     place::fit_main(&ui());
 }
 
-/// The tallest panel on this screen: scale, size, place.
-fn check_screen(name: &str, screen: FakeScreen, size: WidgetSize) {
+/// What a picture in tests/look shows.
+#[derive(Clone, Copy)]
+struct Scene {
+    png: &'static str,
+    size: WidgetSize,
+    bar: bool,
+    dark: bool,
+    hidden: bool,
+    stats: bool,
+    /// 1: open, 2: on its Settings page.
+    menu: u8,
+    /// History of a `--demo` scenario.
+    history: &'static str,
+    focus: Option<usize>,
+    /// The pointer is on this day of the chart.
+    day: Option<u32>,
+    /// The limits (and the time).
+    make: fn(),
+}
+
+const fn scene(png: &'static str) -> Scene {
+    Scene {
+        png,
+        size: Standard,
+        bar: false,
+        dark: false,
+        hidden: false,
+        stats: false,
+        menu: 0,
+        history: "main",
+        focus: None,
+        day: None,
+        make: calm,
+    }
+}
+
+const fn red_scene(png: &'static str) -> Scene {
+    Scene { make: red, ..scene(png) }
+}
+
+/// Every picture that shows one panel.
+fn scenes() -> Vec<Scene> {
+    let hidden = |png| Scene { hidden: true, ..scene(png) };
+    let off = |png| Scene { make: disconnect, ..scene(png) };
+    let compact = |png| Scene { size: Compact, ..scene(png) };
+    let spacious = |png| Scene { size: Spacious, ..scene(png) };
+    vec![
+        red_scene("main-light"),
+        Scene { dark: true, ..red_scene("main-dark") },
+        scene("normal-no-alert"),
+        Scene { make: || give(10.0, 4, 82.0, 11 * 60 + 44), ..scene("near-limit") },
+        Scene { make: || give(92.0, 4, 45.0, 3 * DAY), ..scene("session-near-limit") },
+        Scene { make: || give(92.0, 4, 98.0, 11 * 60 + 44), ..scene("both-near-limit") },
+        Scene { make: session_reset, ..scene("session-reset") },
+        Scene { make: week_reset, ..scene("weekly-reset") },
+        Scene { history: "many", ..scene("many-models-top3") },
+        Scene { history: "many", dark: true, ..scene("many-models-dark") },
+        Scene { history: "many", focus: Some(1), ..scene("many-models-focus") },
+        hidden("models-hidden"),
+        Scene { menu: 1, ..hidden("models-hidden-menu") },
+        Scene { menu: 2, ..hidden("menu-settings-compact") },
+        Scene { menu: 1, ..red_scene("menu-open") },
+        Scene { menu: 2, ..red_scene("menu-settings") },
+        off("not-connected"),
+        Scene { dark: true, ..off("not-connected-dark") },
+        Scene { bar: true, ..off("not-connected-bar") },
+        Scene { menu: 1, ..off("not-connected-menu") },
+        Scene { bar: true, ..red_scene("bar-light") },
+        Scene { bar: true, dark: true, ..red_scene("bar-dark") },
+        Scene { bar: true, ..scene("bar-normal") },
+        Scene { bar: true, menu: 1, ..red_scene("bar-menu-open") },
+        Scene { bar: true, ..hidden("bar-models-hidden") },
+        Scene { day: Some(10), ..red_scene("chart-hover") },
+        Scene { day: Some(10), dark: true, ..red_scene("chart-hover-dark") },
+        Scene { day: Some(49), history: "many", ..scene("chart-hover-many") },
+        Scene { stats: true, ..red_scene("stats-light") },
+        Scene { stats: true, dark: true, ..red_scene("stats-dark") },
+        Scene { make: rush, ..scene("notice-pace") },
+        Scene { make: first_run, ..scene("notice-tip") },
+        Scene { make: late, dark: true, ..scene("notice-late-night") },
+        compact("size-compact"),
+        Scene { make: red, dark: true, ..compact("size-compact-dark") },
+        Scene { bar: true, ..compact("size-compact-bar") },
+        Scene { menu: 1, ..compact("size-compact-menu") },
+        Scene { menu: 1, bar: true, hidden: true, ..compact("size-compact-menu-grow") },
+        Scene { stats: true, ..compact("size-compact-stats") },
+        scene("size-standard"),
+        spacious("size-spacious"),
+        Scene { make: red, dark: true, ..spacious("size-spacious-dark") },
+        Scene { bar: true, ..spacious("size-spacious-bar") },
+        Scene { stats: true, ..spacious("size-spacious-stats") },
+        Scene { history: "two", ..spacious("size-spacious-2-models") },
+        Scene { history: "one", ..spacious("size-spacious-1-model") },
+    ]
+}
+
+thread_local! {
+    static HISTORY: Cell<&'static str> = const { Cell::new("main") };
+}
+
+fn set_look(s: Scene) {
+    let ui = ui();
+    ui.set_menu_open(false);
+    leave(ui.window());
+    // Ends the late-night line, which runs on the moved clock.
+    pass(notice::LATE_NIGHT_SECS + 1);
+    app::CLOCK_OFFSET.with(|o| o.set(chrono::Duration::zero()));
+    app::VARIANT.with(|v| v.set(Some(0)));
+    prefs::update(|s| s.pill = Some(settings::Position { x: 100, y: 100 }));
+    ui.set_connected(true);
+    app::with_app(|a| a.set_connected(true));
+    settle();
+    crate::set_dark(&ui, s.dark);
+    ui.set_bar_view(s.bar);
+    ui.set_show_models(!s.hidden);
+    ui.set_tab(if s.stats { Tab::Stats } else { Tab::Usage });
+    if HISTORY.with(|h| h.replace(s.history)) != s.history {
+        if let Some(d) = crate::demo::parse(s.history) {
+            app::with_app(|a| a.set_store(d.store));
+        }
+    }
+    app::with_app(|a| a.set_focus(s.focus));
+    choose_size(s.size);
+    (s.make)();
+}
+
+fn add_scene(script: Script, s: Scene) -> Script {
+    script
+        .then(50, move || set_look(s))
+        .then(500, move || {
+            if s.menu > 0 {
+                more();
+            }
+        })
+        .then(400, move || {
+            if s.menu == 2 {
+                menu(SETTINGS);
+            }
+            if let Some(day) = s.day {
+                point_chart(day as f32 / 62.0, 50.0);
+            } else {
+                leave(ui().window());
+            }
+        })
+        .then(500, move || compare(s.png))
+}
+
+/// The panel on this screen: scale, size, place.
+fn check_screen(name: &str, screen: FakeScreen, size: WidgetSize, what: &str) {
     let ui = ui();
     let (area, dpi) = screen;
-    let logical = (area.3 - area.1) as f32 / dpi;
-    let want = scale::fit(size.factor(), logical);
+    let room = area.3 - area.1;
+    let want = scale::fit(size, room as f32 / dpi);
     let own = ui.window().scale_factor() / dpi;
     let s = ui.window().size();
     note(format!(
-        "{name}, {}: {:.1}%; panel {} px of {} px",
+        "{name}, {} ({what}): {:.1}%; panel {:.0} px at 100%, {} of {room} px here",
         size.label(),
         own * 100.0,
+        ui.get_content_height(),
         s.height,
-        area.3 - area.1
     ));
     check((own - want).abs() < 1e-3, format!("{name}: {own} instead of {want}"));
     let content = place::main_size(&ui, ui.window().scale_factor());
     check((s.width as i32, s.height as i32) == content, format!("{name}: window {s:?}, content {content:?}"));
-    check(
-        scale::TALLEST * own * dpi <= (area.3 - area.1) as f32,
-        format!("{name}: 755 px do not fit"),
-    );
+    check(ui.get_content_height() <= size.tallest(), format!("{name}: higher than {}", size.tallest()));
+    check(s.height as i32 <= room, format!("{name}: does not fit"));
     check_inside(name);
 }
 
-/// The panel at 85 %, as high as its content, on the real screen.
-fn check_small(what: &str) {
+/// The Compact panel, as high as its content, on the real screen.
+fn check_compact(what: &str) {
     let ui = ui();
     let (w, p) = (ui.window(), ui.window().position());
     let dpi = crate::window::scale_at(p.x + 100, p.y + 100);
-    let content = place::main_size(&ui, dpi * 0.85);
+    let content = place::main_size(&ui, w.scale_factor());
     note(format!("{what}: {:?} at {}, Windows {dpi}", w.size(), w.scale_factor()));
-    check((w.scale_factor() - dpi * 0.85).abs() < 1e-3, format!("{what}: not 85 %"));
+    check(w.scale_factor() <= dpi + 1e-3, format!("{what}: drawn bigger"));
+    check(ui.get_content_width() == 300.0, format!("{what}: {} px wide", ui.get_content_width()));
     check((w.size().width as i32, w.size().height as i32) == content, format!("{what}: not {content:?}"));
     check_inside(what);
 }
 
 pub fn run() {
-    let dragged = Rc::new(Cell::new(0));
     let mut s = Script::new()
         .then(1500, || {
-            begin(59, "Start, collapse and expand with Widget size: Small");
-            check_small("start");
+            begin(59, "Start, collapse and expand with Widget size: Compact");
+            check_compact("start");
             let (right, top, _) = crate::window::top_right().unwrap_or_default();
             let r = shown_rect();
             check((r.2, r.1) == (right, top), format!("not in the top-right corner: {r:?}, {right}, {top}"));
-            check(ui().get_ready() && ui().get_size_label() == "Small", "not ready");
+            check(ui().get_ready() && ui().get_size_label() == "Compact", "not ready");
             pill::collapse(&ui());
         })
         .then(1000, || {
             let p = pill_window();
             let dpi = crate::window::scale_at(100, 100);
             check((p.window().scale_factor() - dpi).abs() < 1e-3, "pill is not at 100 %");
-            check(p.window().size().width == (216.0 * dpi).round() as u32, "pill has another size");
             let want = crate::window::top_right().map(|t| (t.0, t.1));
             check(pill::anchor() == want, format!("pill at {:?}, not {want:?}", pill::anchor()));
             click(p.window(), PILL);
         })
         .then(1600, || {
-            check_small("opened");
-            choose_size(WidgetSize::Medium);
+            check_compact("opened");
+            choose_size(Standard);
         })
         .then(500, || {
             FAKE_SCREEN.with(|f| f.set(Some(ROOMY)));
@@ -399,197 +458,212 @@ pub fn run() {
             put(900, 100);
             place::fit_main(&ui());
         })
-        // 60. The menu's pages.
-        .then(600, || {
-            begin(60, "Menu and Settings");
-            let (h, sf) = (height(), ui().window().scale_factor());
-            note(format!("panel {h:.0} px at {sf}"));
-            check(sf == 1.0 && h <= scale::TALLEST, "not the panel of the design");
-            click(ui().window(), MORE);
+        // 60. Each picture of the panel.
+        .then(600, || begin(60, "As in tests/look"));
+    for one in scenes() {
+        s = add_scene(s, one);
+    }
+    s = menu_pages(s);
+    s = sizes(s);
+    s = short_panel(s);
+    s = s
+        // 63, 64. Banners, in both lengths.
+        .then(500, || {
+            begin(63, "Banners");
+            banners::run();
+            banners::save_all("63-banners.png");
+            choose_size(Compact);
         })
         .then(500, || {
-            compare("menu-open");
-            menu(SETTINGS);
-        })
-        .then(300, || {
-            check(ui().get_menu_open() && ui().get_menu_settings(), "Settings not open");
-            leave(ui().window());
-        })
-        .then(300, || {
-            compare("menu-settings");
-            menu(STARTUP);
-            check(ui().get_menu_open() && ui().get_launch_at_startup(), "General item closed the menu");
-            menu(STARTUP);
-            menu(PLAYFUL);
-            check(ui().get_menu_open() && !ui().get_playful() && !saved().playful, "Playful not off");
-        })
-        .then(200, || {
-            snap("60-playful-off", ui().window());
-            menu(PLAYFUL);
-            check(ui().get_playful() && saved().playful, "Playful not on again");
-            menu(BACK);
-        })
-        .then(200, || {
-            check(ui().get_menu_open() && !ui().get_menu_settings(), "not back on the main page");
-            menu(SETTINGS);
-        })
-        .then(200, || {
-            check(ui().get_menu_settings(), "Settings not open again");
-            click(ui().window(), OUTSIDE_MENU);
-        })
-        .then(400, || click(ui().window(), MORE))
-        .then(400, || {
-            check(ui().get_menu_open() && !ui().get_menu_settings(), "opens on Settings");
-            click(ui().window(), OUTSIDE_MENU);
-            calm();
-            ui().set_show_models(false);
-        })
-        .then(600, || click(ui().window(), MORE))
-        .then(500, || {
-            compare("models-hidden-menu");
-            menu(261.0);
-        })
-        .then(300, || leave(ui().window()))
-        .then(300, || {
-            compare("menu-settings-compact");
-            click(ui().window(), (20.0, 340.0));
-            ui().set_bar_view(true);
-        })
-        // The shortest panel.
-        .then(600, || click(ui().window(), MORE))
-        .then(500, || {
-            snap("60-menu-shortest", ui().window());
-            note(format!("shortest panel {:.0} px, menu ends at 338", height()));
-            check(height() >= 338.0, "menu runs past the shortest panel");
-            click(ui().window(), (20.0, 340.0));
-            ui().set_bar_view(false);
-            ui().set_show_models(true);
+            begin(64, "Banners in Compact");
+            banners::run();
+            banners::save_all("64-banners-compact.png");
+            choose_size(Standard);
+            prefs::update(|s| s.pill = None);
+            app::with_app(app::App::wake);
         });
+    s = lock(s);
+    screens(s)
+        .then(100, || {
+            FAKE_SCREEN.with(|f| f.set(None));
+            set_look(scene(""));
+            check_real_untouched();
+        })
+        .then(300, finish)
+        .play();
+}
 
-    // 61. Widget size, from the menu: Medium, Large, Small, Medium.
-    s = s.then(600, || {
-        begin(61, "Widget size");
-        compare("size-medium");
-        click(ui().window(), MORE);
+/// 61. The menu's pages, and which items close it.
+fn menu_pages(s: Script) -> Script {
+    s.then(100, || {
+        begin(61, "Menu and Settings");
+        set_look(scene(""));
+    })
+    .then(500, more)
+    .then(500, || menu(SETTINGS))
+    .then(300, || {
+        check(ui().get_menu_open() && ui().get_menu_settings(), "Settings not open");
+        menu_at(STARTUP);
+        check(ui().get_menu_open() && ui().get_launch_at_startup(), "General item closed the menu");
+        menu_at(STARTUP);
+        menu_at(PLAYFUL);
+        check(ui().get_menu_open() && !ui().get_playful() && !saved().playful, "Playful not off");
+    })
+    .then(200, || {
+        snap("61-playful-off", ui().window());
+        menu_at(PLAYFUL);
+        check(ui().get_playful() && saved().playful, "Playful not on again");
+        menu_at(BROWSER);
+        check(!ui().get_menu_open(), "Open usage in browser keeps the menu open");
+    })
+    .then(300, more)
+    .then(300, || menu(SETTINGS))
+    .then(200, || menu_at(BACK))
+    .then(200, || {
+        check(ui().get_menu_open() && !ui().get_menu_settings(), "not back on the main page");
+        menu(SETTINGS);
+    })
+    .then(200, || {
+        check(ui().get_menu_settings(), "Settings not open again");
+        outside();
+    })
+    .then(400, more)
+    .then(400, || {
+        check(ui().get_menu_open() && !ui().get_menu_settings(), "opens on Settings");
+        outside();
+    })
+}
+
+/// 62. Widget size, from the menu: Standard, Spacious, Compact, Standard.
+fn sizes(s: Script) -> Script {
+    let mut s = s.then(600, || {
+        begin(62, "Widget size");
+        more();
     });
-    for size in [WidgetSize::Large, WidgetSize::Small, WidgetSize::Medium] {
-        let row = Rc::new(Cell::new((0.0, 0)));
-        let row2 = row.clone();
+    for size in [Spacious, Compact, Standard] {
+        let before = Rc::new(Cell::new((0.0, 0)));
+        let after = before.clone();
         s = s
             .then(500, move || {
                 let w = ui();
                 let w = w.window();
                 let right = w.position().x + w.size().width as i32;
-                row.set((w.position().y as f32 + SIZE * w.scale_factor(), right));
+                before.set((w.position().y as f32 + row(SIZE), right));
                 menu(SIZE);
             })
-            .then(400, move || {
+            .then(500, move || {
                 let u = ui();
                 let w = u.window();
                 let label = u.get_size_label().to_string();
                 check(u.get_menu_open(), "menu closed");
                 check(saved().size == size && label == size.label(), format!("\"{label}\" saved as {:?}", saved().size));
-                check((w.scale_factor() - size.factor()).abs() < 1e-3, format!("scale {}", w.scale_factor()));
-                let (y, right) = row2.get();
-                let now = w.position().y as f32 + SIZE * w.scale_factor();
+                check(w.scale_factor() == 1.0, format!("scale {}", w.scale_factor()));
+                let (y, right) = after.get();
+                let now = w.position().y as f32 + row(SIZE);
                 note(format!("{label}: {:?}, row moved {:.0} px", w.size(), now - y));
                 check((now - y).abs() <= 2.0, "the row left the pointer");
                 check(w.position().x + w.size().width as i32 == right, "right edge moved");
-                snap(&format!("61-menu-{}", label.to_lowercase()), w);
+                snap(&format!("62-menu-{}", label.to_lowercase()), w);
             });
     }
-    s = s.then(100, || {
-        click(ui().window(), OUTSIDE_MENU);
-        leave(ui().window());
-    });
-    for (size, name) in [(WidgetSize::Small, "size-small"), (WidgetSize::Large, "size-large")] {
-        s = s.then(500, move || choose_size(size)).then(500, move || compare(name));
-    }
-    s = s
-        .then(100, || choose_size(WidgetSize::Medium))
-        // 62, 63. Banners.
-        .then(500, notices)
-        .then(200, tip)
-        .then(200, || {
-            compare("notice-tip");
-            app::VARIANT.with(|v| v.set(Some(0)));
-            rush();
-        })
-        // The rings have no animation of their own for new limits.
-        .then(500, || {
-            compare("notice-pace");
-            set_clock(5, (2, 0, 0));
-            settle();
-            use_claude();
-            ui().global::<Theme>().invoke_toggle();
-        })
-        .then(800, || {
-            compare("notice-late-night");
-            ui().global::<Theme>().invoke_toggle();
-            pass(notice::LATE_NIGHT_SECS);
-            settle();
-            app::CLOCK_OFFSET.with(|o| o.set(chrono::Duration::zero()));
-            settle();
-        });
+    s.then(100, outside)
+}
 
-    // 64. Lock position. Nothing is really dragged: that is Windows' part.
-    let (d1, d2, d3) = (dragged.clone(), dragged.clone(), dragged.clone());
+/// The short panel grows for its menu at the screen's bottom edge, and goes
+/// back.
+fn short_panel(s: Script) -> Script {
+    let home = Rc::new(Cell::new((0, 0)));
+    let (h1, h2) = (home.clone(), home.clone());
+    s.then(400, || set_look(Scene { bar: true, hidden: true, size: Compact, ..scene("") }))
+        .then(500, || {
+            put(900, ROOMY.0 .3 - ui().window().size().height as i32);
+            place::fit_main(&ui());
+        })
+        .then(200, move || {
+            let w = ui();
+            h1.set((w.window().position().y, w.window().size().height as i32));
+            more();
+        })
+        .then(60, || {
+            let g = ui().global::<Clock>().get_panel_grow();
+            check(g > 0.0 && g < 1.0, format!("the panel does not grow: {g}"));
+            snap("62-grow-60ms", ui().window());
+        })
+        .then(500, move || {
+            let w = ui();
+            let (y, h) = (w.window().position().y, w.window().size().height as i32);
+            note(format!("short panel: {} px at {}, with the menu {h} px at {y}", h2.get().1, h2.get().0));
+            check(h == 340, format!("{h} px instead of 340"));
+            check_inside("with the menu");
+            check(!motion::running(), "still moving");
+            outside();
+        })
+        .then(500, move || {
+            let w = ui();
+            let now = (w.window().position().y, w.window().size().height as i32);
+            check(now == home.get(), format!("not back: {now:?} instead of {:?}", home.get()));
+            set_look(scene(""));
+        })
+}
+
+/// 65, 66. Lock position and Collapse to pill. Nothing is really dragged:
+/// that is Windows' part.
+fn lock(s: Script) -> Script {
+    let dragged = Rc::new(Cell::new(0));
+    let (d1, d2, d3) = (dragged.clone(), dragged.clone(), dragged);
     let drag = |win: &slint::Window, at: (f32, f32)| {
         press(win, at);
         hover(win, (at.0 + 12.0, at.1));
         release(win, (at.0 + 12.0, at.1));
         leave(win);
     };
-    s = s
-        .then(300, move || {
-            begin(64, "Lock position");
-            let (a, b) = (d1.clone(), d1.clone());
-            ui().on_start_drag(move |_, _| a.set(a.get() + 1));
-            pill_window().on_start_drag(move |_, _| b.set(b.get() + 1));
-            drag(ui().window(), (200.0, 36.0));
-            check(d1.get() == 1, "no drag while unlocked");
-            click(ui().window(), MORE);
-        })
-        .then(400, || menu(LOCK))
-        .then(400, move || {
-            check(!ui().get_menu_open(), "menu did not close");
-            check(ui().get_locked() && saved().locked, "not locked or not saved");
-            drag(ui().window(), (200.0, 36.0));
-            check(d2.get() == 1, "panel dragged while locked");
-            click(ui().window(), MORE);
-        })
-        .then(500, || {
-            snap("64-unlock", ui().window());
-            // 65. Collapse to pill, from the menu.
-            begin(65, "Collapse to pill from the menu");
-            check(saved().pill.is_none() && alert().0 == 4, "no tip before the first collapse");
-            menu(COLLAPSE);
-        })
-        .then(190, || snap("65-collapse-190ms", ui().window()))
-        .then(800, move || {
-            check(pill::folded() && !ui().window().is_visible(), "not collapsed");
-            frames("collapse", 20);
-            check(alert().0 == 0, format!("tip stays: {:?}", alert()));
-            // Locked: a press that moves is no drag.
-            let p = pill_window();
-            press(p.window(), PILL);
-            hover(p.window(), (PILL.0 + 12.0, PILL.1));
-            check(d3.get() == 1, "pill dragged while locked");
-            release(p.window(), (PILL.0 + 12.0, PILL.1));
-        })
-        .then(1600, || {
-            check(!pill::folded(), "the pill did not open");
-            check(saved().pill.is_some() && alert().0 == 0, "tip is back");
-            click(ui().window(), MORE);
-        })
-        .then(400, || menu(LOCK))
-        .then(400, || check(!ui().get_locked() && !saved().locked, "not unlocked"));
+    s.then(300, move || {
+        begin(65, "Lock position");
+        let (a, b) = (d1.clone(), d1.clone());
+        ui().on_start_drag(move |_, _| a.set(a.get() + 1));
+        pill_window().on_start_drag(move |_, _| b.set(b.get() + 1));
+        drag(ui().window(), (200.0, 36.0));
+        check(d1.get() == 1, "no drag while unlocked");
+        more();
+    })
+    .then(400, || menu(LOCK))
+    .then(400, move || {
+        check(!ui().get_menu_open(), "menu did not close");
+        check(ui().get_locked() && saved().locked, "not locked or not saved");
+        drag(ui().window(), (200.0, 36.0));
+        check(d2.get() == 1, "panel dragged while locked");
+        more();
+    })
+    .then(500, || {
+        snap("65-unlock", ui().window());
+        begin(66, "Collapse to pill from the menu");
+        check(saved().pill.is_none() && alert().0 == 4, "no tip before the first collapse");
+        menu(COLLAPSE);
+    })
+    .then(190, || snap("66-collapse-190ms", ui().window()))
+    .then(800, move || {
+        check(pill::folded() && !ui().window().is_visible(), "not collapsed");
+        frames("collapse", 20);
+        check(alert().0 == 0, format!("tip stays: {:?}", alert()));
+        // Locked: a press that moves is no drag.
+        let p = pill_window();
+        press(p.window(), PILL);
+        hover(p.window(), (PILL.0 + 12.0, PILL.1));
+        check(d3.get() == 1, "pill dragged while locked");
+        release(p.window(), (PILL.0 + 12.0, PILL.1));
+    })
+    .then(1600, || {
+        check(!pill::folded(), "the pill did not open");
+        check(saved().pill.is_some() && alert().0 == 0, "tip is back");
+        more();
+    })
+    .then(400, || menu(LOCK))
+    .then(400, || check(!ui().get_locked() && !saved().locked, "not unlocked"))
+}
 
-    // 66. Screens on which 755 px do not fit at every size.
-    s = s.then(100, || {
-        begin(66, "Scale follows the screen");
-        give(10.0, 4, 98.0, 3 * DAY);
-    });
+/// 67. Screens on which the highest panel does not fit at every size.
+fn screens(s: Script) -> Script {
+    let mut s = s.then(100, || begin(67, "Scale follows the screen"));
     let screens: [(&'static str, FakeScreen); 4] = [
         ("1366x768 at 100%", ((0, 0, 1366, 768), 1.0)),
         ("1366x768 at 100%, taskbar", ((0, 0, 1366, 720), 1.0)),
@@ -597,42 +671,33 @@ pub fn run() {
         ("1920x1080 at 150%, taskbar", ((0, 0, 1920, 1008), 1.5)),
     ];
     for (i, (name, screen)) in screens.into_iter().enumerate() {
-        for size in [WidgetSize::Small, WidgetSize::Medium, WidgetSize::Large] {
+        for size in [Compact, Standard, Spacious] {
             s = s
                 .then(50, move || {
                     FAKE_SCREEN.with(|f| f.set(Some(screen)));
-                    choose_size(size);
+                    // The highest Usage tab: bars and a banner.
+                    set_look(Scene { size, bar: true, ..red_scene("") });
                 })
                 .then(300, move || {
                     put(screen.0 .2 - 100, screen.0 .3 - 100);
                     place::fit_main(&ui());
                 })
                 .then(300, move || {
-                    check_screen(name, screen, size);
-                    if size == WidgetSize::Large {
-                        snap(&format!("66-screen-{i}"), ui().window());
-                    }
-                });
+                    check_screen(name, screen, size, "Usage");
+                    snap(&format!("67-screen-{i}-{}", size.label().to_lowercase()), ui().window());
+                    ui().set_tab(Tab::Stats);
+                })
+                .then(300, move || check_screen(name, screen, size, "Stats"));
         }
-        // The other tab and the Connect screen have the same scale.
+        // The Connect screen: always as Standard.
         s = s
-            .then(50, || ui().set_tab(Tab::Stats))
+            .then(50, || ui().set_setup(true))
             .then(300, move || {
-                check_screen(&format!("{name}, Stats"), screen, WidgetSize::Large);
-                ui().set_setup(true);
-            })
-            .then(300, move || {
-                check_screen(&format!("{name}, Connect"), screen, WidgetSize::Large);
+                check(ui().get_content_width() == 380.0, "Connect screen is not 380 px wide");
+                check_screen(name, screen, Standard, "Connect");
                 ui().set_setup(false);
-                ui().set_tab(Tab::Usage);
             })
             .then(300, || {});
     }
-    s.then(100, || {
-        FAKE_SCREEN.with(|f| f.set(None));
-        choose_size(WidgetSize::Medium);
-        check_real_untouched();
-    })
-    .then(300, finish)
-    .play();
+    s
 }

@@ -1,8 +1,8 @@
 // Models card: line chart of tokens per day, the top 3
 // models, focus on one model, and the range button.
-// Geometry matches src/view.rs (CHART_* and PLOT_* constants).
+// Geometry matches src/view.rs (`chart_size`, PLOT_* constants).
 
-import { Theme, Anim, Tween } from "theme.slint";
+import { Theme, Anim, Tween, Metrics } from "theme.slint";
 import { HoverArea, HoverCard, HoverText } from "hover.slint";
 
 export struct ModelRowData {
@@ -17,7 +17,7 @@ export struct ModelRowData {
 
 export struct ChartLineData {
     name: string,
-    // SVG path commands in chart pixels (310 × 96).
+    // SVG path commands in chart pixels.
     commands: string,
     light: color,
     dark: color,
@@ -44,6 +44,9 @@ export struct ChartDayData {
 }
 
 export struct ChartData {
+    // Without the dates below it.
+    width: length,
+    height: length,
     // Drawn in order; the biggest model is last, on top.
     lines: [ChartLineData],
     // Area under the leading line.
@@ -121,7 +124,7 @@ export component RangeButton inherits Rectangle {
 // Dotted grid line across the plot.
 component DottedLine inherits Rectangle {
     height: 1px;
-    for i in 55: Rectangle {
+    for i in floor(root.width / 5px): Rectangle {
         x: i * 5px;
         width: 2px;
         height: 1px;
@@ -139,7 +142,7 @@ component ChartDetails inherits Rectangle {
     property <length> guide: round(root.day.x / 1phx) * 1phx;
     property <length> dash: round(2px / 1phx) * 1phx;
 
-    for i in floor(86px / (2 * root.dash)): Rectangle {
+    for i in floor((root.height - 10px) / (2 * root.dash)): Rectangle {
         x: root.guide;
         y: 4px + i * 2 * root.dash;
         width: 1phx;
@@ -208,15 +211,19 @@ component ChartDetails inherits Rectangle {
 component Chart inherits Rectangle {
     in property <ChartData> data;
 
-    width: 310px;
-    height: 114px;
+    property <length> plot: root.data.width - 34px;
+    // From the highest value down to 0.
+    property <length> drop: root.data.height - 12px;
 
-    DottedLine { x: 34px; y: 6px; width: 276px; }
-    DottedLine { x: 34px; y: 48px; width: 276px; }
+    width: root.data.width;
+    height: root.data.height + 18px;
+
+    DottedLine { x: 34px; y: 6px; width: root.plot; }
+    DottedLine { x: 34px; y: 6px + root.drop / 2; width: root.plot; }
     Rectangle {
         x: 34px;
-        y: 90px;
-        width: 276px;
+        y: 6px + root.drop;
+        width: root.plot;
         height: 1px;
         background: Theme.border;
     }
@@ -224,7 +231,7 @@ component Chart inherits Rectangle {
     // Y labels, right-aligned left of the plot.
     for label[i] in [root.data.y-max, root.data.y-mid, "0"]: Text {
         x: 0;
-        y: i * 42px;
+        y: i * root.drop / 2;
         width: 28px;
         height: 12px;
         text: label;
@@ -239,15 +246,15 @@ component Chart inherits Rectangle {
     Rectangle {
         x: 0;
         y: 0;
-        width: 34px + 276px * Anim.e + 2px;
-        height: 96px;
+        width: 34px + root.plot * Anim.e + 2px;
+        height: root.data.height;
         clip: true;
 
         Path {
             x: 0;
             y: 0;
-            width: 310px;
-            height: 96px;
+            width: root.data.width;
+            height: root.data.height;
             fit: preserve;
             commands: root.data.area;
             fill: Theme.pick(root.data.area-light, root.data.area-dark)
@@ -259,8 +266,8 @@ component Chart inherits Rectangle {
             x: 0;
             y: 0;
             // Room for the stroke at the last day.
-            width: 312px;
-            height: 96px;
+            width: root.data.width + 2px;
+            height: root.data.height;
             fit: preserve;
             commands: line.commands;
             stroke: Theme.pick(line.light, line.dark);
@@ -272,7 +279,7 @@ component Chart inherits Rectangle {
 
     for tick in root.data.ticks: Text {
         x: tick.x - self.preferred-width / 2;
-        y: 100px;
+        y: root.data.height + 4px;
         height: 14px;
         text: tick.label;
         font-size: 10px;
@@ -287,8 +294,8 @@ component Chart inherits Rectangle {
     area := HoverArea {
         x: 34px;
         y: 0;
-        width: 276px;
-        height: 96px;
+        width: root.plot;
+        height: root.data.height;
         mouse-cursor: crosshair;
         pointed => {
             root.day = round(clamp(self.mouse-x / self.width, 0, 1) * (root.data.days.length - 1));
@@ -298,8 +305,8 @@ component Chart inherits Rectangle {
     if area.on && root.day < root.data.days.length: ChartDetails {
         x: 0;
         y: 0;
-        width: 310px;
-        height: 96px;
+        width: root.data.width;
+        height: root.data.height;
         lines: root.data.lines;
         day: root.data.days[root.day];
     }
@@ -363,7 +370,7 @@ component ModelRow inherits Rectangle {
             }
         }
 
-        HorizontalLayout {
+        if !Metrics.compact: HorizontalLayout {
             padding-left: 16px;
             Text {
                 text: root.data.detail;
@@ -399,13 +406,14 @@ export component ModelsCard inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
 
-    // Rows reach 6 px past the card's 14 px padding, so the layout pads 8 px
-    // (+1 border) and the other parts add 6 px back.
+    // Rows reach 6 px past the card's 14 px padding (Compact 12), so the layout
+    // pads 8 px (+1 border) and the other parts add 6 px back. Compact has
+    // no chart and no details.
     VerticalLayout {
-        padding-top: 15px;
-        padding-bottom: 11px;
-        padding-left: 9px;
-        padding-right: 9px;
+        padding-top: Metrics.compact ? 13px : 15px;
+        padding-bottom: self.padding-top - 4px;
+        padding-left: self.padding-top - 6px;
+        padding-right: self.padding-left;
         spacing: 0px;
 
         HorizontalLayout {
@@ -430,18 +438,18 @@ export component ModelsCard inherits Rectangle {
         if root.models.length > 0: VerticalLayout {
             spacing: 0px;
 
-            Rectangle { height: 12px; }
-
-            HorizontalLayout {
+            if !Metrics.compact: HorizontalLayout {
+                padding-top: 12px;
+                padding-bottom: 4px;
                 padding-left: 6px;
                 padding-right: 6px;
                 Chart { data: root.chart; }
             }
 
-            Rectangle { height: 10px; }
+            Rectangle { height: 6px; }
 
             for m[i] in root.models: VerticalLayout {
-                padding-top: i == 0 ? 0 : 2px;
+                padding-top: i == 0 || Metrics.compact ? 0 : 2px;
                 ModelRow {
                     data: m;
                     focused: root.focused-model == i;

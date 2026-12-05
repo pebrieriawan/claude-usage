@@ -1,7 +1,7 @@
 //! How big the panel is drawn: Windows' scale of the monitor times the
-//! widget's own (less when the highest panel would not fit
-//! the screen). The pill only
-//! follows Windows. UI thread only.
+//! widget's own: 1, less when the highest panel of the chosen "Widget size"
+//! would not fit the screen. The
+//! pill only follows Windows. UI thread only.
 //!
 //! Slint's own scale factor carries both, so everything is laid out as at
 //! 100 % and drawn sharp. Windows and winit know only their half of it:
@@ -10,27 +10,33 @@
 
 use crate::place::{self, Area};
 use crate::{prefs, window, AppWindow};
+use claude_usage::settings::WidgetSize;
 use slint::platform::WindowEvent;
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, PhysicalSize};
 use std::time::Duration;
 
-/// The highest panel (ring view, models and a banner), logical pixels.
-pub const TALLEST: f32 = 755.0;
-/// Kept free besides it, logical pixels.
+/// Kept free besides the panel, logical pixels.
 const MARGIN: f32 = 8.0;
 const SMALLEST: f32 = 0.75;
 
-/// The widget's own scale: the chosen one, unless the highest panel would
-/// not fit. `height`: the work area's, in logical pixels.
-pub fn fit(choice: f32, height: f32) -> f32 {
-    ((height - MARGIN) / TALLEST).min(choice).max(SMALLEST)
+/// The widget's own scale: 1, unless the highest panel of this size would not
+/// fit. `height`: the work area's, in logical pixels.
+pub fn fit(size: WidgetSize, height: f32) -> f32 {
+    ((height - MARGIN) / size.tallest()).clamp(SMALLEST, 1.0)
+}
+
+/// The size the panel has now: the Connect screen is always Standard.
+pub fn size() -> WidgetSize {
+    match crate::ui() {
+        Some(ui) if ui.get_setup() => WidgetSize::Standard,
+        _ => prefs::get().size,
+    }
 }
 
 /// Scale of the panel on a screen with this work area and Windows scale.
 fn total(dpi: f32, area: Option<Area>) -> f32 {
-    let choice = prefs::get().size.factor();
-    dpi * area.map_or(choice, |a| fit(choice, (a.3 - a.1) as f32 / dpi))
+    dpi * area.map_or(1.0, |a| fit(size(), (a.3 - a.1) as f32 / dpi))
 }
 
 /// Scale of the panel on the screen at (or nearest to) the point.
@@ -116,18 +122,21 @@ mod tests {
 
     #[test]
     fn the_highest_panel_fits() {
-        // Room for it: the choice.
-        for c in [0.85, 1.0, 1.15] {
-            assert_eq!(fit(c, 1032.0), c);
+        use WidgetSize::{Compact, Spacious, Standard};
+        for s in [Compact, Standard, Spacious] {
+            assert_eq!(fit(s, 1032.0), 1.0);
+            // 1366 × 768 at 100 %.
+            assert_eq!(fit(s, 768.0), 1.0);
         }
-        // 1366 × 768 at 100 %, and with a taskbar.
-        assert_eq!(fit(1.0, 768.0), 1.0);
-        assert!((fit(1.15, 768.0) - 760.0 / 755.0).abs() < 1e-4);
-        assert!((fit(1.0, 720.0) - 0.943).abs() < 1e-3);
-        // 1920 × 1080 at 150 % with a 40 px taskbar: 89 %.
-        assert!((fit(1.15, 680.0) - 0.89).abs() < 1e-3);
-        assert_eq!(fit(0.85, 680.0), 0.85);
+        // 1920 × 1080 at 150 %: 720 px.
+        assert_eq!(fit(Compact, 720.0), 1.0);
+        assert!((fit(Standard, 720.0) - 712.0 / 760.0).abs() < 1e-4);
+        assert_eq!(fit(Spacious, 720.0), 1.0);
+        // With a taskbar of 48 px.
+        assert!((fit(Standard, 672.0) - 664.0 / 760.0).abs() < 1e-4);
+        assert!((fit(Spacious, 672.0) - 664.0 / 680.0).abs() < 1e-4);
         // Never below 75 %.
-        assert_eq!(fit(1.0, 500.0), 0.75);
+        assert_eq!(fit(Standard, 500.0), 0.75);
     }
+
 }

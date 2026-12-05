@@ -46,8 +46,8 @@
 //! - `latency` (steps 49-51): from the input to the first frame of collapse
 //!   and expand; `latency-pill`: the same, started as the pill.
 //!
-//! - `look` (steps 59-66): menu pages, widget sizes, banners, lock, scale;
-//!   next to the pictures in tests/look.
+//! - `look` (steps 59-67): the pictures in tests/look, menu pages, widget
+//!   sizes, banners, lock, scale.
 //!
 //! The Run entry is written only under `HKCU\Software\ClaudeUsageSelftest`
 //! (`CLAUDE_USAGE_RUN_KEY`), which every run deletes at its start and end.
@@ -59,6 +59,7 @@
 //! demo's (`--demo main`), except for `realtime` and `live`, whose app
 //! folders are `target/selftest/{realtime,live}/appdir`.
 
+mod banners;
 mod latency;
 mod look;
 
@@ -191,7 +192,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
             launch_at_startup: false,
             setup_done: true,
             collapsed: mode == Mode::LatencyPill,
-            size: if mode == Mode::Look { settings::WidgetSize::Small } else { Default::default() },
+            size: if mode == Mode::Look { settings::WidgetSize::Compact } else { Default::default() },
             ..Default::default()
         };
         let s = if mode == Mode::Polish { polish_settings(s) } else { s };
@@ -1186,7 +1187,7 @@ fn realtime() {
             let (level, text) = alert();
             note(format!("alert {level} \"{text}\", footer \"{}\"", ui().get_last_updated()));
             check(
-                level == 1 && text == "Session usage is getting high · 20% left",
+                level == 1 && text == "Session usage is getting high, 20% left",
                 "yellow warning missing",
             );
             check(week().pct == 50, "week not 50%");
@@ -1286,7 +1287,7 @@ fn realtime() {
             let (level, text) = alert();
             note(format!("info line {level} \"{text}\""));
             check(
-                level == 2 && text == "Weekly limit almost reached · 5% left",
+                level == 2 && text == "Weekly limit almost reached, 5% left",
                 "the warning should stay, without the green line",
             );
             snap("18-reset-under-warning", ui().window());

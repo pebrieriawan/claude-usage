@@ -3,8 +3,8 @@
 // box (menu-settings.png). Labels name the action that will happen, or, after
 // a colon, the choice now.
 //
-// `compact` (models-hidden-menu.png): with the models hidden the window is
-// short, so the group titles go and the rows are 28 px instead of 32.
+// `compact` (models-hidden-menu.png): in Compact, or with the models hidden,
+// the window is short, so the group titles go and the rows are 28 px instead of 32.
 // The menu then fits in the window.
 //
 // Open/close animation: the window sets `scale` (0.94 → 1, from
@@ -121,7 +121,7 @@ component Page inherits VerticalLayout {
 export component Menu inherits Rectangle {
     in property <bool> bar-view;
     in property <bool> show-models;
-    // "Small", "Medium" or "Large".
+    // "Compact", "Standard" or "Spacious".
     in property <string> size-label;
     in property <bool> pinned;
     in property <bool> locked;
@@ -135,8 +135,7 @@ export component Menu inherits Rectangle {
     in property <bool> compact;
     in property <float> scale: 1;
     callback activated(MenuAction);
-    // "Widget size": the middle of its row, in the window.
-    callback size-clicked(length);
+    callback size-clicked();
 
     width: 224px * root.scale;
     height: pages.preferred-height;
@@ -178,7 +177,7 @@ export component Menu inherits Rectangle {
                 compact: root.compact;
                 icon: @image-url("../assets/size.svg");
                 label: "Widget size: " + root.size-label;
-                clicked => { root.size-clicked(self.absolute-position.y + self.height / 2); }
+                clicked => { root.size-clicked(); }
             }
 
             Separator { scale: root.scale; }

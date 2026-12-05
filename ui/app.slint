@@ -3,17 +3,17 @@
 // the Connect screen of the first run (connect.slint).
 // The collapsed pill is a window of its own: pill.slint.
 
-import { Theme, Anim, Motion, Clock, Channel, Curve } from "theme.slint";
+import { Theme, Anim, Motion, Clock, Channel, Curve, Metrics } from "theme.slint";
 import { Hover } from "hover.slint";
 import { Header } from "header.slint";
-import { LimitData, RingShape, RingView, BarView, AlertLine, NoticeIcon } from "limits.slint";
+import { LimitData, RingShape, RingRow, RingColumn, BarView, AlertLine, NoticeIcon } from "limits.slint";
 import { ModelRowData, ChartData, ModelsCard } from "models.slint";
 import { StatsData, MonthData, HeatCellData, StatsTab } from "stats.slint";
 import { MenuAction, Menu } from "menu.slint";
 import { PillWindow } from "pill.slint";
 import { ConnectScreen } from "connect.slint";
 
-export { Theme, Motion, Clock, Hover, RingShape, HeatCellData, MenuAction, NoticeIcon, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
+export { Theme, Motion, Clock, Metrics, Hover, RingShape, HeatCellData, MenuAction, NoticeIcon, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
 export { ChartLineData, ChartDayData, ChartPointData, TickData } from "models.slint";
 
 export enum Tab { usage, stats }
@@ -48,7 +48,7 @@ component TabButton inherits Rectangle {
 component Tabs inherits Rectangle {
     in-out property <Tab> current;
 
-    height: 32px;
+    height: Metrics.compact ? 30px : 32px;
     border-radius: 10px;
     background: Theme.tab-track;
 
@@ -84,8 +84,8 @@ component Footer inherits VerticalLayout {
     }
 
     HorizontalLayout {
-        padding-top: 12px;
-        padding-bottom: 20px;
+        padding-top: Metrics.compact ? 10px : 12px;
+        padding-bottom: Metrics.pad;
 
         Text {
             text: root.plan;
@@ -121,9 +121,12 @@ component UsageTab inherits VerticalLayout {
     callback toggle-focus(int);
     callback connect();
 
-    spacing: 12px;
+    // Spacious: the limits are a column beside the models.
+    property <bool> beside: Metrics.spacious && !root.bar-view && root.show-models;
 
-    if !root.bar-view: RingView {
+    spacing: Metrics.row-gap;
+
+    if !root.bar-view && !root.beside: RingRow {
         session: root.session;
         week: root.week;
     }
@@ -133,7 +136,29 @@ component UsageTab inherits VerticalLayout {
         week: root.week;
     }
 
-    if root.show-models: ModelsCard {
+    if root.beside: HorizontalLayout {
+        spacing: Metrics.col-gap;
+
+        RingColumn {
+            width: 148px;
+            session: root.session;
+            week: root.week;
+        }
+
+        ModelsCard {
+            horizontal-stretch: 1;
+            height: 400px;
+            models: root.models;
+            chart: root.chart;
+            focused-model: root.focused-model;
+            range-label: root.range-label;
+            loading: root.loading;
+            cycle-range => { root.cycle-range(); }
+            toggle-focus(i) => { root.toggle-focus(i); }
+        }
+    }
+
+    if root.show-models && !root.beside: ModelsCard {
         models: root.models;
         chart: root.chart;
         focused-model: root.focused-model;
@@ -186,12 +211,12 @@ export component AppWindow inherits Window {
     // Always on top.
     in property <bool> pinned: true;
     in property <bool> locked;
-    in property <string> size-label: "Medium";
+    in property <string> size-label: "Standard";
     in property <bool> playful: true;
     in property <bool> launch-at-startup: true;
 
     // Connect screen instead of the tabs, until Connect or Skip.
-    in-out property <bool> setup;
+    in-out property <bool> setup <=> Metrics.setup;
     // Claude Code's status line runs the bridge.
     in property <bool> connected: true;
     // The screen's "Launch at startup" box.
@@ -207,8 +232,8 @@ export component AppWindow inherits Window {
     callback theme-changed(bool);
     callback tab-changed();
     callback menu-action(MenuAction);
-    // "Widget size" was clicked: the middle of its row.
-    callback next-size(length);
+    // "Widget size" was clicked.
+    callback next-size();
     callback cycle-range();
     callback toggle-focus(int);
 
@@ -236,6 +261,25 @@ export component AppWindow inherits Window {
             Clock.run(Channel.menu-grow, -1, 0, 140ms, 0ms, Curve.accelerate);
             Clock.run(Channel.menu-fade, -1, 0, 120ms, 0ms, Curve.standard);
         }
+        root.grow-for-menu();
+    }
+
+    // A panel shorter than the short menu grows while that is open (200 ms),
+    // down to 10 px below it. The window gets its new size at once, and loses
+    // it again when the panel is back.
+    property <bool> short-menu: !root.setup
+        && (Metrics.compact || (root.tab == Tab.usage && !root.show-models));
+    property <length> menu-room: Metrics.menu-top + 292px;
+    out property <bool> menu-grown: (root.menu-open && root.short-menu) || Clock.panel-grow > 0;
+    // The middle of the menu's "Widget size" row.
+    out property <length> size-row: Metrics.menu-top + (root.short-menu ? 75px : 111px);
+    function grow-for-menu() {
+        Clock.run(Channel.panel-grow, -1, root.menu-open && root.short-menu ? 1 : 0, 200ms, 0ms, Curve.snappy);
+    }
+    changed short-menu => {
+        if (root.menu-open) {
+            root.grow-for-menu();
+        }
     }
 
     // Restarts the chart, ring and bar animations.
@@ -257,11 +301,13 @@ export component AppWindow inherits Window {
 
     // Height of the content. Rust gives the window this size and keeps it on
     // the screen (src/scale.rs, src/place.rs).
-    out property <length> content-height: layout.preferred-height;
+    out property <length> content-height: max(layout.preferred-height, root.menu-grown ? root.menu-room : 0px);
+    out property <length> content-width: Metrics.width;
     callback content-resized();
     // The native window exists and has its scale: until then nothing is drawn.
     in property <bool> ready: true;
     changed content-height => { root.content-resized(); }
+    changed content-width => { root.content-resized(); }
 
     title: "Claude Usage";
     icon: @image-url("../assets/logo.svg");
@@ -280,8 +326,9 @@ export component AppWindow inherits Window {
     preferred-height: 755px;
 
     panel := Rectangle {
-        width: 380px;
-        height: layout.preferred-height;
+        width: Metrics.width;
+        height: layout.preferred-height
+            + max(0px, root.menu-room - layout.preferred-height) * Clock.panel-grow;
         x: 0;
         y: 0;
         visible: !root.folding && root.ready;
@@ -305,10 +352,10 @@ export component AppWindow inherits Window {
             x: 0;
             y: 0;
             width: panel.width;
-            height: panel.height;
-            padding-left: Theme.pad;
-            padding-right: Theme.pad;
-            padding-top: 16px;
+            height: self.preferred-height;
+            padding-left: Metrics.pad;
+            padding-right: Metrics.pad;
+            padding-top: Metrics.compact ? 8px : 16px;
             spacing: 0px;
 
             Header {
@@ -333,14 +380,14 @@ export component AppWindow inherits Window {
                 skip => { root.setup-skip(); }
             }
 
-            if !root.setup: Rectangle { height: 12px; }
+            if !root.setup: Rectangle { height: Metrics.compact ? 6px : 12px; }
 
             if !root.setup: Tabs {
                 current <=> root.tab;
             }
 
             // As in the design: 20 px above the limits, 16 px above Activity.
-            if !root.setup: Rectangle { height: root.tab == Tab.usage ? 20px : 16px; }
+            if !root.setup: Rectangle { height: Metrics.compact ? 12px : root.tab == Tab.usage ? 20px : 16px; }
 
             if !root.setup && root.tab == Tab.usage: UsageTab {
                 session: root.session;
@@ -367,7 +414,7 @@ export component AppWindow inherits Window {
                 cycle-range => { root.cycle-range(); }
             }
 
-            if !root.setup: Rectangle { height: 16px; }
+            if !root.setup: Rectangle { height: Metrics.compact ? 12px : 16px; }
 
             if !root.setup: Footer {
                 plan: root.plan;
@@ -395,14 +442,14 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Under the header, 16 px from the right edge, as in the design. Stays
+    // Under the header, near the right edge, as in the design. Stays
     // while it fades out, but its items no longer act.
     if !root.folding && (root.menu-open || Clock.menu-fade > 0): Menu {
         scale: 0.94 + 0.06 * Clock.menu-grow;
-        x: panel.width - self.width - 16px;
-        y: 56px - 6px * (1 - Clock.menu-grow);
+        x: panel.width - self.width - Metrics.menu-right;
+        y: Metrics.menu-top - 6px * (1 - Clock.menu-grow);
         opacity: Clock.menu-fade;
-        compact: root.tab == Tab.usage && !root.show-models;
+        compact: root.short-menu;
         bar-view: root.bar-view;
         show-models: root.show-models;
         size-label: root.size-label;
@@ -414,16 +461,16 @@ export component AppWindow inherits Window {
         settings <=> root.menu-settings;
         activated(action) => {
             if (root.menu-open) {
-                // Settings stay open, except for Disconnect and Connect.
-                if (action != MenuAction.toggle-startup && action != MenuAction.toggle-playful && action != MenuAction.open-browser) {
+                // The choices under General keep it open.
+                if (action != MenuAction.toggle-startup && action != MenuAction.toggle-playful) {
                     root.menu-open = false;
                 }
                 root.menu-action(action);
             }
         }
-        size-clicked(y) => {
+        size-clicked => {
             if (root.menu-open) {
-                root.next-size(y);
+                root.next-size();
             }
         }
     }

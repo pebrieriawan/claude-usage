@@ -6,6 +6,7 @@
 use crate::collector::limits::{Limits, Window};
 use crate::colors::{Palette, ThemeColor};
 use crate::format;
+use crate::settings::WidgetSize;
 use crate::store::{DayPoint, DayTotal, ModelRow, Snapshot, Tokens, HEATMAP_DAYS, HEATMAP_WEEKS};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 
@@ -238,14 +239,22 @@ pub fn favorite_color(snapshot: &Snapshot, rows: &[ModelRowView], palette: &Pale
     )
 }
 
-/// Chart box, in logical pixels (the Models card's inner width).
-pub const CHART_WIDTH: f32 = 310.0;
-pub const CHART_HEIGHT: f32 = 96.0;
-/// Plot area: x from `PLOT_X` to `CHART_WIDTH`, y from `PLOT_TOP` (highest
-/// value) down to `PLOT_BOTTOM` (zero). Left of it are the y labels.
+/// Plot area of the chart, in logical pixels: x from `PLOT_X` to its width, y
+/// from `PLOT_MARGIN` (highest value) down to as much above its bottom (zero).
+/// Left of it are the y labels.
 pub const PLOT_X: f32 = 34.0;
-pub const PLOT_TOP: f32 = 6.0;
-pub const PLOT_BOTTOM: f32 = 90.0;
+pub const PLOT_MARGIN: f32 = 6.0;
+
+/// Width and height of the chart. Compact has none.
+pub fn chart_size(size: WidgetSize, bar_view: bool, models: usize) -> (f32, f32) {
+    match (size, bar_view) {
+        // As wide as the panel.
+        (WidgetSize::Spacious, true) => (470.0, 120.0),
+        // Fills the card beside the limits.
+        (WidgetSize::Spacious, false) => (310.0, (318.0 - 46.0 * models as f32).max(96.0)),
+        _ => (310.0, 96.0),
+    }
+}
 
 /// One line of the chart.
 #[derive(Debug, Clone, PartialEq)]
@@ -292,8 +301,9 @@ pub struct Chart {
 }
 
 /// Line chart of tokens per day. `focus` is an index into the
-/// models: only that line is drawn and the y axis fits it.
-pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>) -> Chart {
+/// models: only that line is drawn and the y axis fits it. `size`: see
+/// `chart_size`.
+pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>, size: (f32, f32)) -> Chart {
     let n = daily.len();
     if n == 0 || model_count == 0 {
         return Chart::default();
@@ -310,7 +320,8 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>) -> Ch
         .max()
         .unwrap_or(0);
 
-    let plot_w = CHART_WIDTH - PLOT_X;
+    let (width, bottom) = (size.0, size.1 - PLOT_MARGIN);
+    let plot_w = width - PLOT_X;
     let x = |i: usize| {
         if n == 1 {
             PLOT_X + plot_w * i as f32
@@ -320,9 +331,9 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>) -> Ch
     };
     let y = |v: u64| {
         if max == 0 {
-            PLOT_BOTTOM
+            bottom
         } else {
-            PLOT_BOTTOM - (PLOT_BOTTOM - PLOT_TOP) * (v as f64 / max as f64) as f32
+            bottom - (bottom - PLOT_MARGIN) * (v as f64 / max as f64) as f32
         }
     };
     let path = |m: usize| {
@@ -350,7 +361,7 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>) -> Ch
         .collect();
     let right = if n == 1 { x(1) } else { x(n - 1) };
     let area = format!(
-        "{} L{right:.1} {PLOT_BOTTOM:.1} L{PLOT_X:.1} {PLOT_BOTTOM:.1} Z",
+        "{} L{right:.1} {bottom:.1} L{PLOT_X:.1} {bottom:.1} Z",
         path(lead)
     );
 
@@ -366,7 +377,7 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>) -> Ch
         last_index = Some(i);
         ticks.push(Tick {
             label: format::short_date(daily[i].date),
-            x: x(i).clamp(14.0, CHART_WIDTH - 18.0),
+            x: x(i).clamp(14.0, width - 18.0),
         });
     }
 
@@ -569,6 +580,9 @@ pub fn stats(snapshot: &Snapshot) -> StatsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The chart of Standard.
+    const SIZE: (f32, f32) = (310.0, 96.0);
     use chrono::{Duration, NaiveDate, TimeZone};
 
     fn now() -> DateTime<Local> {
@@ -771,7 +785,7 @@ mod tests {
             [0, 0],
             [30, 3],
         ]);
-        let c = chart(&daily, 2, None);
+        let c = chart(&daily, 2, None, SIZE);
         // Smaller model first, biggest drawn last.
         assert_eq!(
             c.lines.iter().map(|l| l.model).collect::<Vec<_>>(),
@@ -797,7 +811,7 @@ mod tests {
         );
 
         // Focus on the small model: the y axis fits it.
-        let c = chart(&daily, 2, Some(1));
+        let c = chart(&daily, 2, Some(1), SIZE);
         assert_eq!(c.days[2].points, [(6.0, "40".to_string())]);
         assert_eq!(c.lines.len(), 1);
         assert_eq!((c.lines[0].model, c.area_model), (1, 1));
@@ -807,11 +821,11 @@ mod tests {
 
     #[test]
     fn chart_edge_cases() {
-        assert_eq!(chart(&[], 2, None), Chart::default());
-        let one = chart(&points(&[[5, 0]]), 1, None);
+        assert_eq!(chart(&[], 2, None, SIZE), Chart::default());
+        let one = chart(&points(&[[5, 0]]), 1, None, SIZE);
         assert_eq!(one.lines[0].commands, "M34.0 6.0 L310.0 6.0");
         assert_eq!(one.ticks.len(), 1);
-        let zero = chart(&points(&[[0, 0], [0, 0]]), 2, None);
+        let zero = chart(&points(&[[0, 0], [0, 0]]), 2, None, SIZE);
         assert_eq!(zero.y_max, "");
         assert!(zero.lines[0].commands.contains("90.0"));
     }

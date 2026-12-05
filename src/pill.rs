@@ -238,7 +238,9 @@ pub fn collapse(ui: &AppWindow) {
     FOLDED.with(|f| f.set(true));
     // Gone at once: it is not part of the panel's picture.
     ui.set_menu_open(false);
-    ui.global::<Clock>().invoke_run(motion::MENU_FADE, -1.0, 0.0, 0, 0, 0);
+    for channel in [motion::MENU_FADE, motion::PANEL_GROW] {
+        ui.global::<Clock>().invoke_run(channel, -1.0, 0.0, 0, 0, 0);
+    }
     // No chart details in the panel's picture.
     ui.global::<Hover>().set_off(true);
 

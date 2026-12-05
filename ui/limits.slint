@@ -1,7 +1,7 @@
 // Session and weekly limits: ring view, bar view and the
 // one-line warning under Models.
 
-import { Theme, Anim, Tween } from "theme.slint";
+import { Theme, Anim, Tween, Metrics } from "theme.slint";
 
 export struct LimitData {
     // Rounded percentage used, 0–100.
@@ -132,8 +132,8 @@ component RingCard inherits Rectangle {
     VerticalLayout {
         padding-top: 17px;
         padding-bottom: 15px;
-        padding-left: 13px;
-        padding-right: 13px;
+        padding-left: 9px;
+        padding-right: 9px;
         spacing: 0px;
 
         HorizontalLayout {
@@ -163,12 +163,32 @@ component RingCard inherits Rectangle {
     }
 }
 
-// Ring view: two cards side by side.
-export component RingView inherits HorizontalLayout {
+// Ring view: two cards below each other (Spacious, beside the models).
+export component RingColumn inherits VerticalLayout {
     in property <LimitData> session;
     in property <LimitData> week;
 
-    spacing: 12px;
+    spacing: Metrics.row-gap;
+
+    RingCard {
+        title: "Current session";
+        data: root.session;
+        vertical-stretch: 1;
+    }
+
+    RingCard {
+        title: "This week";
+        data: root.week;
+        vertical-stretch: 1;
+    }
+}
+
+// Ring view: two cards side by side.
+export component RingRow inherits HorizontalLayout {
+    in property <LimitData> session;
+    in property <LimitData> week;
+
+    spacing: Metrics.col-gap;
 
     RingCard {
         title: "Current session";
@@ -299,7 +319,7 @@ component ConnectButton inherits Rectangle {
     }
 }
 
-export enum NoticeIcon { alert, check, link, zap, moon, gift, bulb }
+export enum NoticeIcon { alert, check, link, zap, moon, hourglass, bulb }
 
 // Banner under Models (src/notice.rs): level 1
 // yellow, 2 red, 3 green, 4 blue. One line. With the link icon (limits not
@@ -332,7 +352,7 @@ export component AlertLine inherits Rectangle {
                     : root.icon == NoticeIcon.link ? @image-url("../assets/link-bold.svg")
                     : root.icon == NoticeIcon.zap ? @image-url("../assets/zap.svg")
                     : root.icon == NoticeIcon.moon ? @image-url("../assets/moon-bold.svg")
-                    : root.icon == NoticeIcon.gift ? @image-url("../assets/gift.svg")
+                    : root.icon == NoticeIcon.hourglass ? @image-url("../assets/hourglass.svg")
                     : root.icon == NoticeIcon.bulb ? @image-url("../assets/bulb.svg")
                     : @image-url("../assets/alert.svg");
                 width: 14px;

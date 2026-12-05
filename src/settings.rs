@@ -3,7 +3,7 @@
 //! ```json
 //! {"theme":"light","view":"ring","tab":"usage","range":"all",
 //!  "show_models":true,"always_on_top":true,"launch_at_startup":true,
-//!  "size":"medium","playful":true,"locked":false,
+//!  "size":"standard","playful":true,"locked":false,
 //!  "window":{"x":1520,"y":20},"collapsed":false,"pill":{"x":1690,"y":8},
 //!  "setup_done":true,
 //!  "previous_status_line":{"type":"command","command":"…"}}
@@ -46,40 +46,54 @@ pub enum TabChoice {
     Stats,
 }
 
-/// Widget size: how big the panel is drawn (src/scale.rs). The pill never
-/// changes.
+/// Widget size: each has a layout of its own (`Metrics` in ui/theme.slint).
+/// The pill and the Connect screen never change. The aliases are the names of
+/// versions that only drew the panel bigger or smaller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WidgetSize {
-    Small,
+    #[serde(alias = "small")]
+    Compact,
     #[default]
-    Medium,
-    Large,
+    #[serde(alias = "medium")]
+    Standard,
+    #[serde(alias = "large")]
+    Spacious,
 }
 
 impl WidgetSize {
-    pub fn factor(self) -> f32 {
+    /// The highest panel of this size, logical pixels.
+    pub fn tallest(self) -> f32 {
         match self {
-            WidgetSize::Small => 0.85,
-            WidgetSize::Medium => 1.0,
-            WidgetSize::Large => 1.15,
+            WidgetSize::Compact => 640.0,
+            WidgetSize::Standard => 760.0,
+            WidgetSize::Spacious => 680.0,
+        }
+    }
+
+    /// `Metrics.choice` in ui/theme.slint.
+    pub fn index(self) -> i32 {
+        match self {
+            WidgetSize::Compact => 0,
+            WidgetSize::Standard => 1,
+            WidgetSize::Spacious => 2,
         }
     }
 
     /// The next one, for the menu.
     pub fn next(self) -> WidgetSize {
         match self {
-            WidgetSize::Medium => WidgetSize::Large,
-            WidgetSize::Large => WidgetSize::Small,
-            WidgetSize::Small => WidgetSize::Medium,
+            WidgetSize::Standard => WidgetSize::Spacious,
+            WidgetSize::Spacious => WidgetSize::Compact,
+            WidgetSize::Compact => WidgetSize::Standard,
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            WidgetSize::Small => "Small",
-            WidgetSize::Medium => "Medium",
-            WidgetSize::Large => "Large",
+            WidgetSize::Compact => "Compact",
+            WidgetSize::Standard => "Standard",
+            WidgetSize::Spacious => "Spacious",
         }
     }
 }
@@ -152,7 +166,7 @@ impl Default for Settings {
             show_models: true,
             always_on_top: true,
             launch_at_startup: true,
-            size: WidgetSize::Medium,
+            size: WidgetSize::Standard,
             playful: true,
             locked: false,
             late_night: None,
@@ -239,7 +253,7 @@ mod tests {
             show_models: false,
             always_on_top: false,
             launch_at_startup: false,
-            size: WidgetSize::Large,
+            size: WidgetSize::Spacious,
             playful: false,
             locked: true,
             late_night: NaiveDate::from_ymd_opt(2026, 12, 4),
@@ -280,7 +294,7 @@ mod tests {
         assert!(!s.collapsed);
         assert_eq!(s.pill, None);
         assert!(!s.setup_done);
-        assert_eq!((s.size, s.playful, s.locked), (WidgetSize::Medium, true, false));
+        assert_eq!((s.size, s.playful, s.locked), (WidgetSize::Standard, true, false));
         assert_eq!(s.late_night, None);
         assert_eq!(s.previous_status_line, None);
         assert_eq!(s.other.get("later_field"), Some(&serde_json::json!({"a":1})));
@@ -290,6 +304,24 @@ mod tests {
         assert!(again.contains("later_field"), "{again}");
         assert!(!again.contains("plan"), "{again}");
         assert!(!again.contains("previous_status_line"), "{again}");
+    }
+
+    /// Files of versions that had Small, Medium and Large.
+    #[test]
+    fn old_names() {
+        for (name, size) in [
+            ("small", WidgetSize::Compact),
+            ("medium", WidgetSize::Standard),
+            ("large", WidgetSize::Spacious),
+            ("compact", WidgetSize::Compact),
+            ("standard", WidgetSize::Standard),
+            ("spacious", WidgetSize::Spacious),
+        ] {
+            let s: Settings = serde_json::from_value(serde_json::json!({ "size": name })).unwrap();
+            assert_eq!(s.size, size, "{name}");
+        }
+        let json = serde_json::to_value(Settings { size: WidgetSize::Compact, ..Default::default() }).unwrap();
+        assert_eq!(json["size"], "compact");
     }
 
     #[test]

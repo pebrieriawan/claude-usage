@@ -2,7 +2,7 @@
 // overview of the selected range. Text comes from src/view.rs (`stats`,
 // `heatmap`).
 
-import { Theme, Anim } from "theme.slint";
+import { Theme, Anim, Metrics } from "theme.slint";
 import { RangeButton } from "models.slint";
 import { HoverArea, HoverCard, HoverText } from "hover.slint";
 
@@ -45,8 +45,9 @@ export struct HeatCellData {
 
 // Grid geometry.
 global Heat {
-    out property <length> cell: 14px;
-    out property <length> pitch: 18px;
+    out property <length> cell: Metrics.cell;
+    out property <length> pitch: Metrics.pitch;
+    out property <length> gap: pitch - cell;
     // Left of the grid: the weekday labels.
     out property <length> grid-x: 28px;
     // Above the grid: the month labels.
@@ -113,8 +114,10 @@ component Heatmap inherits Rectangle {
     in property <[HeatCellData]> cells;
     in property <[MonthData]> months;
 
-    width: 310px;
-    height: 166px;
+    property <length> legend-y: Heat.grid-y + 7 * Heat.pitch - Heat.gap + 10px;
+
+    width: Heat.grid-x + 15 * Heat.pitch - Heat.gap;
+    height: root.legend-y + 14px;
 
     for m in root.months: Label {
         x: Heat.grid-x + m.week * Heat.pitch;
@@ -124,7 +127,7 @@ component Heatmap inherits Rectangle {
 
     for day[i] in [{ label: "Mon", row: 1 }, { label: "Wed", row: 3 }, { label: "Fri", row: 5 }]: Label {
         x: 0;
-        y: Heat.grid-y + day.row * Heat.pitch;
+        y: Heat.grid-y + day.row * Heat.pitch + (Heat.cell - self.height) / 2;
         text: day.label;
     }
 
@@ -135,7 +138,7 @@ component Heatmap inherits Rectangle {
         height: self.width;
         x: Heat.grid-x + floor(i / 7) * Heat.pitch + (Heat.cell - self.width) / 2;
         y: Heat.grid-y + mod(i, 7) * Heat.pitch + (Heat.cell - self.height) / 2;
-        border-radius: 3px * (0.6 + 0.4 * self.grow);
+        border-radius: Metrics.cell-radius * (0.6 + 0.4 * self.grow);
         visible: cell.level >= 0 && self.grow > 0;
         background: Theme.heat(cell.level).with-alpha(self.grow);
     }
@@ -143,13 +146,13 @@ component Heatmap inherits Rectangle {
     // Legend.
     Label {
         x: Heat.grid-x;
-        y: 152px;
+        y: root.legend-y;
         text: "Less";
     }
 
     for level in 5: Rectangle {
         x: 56px + level * 14px;
-        y: 154px;
+        y: root.legend-y + 2px;
         width: 10px;
         height: 10px;
         border-radius: 2px;
@@ -158,7 +161,7 @@ component Heatmap inherits Rectangle {
 
     Label {
         x: 128px;
-        y: 152px;
+        y: root.legend-y;
         text: "More";
     }
 
@@ -171,11 +174,11 @@ component Heatmap inherits Rectangle {
     area := HoverArea {
         x: Heat.grid-x;
         y: Heat.grid-y;
-        width: 15 * Heat.pitch - 4px;
-        height: 7 * Heat.pitch - 4px;
+        width: 15 * Heat.pitch - Heat.gap;
+        height: 7 * Heat.pitch - Heat.gap;
         pointed => {
-            root.week = clamp(floor((self.mouse-x + 2px) / Heat.pitch), 0, 14);
-            root.weekday = clamp(floor((self.mouse-y + 2px) / Heat.pitch), 0, 6);
+            root.week = clamp(floor((self.mouse-x + Heat.gap / 2) / Heat.pitch), 0, 14);
+            root.weekday = clamp(floor((self.mouse-y + Heat.gap / 2) / Heat.pitch), 0, 6);
         }
     }
 
@@ -184,15 +187,16 @@ component Heatmap inherits Rectangle {
         y: Heat.grid-y + root.weekday * Heat.pitch - 2.5px;
         width: Heat.cell + 5px;
         height: Heat.cell + 5px;
-        border-radius: 5.5px;
+        border-radius: Metrics.cell-radius + 2.5px;
         border-width: 1.5px;
         border-color: Theme.text;
     }
 
     // Above the day; below it in the top three rows.
     if root.tip-on: DayTip {
-        x: clamp(Heat.grid-x + root.week * Heat.pitch + 7px - self.width / 2, 2px, 310px - self.width);
-        y: Heat.grid-y + root.weekday * Heat.pitch + (root.weekday < 3 ? 20px : self.idle ? -52px : -self.height - 3px);
+        x: clamp(Heat.grid-x + root.week * Heat.pitch + Heat.cell / 2 - self.width / 2, 2px,
+            Heat.grid-x + 15 * Heat.pitch - Heat.gap + 8px - self.width);
+        y: Heat.grid-y + root.weekday * Heat.pitch + (root.weekday < 3 ? Heat.cell + 6px : self.idle ? -52px : -self.height - 3px);
         day: root.pointed;
     }
 }
@@ -243,6 +247,7 @@ component ActivityCard inherits Card {
         HorizontalLayout {
             padding-left: 6px;
             padding-right: 6px;
+            alignment: start;
             Heatmap {
                 cells: root.cells;
                 months: root.months;
@@ -251,8 +256,17 @@ component ActivityCard inherits Card {
     }
 }
 
+// The overview's columns.
+global Columns {
+    out property <int> count: Metrics.spacious ? 4 : 2;
+    // In the card's padding, 12 px apart.
+    out property <length> width: (Metrics.width - 2 * Metrics.pad - 30px - (count - 1) * 12px) / count;
+}
+
 // One figure of the overview: label above, value below.
 component Figure inherits VerticalLayout {
+    // Its place, counted row by row.
+    in property <int> at;
     in property <string> label;
     in property <string> value;
     // Small text after the value ("/ 63").
@@ -262,8 +276,10 @@ component Figure inherits VerticalLayout {
     in property <color> dot-color;
 
     spacing: 0px;
-    // Two equal columns in the 310 px card, 12 px apart.
-    width: 149px;
+    x: mod(root.at, Columns.count) * (Columns.width + 12px);
+    y: floor(root.at / Columns.count) * 50px;
+    width: Columns.width;
+    height: 37px;
 
     Text {
         height: 16px;
@@ -318,41 +334,28 @@ component OverviewCard inherits Card {
         padding: 15px;
         spacing: 0px;
 
-        VerticalLayout {
-            spacing: 13px;
+        Rectangle {
+            height: 8 / Columns.count * 50px - 13px;
 
-            HorizontalLayout {
-                spacing: 12px;
-                Figure {
-                    label: "Favorite model";
-                    value: root.data.favorite;
-                    dot: root.data.has-favorite;
-                    dot-color: Theme.pick(root.data.favorite-light, root.data.favorite-dark);
-                }
-                Figure { label: "Total tokens"; value: root.data.total; }
+            Figure {
+                at: 0;
+                label: "Favorite model";
+                value: root.data.favorite;
+                dot: root.data.has-favorite;
+                dot-color: Theme.pick(root.data.favorite-light, root.data.favorite-dark);
             }
-
-            HorizontalLayout {
-                spacing: 12px;
-                Figure { label: "Sessions"; value: root.data.sessions; }
-                Figure {
-                    label: "Active days";
-                    value: root.data.active-days;
-                    suffix: root.data.span;
-                }
+            Figure { at: 1; label: "Total tokens"; value: root.data.total; }
+            Figure { at: 2; label: "Sessions"; value: root.data.sessions; }
+            Figure {
+                at: 3;
+                label: "Active days";
+                value: root.data.active-days;
+                suffix: root.data.span;
             }
-
-            HorizontalLayout {
-                spacing: 12px;
-                Figure { label: "Most active day"; value: root.data.most-active-day; }
-                Figure { label: "Longest session"; value: root.data.longest-session; }
-            }
-
-            HorizontalLayout {
-                spacing: 12px;
-                Figure { label: "Longest streak"; value: root.data.longest-streak; }
-                Figure { label: "Current streak"; value: root.data.current-streak; }
-            }
+            Figure { at: 4; label: "Most active day"; value: root.data.most-active-day; }
+            Figure { at: 5; label: "Longest session"; value: root.data.longest-session; }
+            Figure { at: 6; label: "Longest streak"; value: root.data.longest-streak; }
+            Figure { at: 7; label: "Current streak"; value: root.data.current-streak; }
         }
 
         // Token split.
