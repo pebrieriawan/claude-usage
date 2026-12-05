@@ -10,11 +10,11 @@ import { LimitData, BarStack, BarRow, AlertLine, NoticeIcon } from "limits.slint
 import { TankRow, TankColumn, Wave, Waves } from "tank.slint";
 import { ModelRowData, ChartData, ModelsCard } from "models.slint";
 import { StatsData, MonthData, HeatCellData, StatsTab } from "stats.slint";
-import { MenuAction, Menu } from "menu.slint";
+import { MenuAction, MenuPage, Menu } from "menu.slint";
 import { PillWindow } from "pill.slint";
 import { ConnectScreen } from "connect.slint";
 
-export { Theme, Motion, Clock, Metrics, Hover, Wave, Waves, HeatCellData, MenuAction, NoticeIcon, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
+export { Theme, Motion, Clock, Metrics, Hover, Wave, Waves, HeatCellData, MenuAction, MenuPage, NoticeIcon, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
 export { ChartLineData, ChartDayData, ChartPointData, TickData } from "models.slint";
 
 export enum Tab { usage, stats }
@@ -212,8 +212,8 @@ export component AppWindow inherits Window {
 
     // ⋮ menu.
     in-out property <bool> menu-open;
-    // On its Settings page.
-    in-out property <bool> menu-settings;
+    // Its page: it always opens on the main one.
+    in-out property <MenuPage> menu-page;
     // Always on top.
     in property <bool> pinned: true;
     in property <bool> locked;
@@ -238,8 +238,6 @@ export component AppWindow inherits Window {
     callback theme-changed(bool);
     callback tab-changed();
     callback menu-action(MenuAction);
-    // "Widget size" was clicked.
-    callback next-size();
     callback cycle-range();
     callback toggle-focus(int);
 
@@ -277,8 +275,8 @@ export component AppWindow inherits Window {
         && (Metrics.compact || (root.tab == Tab.usage && !root.show-models));
     property <length> menu-room: Metrics.menu-top + 292px;
     out property <bool> menu-grown: (root.menu-open && root.short-menu) || Clock.panel-grow > 0;
-    // The middle of the menu's "Widget size" row.
-    out property <length> size-row: Metrics.menu-top + (root.short-menu ? 75px : 111px);
+    // The panel without the room for the menu.
+    out property <length> panel-height: layout.preferred-height;
     function grow-for-menu() {
         Clock.run(Channel.panel-grow, -1, root.menu-open && root.short-menu ? 1 : 0, 200ms, 0ms, Curve.snappy);
     }
@@ -375,7 +373,7 @@ export component AppWindow inherits Window {
                     root.theme-changed(Theme.dark);
                 }
                 open-menu => {
-                    root.menu-settings = false;
+                    root.menu-page = MenuPage.main;
                     root.menu-open = !root.menu-open;
                 }
             }
@@ -465,19 +463,13 @@ export component AppWindow inherits Window {
         launch-at-startup: root.launch-at-startup;
         playful: root.playful;
         connected: root.connected;
-        settings <=> root.menu-settings;
+        page <=> root.menu-page;
+        // Every choice, toggle and action closes the menu; it stays on its
+        // page while it fades out, and opens again on the main one.
         activated(action) => {
             if (root.menu-open) {
-                // The choices under General keep it open.
-                if (action != MenuAction.toggle-startup && action != MenuAction.toggle-playful) {
-                    root.menu-open = false;
-                }
+                root.menu-open = false;
                 root.menu-action(action);
-            }
-        }
-        size-clicked => {
-            if (root.menu-open) {
-                root.next-size();
             }
         }
     }

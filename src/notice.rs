@@ -1,7 +1,7 @@
 //! The banner under Models:
 //! one at a time, the first of `Kind`s that applies. Red is
 //! always plain. The others have a few playful lines each, and a plain one
-//! for "Playful messages: Off". Plain data, so it can be tested without a
+//! for "Playful messages" off. Plain data, so it can be tested without a
 //! window.
 
 use crate::collector::limits::{Limits, Window};

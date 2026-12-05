@@ -1513,13 +1513,13 @@ fn startup_box() -> (f32, f32) {
     (20.0 + 8.0, row_y())
 }
 // ⋮ menu items (tests/look/menu-open.png, and models-hidden-menu.png).
-const MENU_MODELS: (f32, f32) = (256.0, 135.0);
+const MENU_MODELS: (f32, f32) = (256.0, 167.0);
 const MENU_SETTINGS: (f32, f32) = (256.0, 339.0);
 const MENU_TRAY: (f32, f32) = (256.0, 371.0);
 /// On the Settings page (menu-settings.png).
 const MENU_STARTUP: (f32, f32) = (256.0, 144.0);
-const MENU_CONNECT: (f32, f32) = (256.0, 275.0);
-const COMPACT_MODELS: (f32, f32) = (256.0, 103.0);
+const MENU_CONNECT: (f32, f32) = (256.0, 266.0);
+const COMPACT_MODELS: (f32, f32) = (256.0, 131.0);
 
 fn open_menu() {
     click(ui().window(), MORE);
@@ -1768,8 +1768,7 @@ fn setup() {
             check(app_settings().previous_status_line == Some(original_line()), "old line not stored again");
             check(test_entry().current().is_some() && ui.get_launch_at_startup(), "Run entry not back");
             check(backups().len() == 3, format!("{} backups", backups().len()));
-            check(ui.get_menu_open(), "a General item closed the menu");
-            click(ui.window(), OUTSIDE_MENU);
+            check(!ui.get_menu_open(), "Launch at startup kept the menu open");
         })
         // 27. A second start, from the Run entry's command, while hidden.
         .then(300, || {

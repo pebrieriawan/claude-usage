@@ -239,12 +239,6 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         prefs::update(|s| s.tab = tab);
     });
     let weak = ui.as_weak();
-    ui.on_next_size(move || {
-        if let Some(ui) = weak.upgrade() {
-            next_size(&ui);
-        }
-    });
-    let weak = ui.as_weak();
     ui.on_menu_action(move |action| {
         if let Some(ui) = weak.upgrade() {
             menu_action(&ui, action);
@@ -325,28 +319,46 @@ pub(crate) fn show_size(ui: &AppWindow, size: WidgetSize) {
     ui.global::<Metrics>().set_choice(size.index());
 }
 
-/// "Widget size": the next one, with the menu still open. The panel grows or
-/// shrinks from its right edge, and the row that was clicked stays under the
-/// pointer.
-fn next_size(ui: &AppWindow) {
-    let win = ui.window();
-    let (at, width) = (win.position(), win.size().width as i32);
-    let row = ui.get_size_row() * win.scale_factor();
-    let size = prefs::get().size.next();
+/// Size › in the menu: that size, with its own layout. The panel's top-right
+/// corner stays where it is.
+fn choose_size(ui: &AppWindow, size: WidgetSize) {
+    if prefs::get().size == size {
+        return;
+    }
     prefs::update(|s| s.size = size);
-    show_size(ui, size);
-    app::with_app(app::App::relayout);
-    place::forget_menu();
-    scale::apply(ui);
-    let new = win.scale_factor();
-    let x = at.x + width - place::main_size(ui, new).0;
-    let y = at.y + (row - ui.get_size_row() * new).round() as i32;
-    win.set_position(place::main_start(ui, x, y));
-    ui.invoke_replay();
+    reshape(ui, || {
+        show_size(ui, size);
+        app::with_app(app::App::relayout);
+    });
 }
 
-/// Runs a ⋮ menu item. The menu has closed already, unless the
-/// item keeps it open (ui/app.slint).
+/// Display › in the menu: tank or bar view.
+fn choose_view(ui: &AppWindow, bar: bool) {
+    if ui.get_bar_view() == bar {
+        return;
+    }
+    prefs::update(|s| s.view = if bar { LimitView::Bar } else { LimitView::Tank });
+    reshape(ui, || {
+        ui.set_bar_view(bar);
+        app::with_app(app::App::relayout);
+    });
+}
+
+/// Another size or view: the top-right corner stays and the panel stays on
+/// the screen. Its new place is saved once it has settled (the menu's room
+/// is gone, the new height is known).
+fn reshape(ui: &AppWindow, change: impl FnOnce()) {
+    place::keep_corner(ui, change);
+    ui.invoke_replay();
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
+        let Some(p) = weak.upgrade().and_then(|ui| place::own_place(&ui)) else { return };
+        prefs::update(|s| s.window = Some(Position { x: p.x, y: p.y }));
+    });
+}
+
+/// Runs a ⋮ menu item. The menu has closed already
+/// (ui/app.slint).
 fn menu_action(ui: &AppWindow, action: MenuAction) {
     match action {
         MenuAction::OpenBrowser => {
@@ -355,13 +367,11 @@ fn menu_action(ui: &AppWindow, action: MenuAction) {
                 let _ = open::that_detached(USAGE_URL);
             }
         }
-        MenuAction::ToggleView => {
-            let bar = !ui.get_bar_view();
-            ui.set_bar_view(bar);
-            app::with_app(app::App::relayout);
-            ui.invoke_replay();
-            prefs::update(|s| s.view = if bar { LimitView::Bar } else { LimitView::Tank });
-        }
+        MenuAction::ShowTank => choose_view(ui, false),
+        MenuAction::ShowBar => choose_view(ui, true),
+        MenuAction::SizeCompact => choose_size(ui, WidgetSize::Compact),
+        MenuAction::SizeStandard => choose_size(ui, WidgetSize::Standard),
+        MenuAction::SizeSpacious => choose_size(ui, WidgetSize::Spacious),
         MenuAction::ToggleModels => {
             let show = !ui.get_show_models();
             ui.set_show_models(show);
@@ -390,7 +400,7 @@ fn menu_action(ui: &AppWindow, action: MenuAction) {
         MenuAction::ToggleConnect => connect::toggle(ui),
         MenuAction::ToggleStartup => {
             let enabled = !ui.get_launch_at_startup();
-            // The label keeps telling the truth if the registry refuses.
+            // The check keeps telling the truth if the registry refuses.
             if prefs::apply_startup(enabled).is_ok() {
                 ui.set_launch_at_startup(enabled);
                 prefs::update(|s| s.launch_at_startup = enabled);

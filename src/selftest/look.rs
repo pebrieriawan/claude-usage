@@ -1,5 +1,5 @@
 //! `--selftest look` (steps 59-67): every picture in tests/look that shows
-//! the panel, the menu's two pages, the widget sizes, every banner, Lock
+//! the panel, the menu's pages, the widget sizes, every banner, Lock
 //! position, Collapse to pill and the scale that follows the screen.
 //!
 //! The screen is a made-up one (`window::FAKE_SCREEN`), so each picture has the
@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::window::{FakeScreen, FAKE_SCREEN};
-use crate::{prefs, scale, Metrics};
+use crate::{prefs, scale, MenuPage, Metrics};
 use claude_usage::collector::jsonl::UsageEvent;
 use claude_usage::collector::limits::{Limits, Window};
 use claude_usage::notice;
@@ -23,7 +23,10 @@ const ROOMY: FakeScreen = ((0, 0, 1920, 1040), 1.0);
 const FAR_APART: f64 = 0.10;
 
 // Rows of the menu's main page.
-const SIZE: i32 = 2;
+const DISPLAY: i32 = 0;
+const SIZE: i32 = 1;
+const MODELS: i32 = 2;
+const ON_TOP: i32 = 3;
 const LOCK: i32 = 4;
 const COLLAPSE: i32 = 5;
 const SETTINGS: i32 = 6;
@@ -31,14 +34,18 @@ const SETTINGS: i32 = 6;
 const BACK: f32 = 77.0;
 const STARTUP: f32 = 144.0;
 const PLAYFUL: f32 = 176.0;
-const BROWSER: f32 = 243.0;
+const BROWSER: f32 = 234.0;
+
+/// Height of a group title and of a row: the short menu has no titles.
+fn menu_rows() -> (i32, i32) {
+    let ui = ui();
+    let short = ui.global::<Metrics>().get_compact() || (ui.get_tab() == Tab::Usage && !ui.get_show_models());
+    if short { (0, 28) } else { (26, 32) }
+}
 
 /// Middle of a row of the main page.
 fn row(i: i32) -> f32 {
-    let ui = ui();
-    let m = ui.global::<Metrics>();
-    let short = m.get_compact() || (ui.get_tab() == Tab::Usage && !ui.get_show_models());
-    let (title, high) = if short { (0, 28) } else { (26, 32) };
+    let (title, high) = menu_rows();
     let mut y = 5 + title + i * high + high / 2;
     if i >= 3 {
         y += 9 + title;
@@ -46,7 +53,24 @@ fn row(i: i32) -> f32 {
     if i >= 6 {
         y += 9;
     }
-    m.get_menu_top() + y as f32
+    ui().global::<Metrics>().get_menu_top() + y as f32
+}
+
+/// Middle of a choice on the Display or Size page: under "‹ Title" and a line.
+fn choice(i: i32) -> f32 {
+    let (_, high) = menu_rows();
+    ui().global::<Metrics>().get_menu_top() + (5 + high + 9 + i * high + high / 2) as f32
+}
+
+fn page() -> MenuPage {
+    ui().get_menu_page()
+}
+
+/// The panel's top-right corner, physical pixels.
+fn corner() -> (i32, i32) {
+    let w = ui();
+    let (p, s) = (w.window().position(), w.window().size());
+    (p.x + s.width as i32, p.y)
 }
 
 fn menu_at(y: f32) {
@@ -255,7 +279,7 @@ struct Scene {
     dark: bool,
     hidden: bool,
     stats: bool,
-    /// 1: open, 2: on its Settings page.
+    /// 1: open, 2: on its Settings page, 3: Display, 4: Size.
     menu: u8,
     /// History of a `--demo` scenario.
     history: &'static str,
@@ -309,6 +333,8 @@ fn scenes() -> Vec<Scene> {
         Scene { menu: 2, ..hidden("menu-settings-compact") },
         Scene { menu: 1, ..red_scene("menu-open") },
         Scene { menu: 2, ..red_scene("menu-settings") },
+        Scene { menu: 3, ..red_scene("menu-display") },
+        Scene { menu: 4, ..red_scene("menu-size") },
         off("not-connected"),
         Scene { dark: true, ..off("not-connected-dark") },
         Scene { bar: true, ..off("not-connected-bar") },
@@ -381,8 +407,11 @@ fn add_scene(script: Script, s: Scene) -> Script {
             }
         })
         .then(400, move || {
-            if s.menu == 2 {
-                menu(SETTINGS);
+            match s.menu {
+                2 => menu(SETTINGS),
+                3 => menu(DISPLAY),
+                4 => menu(SIZE),
+                _ => {}
             }
             if let Some(day) = s.day {
                 point_chart(day as f32 / 62.0, 50.0);
@@ -497,6 +526,7 @@ pub fn run() {
     s = menu_pages(s);
     s = sizes(s);
     s = short_panel(s);
+    s = short_panel_choice(s);
     s = s
         // 63, 64. Banners, in both lengths.
         .then(500, red)
@@ -526,81 +556,170 @@ pub fn run() {
         .play();
 }
 
-/// 61. The menu's pages, and which items close it.
+/// 61. The menu's pages, and which items close it: every choice, toggle and
+/// action does; only › and ‹ change the page.
 fn menu_pages(s: Script) -> Script {
     s.then(100, || {
         pace();
-        begin(61, "Menu and Settings");
+        begin(61, "Menu pages");
         set_look(scene(""));
     })
     .then(500, more)
-    .then(500, || menu(SETTINGS))
-    .then(300, || {
-        check(ui().get_menu_open() && ui().get_menu_settings(), "Settings not open");
-        menu_at(STARTUP);
-        check(ui().get_menu_open() && ui().get_launch_at_startup(), "General item closed the menu");
-        menu_at(STARTUP);
-        menu_at(PLAYFUL);
-        check(ui().get_menu_open() && !ui().get_playful() && !saved().playful, "Playful not off");
+    .then(400, || {
+        check(ui().get_menu_open() && page() == MenuPage::Main, "menu not open on its main page");
+        menu(SETTINGS);
     })
-    .then(200, || {
+    .then(300, || {
+        check(ui().get_menu_open() && page() == MenuPage::Settings, "Settings not open");
+        menu_at(STARTUP);
+        check(!ui().get_menu_open(), "Launch at startup kept the menu open");
+        check(ui().get_launch_at_startup() && saved().launch_at_startup, "Launch at startup not on");
+    })
+    .then(400, more)
+    .then(400, || {
+        check(page() == MenuPage::Main, "opens on Settings");
+        menu(SETTINGS);
+    })
+    .then(300, || {
+        snap("61-settings-startup-on", ui().window());
+        menu_at(STARTUP);
+        check(!ui().get_launch_at_startup() && !saved().launch_at_startup, "Launch at startup not off");
+    })
+    .then(400, more)
+    .then(300, || menu(SETTINGS))
+    .then(300, || {
+        menu_at(PLAYFUL);
+        check(!ui().get_menu_open(), "Playful messages kept the menu open");
+        check(!ui().get_playful() && !saved().playful, "Playful not off");
+    })
+    .then(400, more)
+    .then(300, || menu(SETTINGS))
+    .then(300, || {
         snap("61-playful-off", ui().window());
         menu_at(PLAYFUL);
         check(ui().get_playful() && saved().playful, "Playful not on again");
-        menu_at(BROWSER);
-        check(!ui().get_menu_open(), "Open usage in browser keeps the menu open");
     })
-    .then(300, more)
+    .then(400, more)
+    .then(300, || menu(SETTINGS))
+    .then(300, || {
+        menu_at(BROWSER);
+        check(!ui().get_menu_open(), "Open usage in browser kept the menu open");
+    })
+    .then(400, more)
     .then(300, || menu(SETTINGS))
     .then(200, || menu_at(BACK))
     .then(200, || {
-        check(ui().get_menu_open() && !ui().get_menu_settings(), "not back on the main page");
-        menu(SETTINGS);
+        check(ui().get_menu_open() && page() == MenuPage::Main, "‹ Settings: not back on the main page");
+        menu(DISPLAY);
+    })
+    .then(300, || {
+        check(ui().get_menu_open() && page() == MenuPage::Display, "Display › did not open its page");
+        menu_at(BACK);
     })
     .then(200, || {
-        check(ui().get_menu_settings(), "Settings not open again");
+        check(ui().get_menu_open() && page() == MenuPage::Main, "‹ Display: not back");
+        menu(SIZE);
+    })
+    .then(300, || {
+        check(ui().get_menu_open() && page() == MenuPage::Size, "Size › did not open its page");
         outside();
     })
     .then(400, more)
     .then(400, || {
-        check(ui().get_menu_open() && !ui().get_menu_settings(), "opens on Settings");
-        outside();
+        check(ui().get_menu_open() && page() == MenuPage::Main, "opens on Size");
+        // Toggles on the main page.
+        menu(MODELS);
+        check(!ui().get_menu_open(), "Model usage kept the menu open");
+        check(!ui().get_show_models() && !saved().show_models, "models not hidden");
+    })
+    .then(400, more)
+    .then(400, || {
+        snap("61-models-off", ui().window());
+        menu(MODELS);
+        check(ui().get_show_models() && saved().show_models, "models not shown again");
+    })
+    .then(400, more)
+    .then(400, || {
+        menu(ON_TOP);
+        check(!ui().get_menu_open(), "Always on top kept the menu open");
+        check(!ui().get_pinned() && !saved().always_on_top, "still on top");
+    })
+    .then(400, more)
+    .then(400, || {
+        snap("61-on-top-off", ui().window());
+        menu(ON_TOP);
+        check(ui().get_pinned() && saved().always_on_top, "not on top again");
     })
 }
 
-/// 62. Widget size, from the menu: Standard, Spacious, Compact, Standard.
+/// One choice on the Display or Size page, from a closed menu: the menu
+/// closes, the top-right corner stays and the panel is on the screen.
+fn pick(s: Script, name: &'static str, open: i32, i: i32, done: fn() -> bool) -> Script {
+    let before = Rc::new(Cell::new((0, 0)));
+    let (b1, b2) = (before.clone(), before);
+    s.then(400, more)
+        .then(400, move || {
+            b1.set(corner());
+            menu(open);
+        })
+        .then(300, move || {
+            let want = if open == DISPLAY { MenuPage::Display } else { MenuPage::Size };
+            check(ui().get_menu_open() && page() == want, format!("{name}: page not open"));
+            snap(&format!("62-page-{}", name.to_lowercase()), ui().window());
+            click(ui().window(), (ui().get_content_width() - 120.0, choice(i)));
+            check(!ui().get_menu_open(), format!("{name}: menu still open"));
+            check(done(), format!("{name}: not chosen or not saved"));
+        })
+        .then(600, move || {
+            let w = ui();
+            let now = corner();
+            note(format!("{name}: {:?}, top-right corner {:?} → {now:?}", w.window().size(), b2.get()));
+            check(now == b2.get(), format!("{name}: top-right corner moved"));
+            check(!w.get_menu_grown(), format!("{name}: still grown"));
+            let content = place::main_size(&w, w.window().scale_factor());
+            let s = w.window().size();
+            check((s.width as i32, s.height as i32) == content, format!("{name}: window {s:?}, content {content:?}"));
+            check_inside(name);
+            snap(&format!("62-{}", name.to_lowercase()), w.window());
+        })
+}
+
+/// 62. Size and Display from their pages: the top-right corner stays, and
+/// near the screen's edges the panel is moved back inside.
 fn sizes(s: Script) -> Script {
-    let mut s = s.then(600, || {
-        begin(62, "Widget size");
-        more();
-    });
-    for size in [Spacious, Compact, Standard] {
-        let before = Rc::new(Cell::new((0.0, 0)));
-        let after = before.clone();
-        s = s
-            .then(500, move || {
-                let w = ui();
-                let w = w.window();
-                let right = w.position().x + w.size().width as i32;
-                before.set((w.position().y as f32 + row(SIZE), right));
-                menu(SIZE);
-            })
-            .then(500, move || {
-                let u = ui();
-                let w = u.window();
-                let label = u.get_size_label().to_string();
-                check(u.get_menu_open(), "menu closed");
-                check(saved().size == size && label == size.label(), format!("\"{label}\" saved as {:?}", saved().size));
-                check(w.scale_factor() == 1.0, format!("scale {}", w.scale_factor()));
-                let (y, right) = after.get();
-                let now = w.position().y as f32 + row(SIZE);
-                note(format!("{label}: {:?}, row moved {:.0} px", w.size(), now - y));
-                check((now - y).abs() <= 2.0, "the row left the pointer");
-                check(w.position().x + w.size().width as i32 == right, "right edge moved");
-                snap(&format!("62-menu-{}", label.to_lowercase()), w);
-            });
-    }
-    s.then(100, outside)
+    let mut s = s.then(600, || begin(62, "Size and Display"));
+    s = pick(s, "Spacious", SIZE, 2, || saved().size == Spacious && ui().get_size_label() == "Spacious");
+    s = pick(s, "Compact", SIZE, 0, || saved().size == Compact && ui().get_size_label() == "Compact");
+    s = pick(s, "Bar", DISPLAY, 1, || ui().get_bar_view() && saved().view == settings::LimitView::Bar);
+    s = pick(s, "Tank", DISPLAY, 0, || !ui().get_bar_view() && saved().view == settings::LimitView::Tank);
+    s = pick(s, "Standard", SIZE, 1, || saved().size == Standard && ui().get_size_label() == "Standard");
+    // Compact in the bottom-left corner, then Spacious: wider to the left,
+    // so it is moved right; up as far as it is higher.
+    let top = Rc::new(Cell::new(0));
+    let t2 = top.clone();
+    s.then(300, || set_look(Scene { size: Compact, ..scene("") }))
+        .then(400, move || {
+            let y = ROOMY.0 .3 - ui().window().size().height as i32;
+            top.set(y);
+            put(ROOMY.0 .0, y);
+            place::fit_main(&ui());
+        })
+        .then(300, more)
+        .then(400, || menu(SIZE))
+        .then(300, || click(ui().window(), (ui().get_content_width() - 120.0, choice(2))))
+        .then(600, move || {
+            let w = ui();
+            let (p, s) = (w.window().position(), w.window().size());
+            let want = t2.get().min(ROOMY.0 .3 - s.height as i32);
+            note(format!("Spacious from the bottom-left corner: {s:?} at {p:?}, was at y {}", t2.get()));
+            check(saved().size == Spacious, "not Spacious");
+            check(p.x == ROOMY.0 .0, "not against the left edge");
+            check(p.y == want, format!("y {} instead of {want}", p.y));
+            check_inside("Spacious from the bottom-left corner");
+            let kept = saved().window;
+            check(kept == Some(settings::Position { x: p.x, y: p.y }), format!("place saved as {kept:?}"));
+            set_look(scene(""));
+        })
 }
 
 /// The short panel grows for its menu at the screen's bottom edge, and goes
@@ -636,6 +755,38 @@ fn short_panel(s: Script) -> Script {
             let w = ui();
             let now = (w.window().position().y, w.window().size().height as i32);
             check(now == home.get(), format!("not back: {now:?} instead of {:?}", home.get()));
+            set_look(scene(""));
+        })
+}
+
+/// A choice from the menu of a short panel that moved up for it at the
+/// screen's bottom edge: the panel goes back to its own place, not stays up.
+fn short_panel_choice(s: Script) -> Script {
+    let home = Rc::new(Cell::new((0, 0)));
+    let (h1, h2) = (home.clone(), home.clone());
+    s.then(400, || set_look(Scene { hidden: true, size: Compact, ..scene("") }))
+        .then(500, || {
+            put(900, ROOMY.0 .3 - ui().window().size().height as i32);
+            place::fit_main(&ui());
+        })
+        .then(200, move || {
+            h1.set(corner());
+            more();
+        })
+        .then(500, move || {
+            let y = ui().window().position().y;
+            check(y < h2.get().1, format!("the panel did not move up for its menu: {y}"));
+            menu(DISPLAY);
+        })
+        .then(300, || click(ui().window(), (ui().get_content_width() - 120.0, choice(1))))
+        .then(700, move || {
+            let w = ui();
+            let (now, h) = (corner(), w.window().size().height as i32);
+            let want = (home.get().0, home.get().1.min(ROOMY.0 .3 - h));
+            note(format!("Bar from the grown menu: corner {now:?}, {h} px; was {:?}", home.get()));
+            check(w.get_bar_view() && !w.get_menu_grown(), "not bar view, or still grown");
+            check(now == want, format!("corner {now:?} instead of {want:?}"));
+            check_inside("Bar from the grown menu");
             set_look(scene(""));
         })
 }

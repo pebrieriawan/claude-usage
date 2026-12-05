@@ -1,7 +1,12 @@
 // The ⋮ menu (tests/look/menu-open.png): View · Window, then
-// Settings, Close to tray and Exit. Settings is a second page in the same
-// box (menu-settings.png). Labels name the action that will happen, or, after
-// a colon, the choice now.
+// Settings, Close to tray and Exit. Display, Size and Settings each open a
+// second page in the same box (menu-display.png, menu-size.png,
+// menu-settings.png), with "‹ Title" on top to go back.
+//
+// Labels never change: a blue check on the right shows a toggle that is on
+// and the choice that is made. Display › and Size › show the choice now.
+// Every choice, toggle and action closes the menu (ui/app.slint); only ›
+// and ‹ change the page.
 //
 // `compact` (models-hidden-menu.png): in Compact, or with the models hidden,
 // the window is short, so the group titles go and the rows are 28 px instead of 32.
@@ -13,7 +18,13 @@
 
 import { Theme, Tween } from "theme.slint";
 
-export enum MenuAction { open-browser, toggle-view, toggle-models, toggle-pin, toggle-lock, collapse, toggle-startup, toggle-playful, toggle-connect, close-to-tray, exit }
+export enum MenuAction {
+    open-browser, show-tank, show-bar, toggle-models,
+    size-compact, size-standard, size-spacious,
+    toggle-pin, toggle-lock, collapse, toggle-startup, toggle-playful, toggle-connect, close-to-tray, exit
+}
+
+export enum MenuPage { main, display, size, settings }
 
 component MenuItem inherits Rectangle {
     in property <image> icon;
@@ -22,14 +33,25 @@ component MenuItem inherits Rectangle {
     in property <bool> compact;
     // The title of a page: bold.
     in property <bool> strong;
-    // A page opens: an arrow at the end.
+    // A page opens: an arrow at the end, after `value`.
     in property <bool> more;
+    // The choice now, before the arrow.
+    in property <string> value;
+    // A blue check at the end.
+    in property <bool> checked;
     in property <float> scale: 1;
     callback clicked();
 
     height: (root.compact ? 28px : 32px) * root.scale;
     border-radius: 7px * root.scale;
     background: Theme.hover.with-alpha(lit.value);
+
+    // To a screen reader: an action; toggles (menuitemcheckbox) and a page's
+    // choices (menuitemradio) set their own role and `accessible-checkable`.
+    accessible-role: button;
+    accessible-label: root.value == "" ? root.label : root.label + ", " + root.value;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.clicked(); }
 
     lit := Tween { on: area.has-hover; }
 
@@ -45,7 +67,7 @@ component MenuItem inherits Rectangle {
                 width: 15px * root.scale;
                 height: 15px * root.scale;
                 colorize: root.danger ? Theme.danger : Theme.text;
-                opacity: root.danger ? 1 : 0.7;
+                opacity: root.danger ? 1 : 0.72;
             }
         }
 
@@ -58,14 +80,33 @@ component MenuItem inherits Rectangle {
             horizontal-stretch: 1;
         }
 
-        if root.more: VerticalLayout {
+        if root.more: HorizontalLayout {
+            spacing: 2px * root.scale;
+
+            if root.value != "": Text {
+                text: root.value;
+                font-size: 12px * root.scale;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("../assets/chevron-right.svg");
+                    width: 13px * root.scale;
+                    height: 13px * root.scale;
+                    colorize: Theme.text-secondary;
+                }
+            }
+        }
+
+        if root.checked: VerticalLayout {
             alignment: center;
             Image {
-                source: @image-url("../assets/chevron-right.svg");
-                width: 14px * root.scale;
-                height: 14px * root.scale;
-                colorize: Theme.text;
-                opacity: 0.5;
+                source: @image-url("../assets/check.svg");
+                width: 15px * root.scale;
+                height: 15px * root.scale;
+                colorize: Theme.blue;
             }
         }
     }
@@ -118,6 +159,24 @@ component Page inherits VerticalLayout {
     spacing: 0px;
 }
 
+// "‹ Title" on top of a second page, then a line.
+component Back inherits VerticalLayout {
+    in property <string> title;
+    in property <bool> compact;
+    in property <float> scale: 1;
+    callback clicked();
+
+    MenuItem {
+        scale: root.scale;
+        compact: root.compact;
+        icon: @image-url("../assets/chevron-left.svg");
+        label: root.title;
+        strong: true;
+        clicked => { root.clicked(); }
+    }
+    Separator { scale: root.scale; }
+}
+
 export component Menu inherits Rectangle {
     in property <bool> bar-view;
     in property <bool> show-models;
@@ -129,13 +188,11 @@ export component Menu inherits Rectangle {
     in property <bool> playful;
     // Claude Code's status line runs the bridge.
     in property <bool> connected;
-    // The Settings page shows.
-    in-out property <bool> settings;
+    in-out property <MenuPage> page;
     // No group titles, lower rows.
     in property <bool> compact;
     in property <float> scale: 1;
     callback activated(MenuAction);
-    callback size-clicked();
 
     width: 224px * root.scale;
     height: pages.preferred-height;
@@ -154,30 +211,37 @@ export component Menu inherits Rectangle {
         padding: 0px;
         spacing: 0px;
 
-        if !root.settings: Page {
+        if root.page == MenuPage.main: Page {
             scale: root.scale;
 
             if !root.compact: Title { scale: root.scale; text: "View"; }
             MenuItem {
                 scale: root.scale;
                 compact: root.compact;
-                icon: root.bar-view ? @image-url("../assets/droplet.svg") : @image-url("../assets/bars.svg");
-                label: root.bar-view ? "Switch to tank view" : "Switch to bar view";
-                clicked => { root.activated(MenuAction.toggle-view); }
-            }
-            MenuItem {
-                scale: root.scale;
-                compact: root.compact;
-                icon: root.show-models ? @image-url("../assets/eye-off.svg") : @image-url("../assets/eye.svg");
-                label: root.show-models ? "Hide model usage" : "Show model usage";
-                clicked => { root.activated(MenuAction.toggle-models); }
+                icon: root.bar-view ? @image-url("../assets/bars.svg") : @image-url("../assets/droplet.svg");
+                label: "Display";
+                value: root.bar-view ? "Bar" : "Tank";
+                more: true;
+                clicked => { root.page = MenuPage.display; }
             }
             MenuItem {
                 scale: root.scale;
                 compact: root.compact;
                 icon: @image-url("../assets/size.svg");
-                label: "Widget size: " + root.size-label;
-                clicked => { root.size-clicked(); }
+                label: "Size";
+                value: root.size-label;
+                more: true;
+                clicked => { root.page = MenuPage.size; }
+            }
+            MenuItem {
+                scale: root.scale;
+                compact: root.compact;
+                icon: @image-url("../assets/chart-line.svg");
+                label: "Model usage";
+                accessible-role: checkbox;
+                accessible-checkable: true;
+                checked: root.show-models;
+                clicked => { root.activated(MenuAction.toggle-models); }
             }
 
             Separator { scale: root.scale; }
@@ -185,15 +249,21 @@ export component Menu inherits Rectangle {
             MenuItem {
                 scale: root.scale;
                 compact: root.compact;
-                icon: root.pinned ? @image-url("../assets/pin-off.svg") : @image-url("../assets/pin.svg");
-                label: root.pinned ? "Unpin from top" : "Keep on top";
+                icon: @image-url("../assets/pin.svg");
+                label: "Always on top";
+                accessible-role: checkbox;
+                accessible-checkable: true;
+                checked: root.pinned;
                 clicked => { root.activated(MenuAction.toggle-pin); }
             }
             MenuItem {
                 scale: root.scale;
                 compact: root.compact;
-                icon: root.locked ? @image-url("../assets/unlock.svg") : @image-url("../assets/lock.svg");
-                label: root.locked ? "Unlock position" : "Lock position";
+                icon: @image-url("../assets/lock.svg");
+                label: "Lock position";
+                accessible-role: checkbox;
+                accessible-checkable: true;
+                checked: root.locked;
                 clicked => { root.activated(MenuAction.toggle-lock); }
             }
             MenuItem {
@@ -211,7 +281,7 @@ export component Menu inherits Rectangle {
                 icon: @image-url("../assets/settings.svg");
                 label: "Settings";
                 more: true;
-                clicked => { root.settings = true; }
+                clicked => { root.page = MenuPage.settings; }
             }
             MenuItem {
                 scale: root.scale;
@@ -230,38 +300,114 @@ export component Menu inherits Rectangle {
             }
         }
 
-        if root.settings: Page {
+        if root.page == MenuPage.display: Page {
             scale: root.scale;
 
+            Back {
+                scale: root.scale;
+                compact: root.compact;
+                title: "Display";
+                clicked => { root.page = MenuPage.main; }
+            }
             MenuItem {
                 scale: root.scale;
                 compact: root.compact;
-                icon: @image-url("../assets/chevron-left.svg");
-                label: "Settings";
-                strong: true;
-                clicked => { root.settings = false; }
+                icon: @image-url("../assets/droplet.svg");
+                label: "Tank";
+                accessible-role: radio-button;
+                accessible-checkable: true;
+                checked: !root.bar-view;
+                clicked => { root.activated(MenuAction.show-tank); }
             }
+            MenuItem {
+                scale: root.scale;
+                compact: root.compact;
+                icon: @image-url("../assets/bars.svg");
+                label: "Bar";
+                accessible-role: radio-button;
+                accessible-checkable: true;
+                checked: root.bar-view;
+                clicked => { root.activated(MenuAction.show-bar); }
+            }
+        }
 
-            Separator { scale: root.scale; }
+        if root.page == MenuPage.size: Page {
+            scale: root.scale;
+
+            Back {
+                scale: root.scale;
+                compact: root.compact;
+                title: "Size";
+                clicked => { root.page = MenuPage.main; }
+            }
+            // Each icon is the panel's shape in that size.
+            MenuItem {
+                scale: root.scale;
+                compact: root.compact;
+                icon: @image-url("../assets/layout-compact.svg");
+                label: "Compact";
+                accessible-role: radio-button;
+                accessible-checkable: true;
+                checked: root.size-label == "Compact";
+                clicked => { root.activated(MenuAction.size-compact); }
+            }
+            MenuItem {
+                scale: root.scale;
+                compact: root.compact;
+                icon: @image-url("../assets/layout-standard.svg");
+                label: "Standard";
+                accessible-role: radio-button;
+                accessible-checkable: true;
+                checked: root.size-label == "Standard";
+                clicked => { root.activated(MenuAction.size-standard); }
+            }
+            MenuItem {
+                scale: root.scale;
+                compact: root.compact;
+                icon: @image-url("../assets/layout-spacious.svg");
+                label: "Spacious";
+                accessible-role: radio-button;
+                accessible-checkable: true;
+                checked: root.size-label == "Spacious";
+                clicked => { root.activated(MenuAction.size-spacious); }
+            }
+        }
+
+        if root.page == MenuPage.settings: Page {
+            scale: root.scale;
+
+            Back {
+                scale: root.scale;
+                compact: root.compact;
+                title: "Settings";
+                clicked => { root.page = MenuPage.main; }
+            }
             if !root.compact: Title { scale: root.scale; text: "General"; }
             MenuItem {
                 scale: root.scale;
                 compact: root.compact;
-                icon: root.launch-at-startup ? @image-url("../assets/power-off.svg") : @image-url("../assets/power.svg");
-                label: root.launch-at-startup ? "Don't launch at startup" : "Launch at startup";
+                icon: @image-url("../assets/rocket.svg");
+                label: "Launch at startup";
+                accessible-role: checkbox;
+                accessible-checkable: true;
+                checked: root.launch-at-startup;
                 clicked => { root.activated(MenuAction.toggle-startup); }
             }
             MenuItem {
                 scale: root.scale;
                 compact: root.compact;
                 icon: @image-url("../assets/smile.svg");
-                label: root.playful ? "Playful messages: On" : "Playful messages: Off";
+                label: "Playful messages";
+                accessible-role: checkbox;
+                accessible-checkable: true;
+                checked: root.playful;
                 clicked => { root.activated(MenuAction.toggle-playful); }
             }
 
-            Separator { scale: root.scale; }
+            // With the titles, "Claude Code" parts the groups; without, a line.
+            if root.compact: Separator { scale: root.scale; }
             if !root.compact: Title { scale: root.scale; text: "Claude Code"; }
-            MenuItem {
+            if root.connected: MenuItem {
                 scale: root.scale;
                 compact: root.compact;
                 icon: @image-url("../assets/external-link.svg");
@@ -271,7 +417,7 @@ export component Menu inherits Rectangle {
             MenuItem {
                 scale: root.scale;
                 compact: root.compact;
-                icon: root.connected ? @image-url("../assets/unlink.svg") : @image-url("../assets/link.svg");
+                icon: root.connected ? @image-url("../assets/disconnect.svg") : @image-url("../assets/connect.svg");
                 label: root.connected ? "Disconnect Claude Code" : "Connect Claude Code";
                 clicked => { root.activated(MenuAction.toggle-connect); }
             }

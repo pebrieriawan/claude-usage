@@ -92,14 +92,18 @@ pub fn fit_main(ui: &AppWindow) {
     scale::apply(ui);
     let p = win.position();
     let mut at = (p.x, p.y);
-    if !ui.get_menu_grown() {
+    // The room for the menu makes the window higher than the panel. A move
+    // made only for that is undone once the room is gone; a move the panel
+    // itself needs is not.
+    let grown = ui.get_menu_grown() && ui.get_content_height() > ui.get_panel_height();
+    if !grown {
         // The panel is no longer longer than its content: back to its place.
         if let Some((before, _)) = BEFORE_MENU.with(|b| b.take()).filter(|b| b.1 == at) {
             at = before;
         }
     }
     let to = fit_on_screen(at, main_size(ui, win.scale_factor()));
-    if ui.get_menu_grown() && to != at {
+    if grown && to != at {
         let before = BEFORE_MENU.with(|b| b.get()).map_or(at, |b| b.0);
         BEFORE_MENU.with(|b| b.set(Some((before, to))));
     }
@@ -111,6 +115,58 @@ pub fn fit_main(ui: &AppWindow) {
 /// The panel was put somewhere else: that is its place now.
 pub fn forget_menu() {
     BEFORE_MENU.with(|b| b.set(None));
+}
+
+/// The panel's own place: where it was before it moved up for its menu, if
+/// it is still where that move left it.
+fn home(at: (i32, i32)) -> (i32, i32) {
+    BEFORE_MENU.with(|b| b.get()).filter(|b| b.1 == at).map_or(at, |b| b.0)
+}
+
+/// Where the panel goes when it changes from `width` to `new_width`: its
+/// top-right corner stays, then it is moved sideways inside `area`. Up or
+/// down is `fit_main`'s, once the new height is known.
+pub fn same_corner(at: (i32, i32), width: i32, new_width: i32, area: Option<Area>) -> (i32, i32) {
+    let x = at.0 + width - new_width;
+    match area {
+        Some((left, _, right, _)) => (x.min(right - new_width).max(left), at.1),
+        None => (x, at.1),
+    }
+}
+
+/// `change` gives the panel another size or layout (Size and Display in the
+/// menu): its top-right corner stays where it is, then the panel is kept
+/// inside the work area.
+///
+/// Only the width is used here. The height Slint gives right after the
+/// change is not always the final one (a new layout can still grow), and
+/// moving the panel up for a height it will not have would lose its place:
+/// the content's new height calls `fit_main` (`content-resized`), which
+/// moves it up as far as needed.
+pub fn keep_corner(ui: &AppWindow, change: impl FnOnce()) {
+    let win = ui.window();
+    let p = win.position();
+    let at = home((p.x, p.y));
+    let width = (ui.get_content_width() * win.scale_factor()).round() as i32;
+    change();
+    forget_menu();
+    scale::apply(ui);
+    let new_width = (ui.get_content_width() * win.scale_factor()).round() as i32;
+    let area = window::work_area_of((at.0 + width - new_width, at.1), main_size(ui, win.scale_factor()));
+    let (x, y) = same_corner(at, width, new_width, area);
+    win.set_position(PhysicalPosition::new(x, y));
+}
+
+/// The panel's own place, as it should be saved: not where it moved up to
+/// for its menu. `None` while it is hidden, collapsed or dragged.
+pub fn own_place(ui: &AppWindow) -> Option<PhysicalPosition> {
+    let win = ui.window();
+    if !win.is_visible() || pill::folded() || DRAGGING.with(|d| d.get()) {
+        return None;
+    }
+    let p = win.position();
+    let (x, y) = home((p.x, p.y));
+    Some(PhysicalPosition::new(x, y))
 }
 
 /// The pill's top-right corner, moved so the pill (`size`) is inside its
@@ -247,6 +303,26 @@ mod tests {
         let left = (-2560, -200, 0, 1200);
         assert_eq!(fit((-100, 1100), PANEL, left), (-475, 256));
         assert_eq!(fit((-3000, -500), PANEL, left), (-2560, -200));
+    }
+
+    #[test]
+    fn the_top_right_corner_stays() {
+        // Standard (380) to Spacious (540) and back, in the middle.
+        assert_eq!(same_corner((1000, 100), 380, 540, Some(MAIN)), (840, 100));
+        assert_eq!(same_corner((840, 100), 540, 380, Some(MAIN)), (1000, 100));
+        // Compact (300) at the left edge: wider, so it is moved right.
+        assert_eq!(same_corner((0, 300), 300, 540, Some(MAIN)), (0, 300));
+        assert_eq!(same_corner((100, 300), 300, 540, Some(MAIN)), (0, 300));
+        // Right edge on the screen's edge: it stays there.
+        assert_eq!(same_corner((1620, 0), 300, 540, Some(MAIN)), (1380, 0));
+        // A panel partly off the right edge comes back inside.
+        assert_eq!(same_corner((1700, 0), 300, 380, Some(MAIN)), (1540, 0));
+        // The top never moves here: that is fit_main's, with the new height.
+        assert_eq!(same_corner((1540, 900), 380, 380, Some(MAIN)), (1540, 900));
+        // On a second monitor left of the first.
+        assert_eq!(same_corner((-400, 50), 380, 540, Some((-2560, 0, 0, 1400))), (-560, 50));
+        // No monitor known: only the corner.
+        assert_eq!(same_corner((10, 10), 380, 300, None), (90, 10));
     }
 
     #[test]

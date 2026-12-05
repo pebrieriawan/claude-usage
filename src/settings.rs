@@ -82,15 +82,6 @@ impl WidgetSize {
         }
     }
 
-    /// The next one, for the menu.
-    pub fn next(self) -> WidgetSize {
-        match self {
-            WidgetSize::Standard => WidgetSize::Spacious,
-            WidgetSize::Spacious => WidgetSize::Compact,
-            WidgetSize::Compact => WidgetSize::Standard,
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             WidgetSize::Compact => "Compact",
