@@ -56,7 +56,7 @@ fn main() {
             let Some(demo) = args.get(1).and_then(|a| demo::parse(a)) else {
                 window::attach_parent_console();
                 eprintln!(
-                    "Usage: --demo <main|normal|near|session|both|many|focus|waiting>[,bar][,dark][,stats][,hidden][,menu][,pill][,setup][,off]"
+                    "Usage: --demo <main|normal|near|session|both|many|one|two|focus|waiting>[,bar][,dark][,stats][,hidden][,menu][,pill][,setup][,off]"
                 );
                 std::process::exit(2);
             };

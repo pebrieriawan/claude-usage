@@ -14,14 +14,14 @@ fn compact() -> bool {
     ui().global::<Metrics>().get_compact()
 }
 
-/// The banner's picture at 100 %: 36 px high, above the footer.
+/// The banner's picture at 100 %: 36 px high, above the footer. The window
+/// had a banner when this step began, so it is high enough.
 fn keep() {
-    // The window gets the new height of its content only after this step.
-    let size = slint::LogicalSize::new(ui().get_content_width(), ui().get_content_height());
-    ui().window().dispatch_event(WindowEvent::Resized { size });
     let Some(p) = rgb(ui().window()) else { return };
     let (pad, footer) = if compact() { (14, 53) } else { (20, 65) };
-    let b = cut(&p, (pad, p.1 - footer - 36), (p.0 - 2 * pad, 36));
+    let bottom = ui().get_content_height().round() as u32 - footer;
+    check(bottom <= p.1, "the window is too short for the banner");
+    let b = cut(&p, (pad, bottom.min(p.1) - 36), (p.0 - 2 * pad, 36));
     BANNERS.with(|all| all.borrow_mut().push(b));
 }
 

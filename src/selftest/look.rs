@@ -499,11 +499,13 @@ pub fn run() {
     s = short_panel(s);
     s = s
         // 63, 64. Banners, in both lengths.
+        .then(500, red)
         .then(500, || {
             begin(63, "Banners");
             banners::run();
             banners::save_all("63-banners.png");
             choose_size(Compact);
+            red();
         })
         .then(500, || {
             begin(64, "Banners in Compact");

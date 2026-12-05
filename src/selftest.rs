@@ -109,8 +109,8 @@ const MOON: (f32, f32) = (310.0, 36.0);
 const MORE: (f32, f32) = (344.0, 36.0);
 const USAGE_TAB: (f32, f32) = (107.0, 84.0);
 const STATS_TAB: (f32, f32) = (276.0, 84.0);
-const RANGE: (f32, f32) = (313.0, 350.0);
-const MODEL_ROW: (f32, f32) = (185.0, 517.0);
+const RANGE: (f32, f32) = (313.0, 296.0);
+const MODEL_ROW: (f32, f32) = (185.0, 463.0);
 /// Inside the session card, no control of its own.
 const EMPTY: (f32, f32) = (32.0, 200.0);
 const OUTSIDE_MENU: (f32, f32) = (40.0, 600.0);
@@ -2295,9 +2295,9 @@ fn polish() {
 
 /// Top-left corner of the chart and of the heatmap's first day, and the
 /// cards they are in (left, top, right, bottom); logical pixels.
-const CHART: (f32, f32) = (35.0, 371.0);
+const CHART: (f32, f32) = (35.0, 317.0);
 const HEAT: (f32, f32) = (63.0, 183.0);
-const MODELS_CARD: (f32, f32, f32, f32) = (20.0, 326.0, 360.0, 642.0);
+const MODELS_CARD: (f32, f32, f32, f32) = (20.0, 272.0, 360.0, 588.0);
 const ACTIVITY_CARD: (f32, f32, f32, f32) = (20.0, 116.0, 360.0, 344.0);
 
 /// The details card drawn inside `area`, found by its background colour:
@@ -2399,7 +2399,7 @@ fn check_day(what: &str, week: usize, row: usize) {
         (_, true) => (128.0, 51.0),
         _ => (128.0, 69.0),
     };
-    let left = (week as f32 * 18.0 + 7.0 - w / 2.0).clamp(-26.0, 282.0 - w) + HEAT.0;
+    let left = (week as f32 * 18.0 + 7.0 - w / 2.0).clamp(-26.0, 274.0 - w) + HEAT.0;
     let top = HEAT.1 + row as f32 * 18.0 + if row < 3 { 20.0 } else if idle { -52.0 } else { -h - 3.0 };
     let text = if idle {
         "No activity".to_string()
@@ -2516,6 +2516,8 @@ fn hover_details() {
             begin(42, "Idle with the details shown, and after");
             let _ = motion::record::take();
         });
+    // The waves of the new data end first.
+    s = s.then(13_000, || check(!crate::wave::running(), "waves do not end"));
     s = idle_cpu(s, "pointer still on the chart");
     s = s.then(0, || {
         check(details(MODELS_CARD).is_some(), "card gone while the pointer is still");
@@ -2576,8 +2578,11 @@ fn hover_details() {
     }
     s = s
         .then(60, || {
-            let (week, row) = find_day(0, |d| d.level < 0);
-            point_day(week, row);
+            // None on a Saturday: then the space below the last day.
+            let cells = ui().get_heat_cells();
+            let i = (0..cells.row_count()).find(|&i| cells.row_data(i).is_some_and(|d| d.level < 0));
+            let i = i.unwrap_or(15 * 7);
+            point_day(i / 7, i % 7);
         })
         .then(60, || {
             check_no_details("a day to come");
