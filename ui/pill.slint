@@ -1,11 +1,11 @@
-// Collapsed pill: logo, mini ring and
-// percentage for the session and the week. A window of its own, created
+// Collapsed pill: logo, "S 10%"
+// for the session and "W 98%" for the week. A window of its own, created
 // once at start and then only shown and hidden; its size never changes. The
 // pill is right-aligned in it with room for its shadow, and Rust places the
 // window so the pill's top-right corner is the main window's.
 //
 // Animation: grows in from 60 % at its top-right corner after
-// 120 ms (340 ms) and fades in (220 ms); the mini rings fill up (700 ms)
+// 120 ms (340 ms) and fades in (220 ms); the numbers count up (700 ms)
 // only when the widget starts collapsed.
 // Going away it shrinks and fades the same way, without the delay. The
 // software renderer has no transforms, so every size is multiplied by `s`.
@@ -13,69 +13,35 @@
 import { Theme, Anim, Motion, Clock, Channel, Curve } from "theme.slint";
 import { LimitData } from "limits.slint";
 
-// 15 px ring, filled clockwise from the top, as the big ring.
-component MiniRing inherits Rectangle {
-    in property <LimitData> data;
-    in property <float> s: 1;
-
-    property <float> shown: root.data.pct * Anim.e;
-    property <angle> sweep: root.shown / 100 * 360deg;
-    // The design's 2.5 px stroke on a 16 px grid, drawn at 15 px.
-    property <length> stroke: 2.5px * 15 / 16 * root.s;
-
-    width: 15px * root.s;
-    height: 15px * root.s;
-
-    // Path fits its viewbox inside the stroke: the 12 px circle of the
-    // 16 px grid, plus the stroke.
-    Path {
-        width: 12px * 15 / 16 * root.s + root.stroke;
-        height: self.width;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        viewbox-width: 12;
-        viewbox-height: 12;
-        stroke: Theme.track;
-        stroke-width: root.stroke;
-        commands: "M 6 0 A 6 6 0 1 1 6 12 A 6 6 0 1 1 6 0 Z";
-    }
-
-    if root.shown > 0.05 && !root.data.off: Path {
-        width: 12px * 15 / 16 * root.s + root.stroke;
-        height: self.width;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        viewbox-width: 12;
-        viewbox-height: 12;
-        stroke: Theme.level-color(root.data.level);
-        stroke-width: root.stroke;
-        stroke-line-cap: round;
-        commands: root.sweep >= 359.9deg
-            ? "M 6 0 A 6 6 0 1 1 6 12 A 6 6 0 1 1 6 0"
-            : "M 6 0 A 6 6 0 " + (root.sweep > 180deg ? "1" : "0") + " 1 "
-                + (6 + 6 * sin(root.sweep)) + " " + (6 - 6 * cos(root.sweep));
-    }
-}
-
 component Figure inherits HorizontalLayout {
+    in property <string> letter;
     in property <LimitData> data;
     in property <float> s: 1;
 
-    spacing: 5px * root.s;
+    spacing: 4px * root.s;
 
-    VerticalLayout {
-        alignment: center;
-        MiniRing {
-            data: root.data;
-            s: root.s;
+    // On the number's line.
+    Rectangle {
+        width: name.preferred-width;
+
+        name := Text {
+            x: 0;
+            y: num.y + (num.height - num.preferred-height) / 2
+                + num.font-metrics.ascent - self.font-metrics.ascent;
+            text: root.letter;
+            font-size: 11px * root.s;
+            font-weight: 600;
+            color: Theme.text-secondary;
         }
     }
 
-    Text {
+    num := Text {
         text: root.data.off ? "–" : round(root.data.pct * Anim.e) + "%";
         font-size: 14.5px * root.s;
         font-weight: 700;
-        color: Theme.text;
+        color: root.data.off ? Theme.text-secondary
+            : root.data.level >= 2 ? Theme.danger
+            : root.data.level == 1 ? Theme.warn : Theme.text;
         vertical-alignment: center;
     }
 }
@@ -117,7 +83,7 @@ export component PillWindow inherits Window {
     out property <length> pill-height: 42px;
     out property <length> pill-width: (row.preferred-width - 2px) / root.s + 2px;
 
-    // Fills the mini rings from 0 (when the widget starts collapsed).
+    // Counts the numbers up from 0 (when the widget starts collapsed).
     public function replay() {
         Anim.replay-after(120ms);
     }
@@ -170,11 +136,22 @@ export component PillWindow inherits Window {
             }
 
             Figure {
+                letter: "S";
                 data: root.session;
                 s: root.s;
             }
 
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 1px;
+                    height: 16px * root.s;
+                    background: Theme.track;
+                }
+            }
+
             Figure {
+                letter: "W";
                 data: root.week;
                 s: root.s;
             }
@@ -185,6 +162,10 @@ export component PillWindow inherits Window {
         TouchArea {
             property <bool> dragging;
             mouse-cursor: pointer;
+            accessible-role: button;
+            accessible-label: "Click to expand Claude Usage. " + (root.session.off ? "Not connected"
+                : "Session " + root.session.pct + "% used, week " + root.week.pct + "% used");
+            accessible-action-default => { root.expand(); }
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down) {
                     self.dragging = false;

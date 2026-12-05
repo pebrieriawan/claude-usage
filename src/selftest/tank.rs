@@ -50,6 +50,40 @@ fn states() {
     calm();
 }
 
+/// The pill in the states of pill-states.png, light above dark, and the
+/// widest one.
+fn pills() {
+    let p = pill_window();
+    let (mut all, mut size) = (Vec::new(), (0, 0));
+    let cases = [(10, 45, 0), (32, 82, 1), (10, 98, 2), (100, 100, 2), (0, 0, -1)];
+    for dark in [false, true] {
+        p.global::<Theme>().set_dark(dark);
+        p.global::<Clock>().set_theme(dark as i32 as f32);
+        for (s, w, level) in cases {
+            let data = |pct: i32| crate::LimitData {
+                pct,
+                level: if pct >= 90 { 2 } else if pct >= 75 { 1 } else { 0 },
+                off: level < 0,
+                ..Default::default()
+            };
+            p.set_session(data(s));
+            p.set_week(data(w));
+            p.global::<Clock>().set_chart(1.0);
+            let Some(one) = rgb(p.window()) else { return };
+            let scale = p.window().scale_factor();
+            note(format!("pill {s}% {w}%: {:.0} px wide", p.get_pill_width()));
+            let room = p.get_window_width() - p.get_margin_right() - p.get_pill_width();
+            check(room >= 8.0, format!("{room} px left of the pill at {scale}"));
+            size = (one.0, size.1 + one.1);
+            all.extend(one.2);
+        }
+    }
+    save("71-pill-states.png", size.0, size.1, &all);
+    let dark = ui().global::<Theme>().get_dark();
+    p.global::<Theme>().set_dark(dark);
+    p.global::<Clock>().set_theme(dark as i32 as f32);
+}
+
 pub fn run() {
     let before: Rc<RefCell<Vec<crate::Wave>>> = Rc::default();
     let (b1, b2, b3, b4) = (before.clone(), before.clone(), before.clone(), before.clone());
@@ -115,6 +149,8 @@ pub fn run() {
     })
     .then(1000, || {
         check(!wave::running(), "moves behind the pill");
+        pills();
+        pill::update(&ui());
         click(pill_window().window(), PILL);
     })
     .then(1500, || {
