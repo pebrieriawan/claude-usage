@@ -352,7 +352,7 @@ pub fn choose(f: &Facts, playful: bool, short: bool) -> Option<Notice> {
             (
                 [
                     "Tip: double-click empty space to shrink me",
-                    "Need room? Double-click empty space to shrink",
+                    "Need room? Double-click empty space",
                     "Psst, double-click empty space to collapse",
                 ],
                 "Tip: double-click empty space to collapse",

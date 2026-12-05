@@ -259,7 +259,8 @@ pub fn chart_size(size: WidgetSize, bar_view: bool, models: usize) -> (f32, f32)
         (WidgetSize::Spacious, true) => (470.0, 120.0),
         // Fills the card beside the limits.
         (WidgetSize::Spacious, false) => (310.0, (318.0 - 46.0 * models as f32).max(96.0)),
-        _ => (310.0, 96.0),
+        // Standard; Compact has none.
+        _ => (290.0, 96.0),
     }
 }
 

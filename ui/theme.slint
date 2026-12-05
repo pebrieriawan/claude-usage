@@ -216,7 +216,7 @@ export global Metrics {
     out property <bool> compact: !setup && choice == 0;
     out property <bool> spacious: !setup && choice == 2;
 
-    out property <length> width: compact ? 300px : spacious ? 540px : 380px;
+    out property <length> width: compact ? 300px : spacious ? 540px : 360px;
     // Left, right and bottom edge of the panel.
     out property <length> pad: compact ? 14px : 20px;
     // Between the cards: down and across.
@@ -228,8 +228,8 @@ export global Metrics {
     out property <length> menu-right: compact ? 10px : 16px;
 
     // Activity heatmap.
-    out property <length> cell: compact ? 12px : spacious ? 25px : 14px;
-    out property <length> pitch: compact ? 14px : spacious ? 29px : 18px;
+    out property <length> cell: compact ? 12px : spacious ? 25px : 13px;
+    out property <length> pitch: compact ? 14px : spacious ? 29px : 17px;
     out property <length> cell-radius: spacious ? 5px : 3px;
 }
 

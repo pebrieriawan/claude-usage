@@ -442,7 +442,7 @@ fn pace() {
         check((s.elapsed < 0.0) == s.off && (w.elapsed < 0.0) == w.off, format!("{what}: mark"));
         ui().invoke_finish_charts();
         let Some(p) = rgb(ui().window()) else { return };
-        let p = cut(&p, (20, 112), (340, 262));
+        let p = cut(&p, (20, 112), (320, 262));
         size = (p.0, size.1 + p.1);
         all.extend(p.2);
     }
@@ -679,6 +679,17 @@ fn pick(s: Script, name: &'static str, open: i32, i: i32, done: fn() -> bool) ->
             let content = place::main_size(&w, w.window().scale_factor());
             let s = w.window().size();
             check((s.width as i32, s.height as i32) == content, format!("{name}: window {s:?}, content {content:?}"));
+            // Each size's own width: Standard 360.
+            let want = match saved().size {
+                Compact => 300.0,
+                Standard => 360.0,
+                Spacious => 540.0,
+            };
+            let physical = (want * w.window().scale_factor()).round() as u32;
+            check(
+                w.get_content_width() == want && s.width == physical,
+                format!("{name}: {} px wide ({} physical), not {want}", w.get_content_width(), s.width),
+            );
             check_inside(name);
             snap(&format!("62-{}", name.to_lowercase()), w.window());
         })
@@ -878,7 +889,7 @@ fn screens(s: Script) -> Script {
         s = s
             .then(50, || ui().set_setup(true))
             .then(300, move || {
-                check(ui().get_content_width() == 380.0, "Connect screen is not 380 px wide");
+                check(ui().get_content_width() == 360.0, "Connect screen is not 360 px wide");
                 check_screen(name, screen, Standard, "Connect");
                 ui().set_setup(false);
             })

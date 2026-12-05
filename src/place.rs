@@ -307,22 +307,22 @@ mod tests {
 
     #[test]
     fn the_top_right_corner_stays() {
-        // Standard (380) to Spacious (540) and back, in the middle.
-        assert_eq!(same_corner((1000, 100), 380, 540, Some(MAIN)), (840, 100));
-        assert_eq!(same_corner((840, 100), 540, 380, Some(MAIN)), (1000, 100));
+        // Standard (360) to Spacious (540) and back, in the middle.
+        assert_eq!(same_corner((1000, 100), 360, 540, Some(MAIN)), (820, 100));
+        assert_eq!(same_corner((820, 100), 540, 360, Some(MAIN)), (1000, 100));
         // Compact (300) at the left edge: wider, so it is moved right.
         assert_eq!(same_corner((0, 300), 300, 540, Some(MAIN)), (0, 300));
         assert_eq!(same_corner((100, 300), 300, 540, Some(MAIN)), (0, 300));
         // Right edge on the screen's edge: it stays there.
         assert_eq!(same_corner((1620, 0), 300, 540, Some(MAIN)), (1380, 0));
         // A panel partly off the right edge comes back inside.
-        assert_eq!(same_corner((1700, 0), 300, 380, Some(MAIN)), (1540, 0));
+        assert_eq!(same_corner((1700, 0), 300, 360, Some(MAIN)), (1560, 0));
         // The top never moves here: that is fit_main's, with the new height.
-        assert_eq!(same_corner((1540, 900), 380, 380, Some(MAIN)), (1540, 900));
+        assert_eq!(same_corner((1560, 900), 360, 360, Some(MAIN)), (1560, 900));
         // On a second monitor left of the first.
-        assert_eq!(same_corner((-400, 50), 380, 540, Some((-2560, 0, 0, 1400))), (-560, 50));
+        assert_eq!(same_corner((-400, 50), 360, 540, Some((-2560, 0, 0, 1400))), (-580, 50));
         // No monitor known: only the corner.
-        assert_eq!(same_corner((10, 10), 380, 300, None), (90, 10));
+        assert_eq!(same_corner((10, 10), 360, 300, None), (70, 10));
     }
 
     #[test]
