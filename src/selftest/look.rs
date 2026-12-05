@@ -393,12 +393,43 @@ fn add_scene(script: Script, s: Scene) -> Script {
         .then(500, move || compare(s.png))
 }
 
+/// The status on the bars, as bar-pace-status.png: the banners' rules.
+fn pace() {
+    begin(60, "Status on the bars");
+    let cases: [(&str, fn(), (i32, i32), i32); 5] = [
+        ("normal", calm, (0, 0), 0),
+        ("week too fast", || give(20.0, 180, 60.0, 4 * DAY + 22 * 60), (0, 1), 1),
+        ("session too fast", rush, (1, 0), 1),
+        ("almost at the limit", red, (0, 2), 2),
+        ("not connected", disconnect, (0, 0), 4),
+    ];
+    let mut all = Vec::new();
+    let mut size = (0, 0);
+    for (what, make, want, level) in cases {
+        set_look(Scene { bar: true, hidden: true, make, ..scene("") });
+        let (s, w) = (ui().get_session(), ui().get_week());
+        check((s.pace, w.pace) == want, format!("{what}: {:?}", (s.pace, w.pace)));
+        check(alert().0 == level, format!("{what}: banner {:?}", alert()));
+        check((s.elapsed < 0.0) == s.off && (w.elapsed < 0.0) == w.off, format!("{what}: mark"));
+        ui().invoke_finish_charts();
+        let Some(p) = rgb(ui().window()) else { return };
+        let p = cut(&p, (20, 112), (340, 262));
+        size = (p.0, size.1 + p.1);
+        all.extend(p.2);
+    }
+    save("60-bar-pace-status.png", size.0, size.1, &all);
+    // Not started: no mark and no status.
+    set_look(Scene { bar: true, make: session_reset, ..scene("") });
+    check(ui().get_session().elapsed < 0.0, "mark before the session");
+}
+
 /// The panel on this screen: scale, size, place.
 fn check_screen(name: &str, screen: FakeScreen, size: WidgetSize, what: &str) {
+    let tallest = if what == "Connect" { scale::CONNECT } else { size.tallest() };
     let ui = ui();
     let (area, dpi) = screen;
     let room = area.3 - area.1;
-    let want = scale::fit(size, room as f32 / dpi);
+    let want = scale::fit(tallest, room as f32 / dpi);
     let own = ui.window().scale_factor() / dpi;
     let s = ui.window().size();
     note(format!(
@@ -411,7 +442,7 @@ fn check_screen(name: &str, screen: FakeScreen, size: WidgetSize, what: &str) {
     check((own - want).abs() < 1e-3, format!("{name}: {own} instead of {want}"));
     let content = place::main_size(&ui, ui.window().scale_factor());
     check((s.width as i32, s.height as i32) == content, format!("{name}: window {s:?}, content {content:?}"));
-    check(ui.get_content_height() <= size.tallest(), format!("{name}: higher than {}", size.tallest()));
+    check(ui.get_content_height() <= tallest, format!("{name}: higher than {tallest}"));
     check(s.height as i32 <= room, format!("{name}: does not fit"));
     check_inside(name);
 }
@@ -496,6 +527,7 @@ pub fn run() {
 /// 61. The menu's pages, and which items close it.
 fn menu_pages(s: Script) -> Script {
     s.then(100, || {
+        pace();
         begin(61, "Menu and Settings");
         set_look(scene(""));
     })

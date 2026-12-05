@@ -96,7 +96,9 @@ fn used(w: Option<Window>, now: DateTime<Local>) -> u32 {
     w.filter(|w| !w.is_expired(now)).map_or(0, |w| format::percent(w.used_pct))
 }
 
-const WEEK: Duration = Duration::days(7);
+/// How long the limits run.
+pub const WEEK: Duration = Duration::days(7);
+pub const SESSION: Duration = Duration::hours(5);
 
 /// When the session runs out, if that is worth a warning: soon, and before
 /// its reset. `runs_out`: at its current pace (`Pace`).
@@ -382,7 +384,6 @@ impl Pace {
     const SPAN: Duration = Duration::minutes(30);
     /// Less than this says nothing about the pace.
     const LEAST: Duration = Duration::minutes(10);
-    const SESSION: Duration = Duration::hours(5);
 
     /// Takes the limits as they are at `now`.
     pub fn add(&mut self, limits: Option<&Limits>, now: DateTime<Local>) {
@@ -406,7 +407,7 @@ impl Pace {
     /// How long until the session is used up at this pace. `None`: not being
     /// used, or not watched for long enough.
     pub fn runs_out(&self, now: DateTime<Local>) -> Option<Duration> {
-        let begun = self.resets_at? - Self::SESSION;
+        let begun = self.resets_at? - SESSION;
         let used = self.samples.last()?.1;
         let from = now - Self::SPAN;
         let (since, before) = if begun >= from {

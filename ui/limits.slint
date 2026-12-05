@@ -12,6 +12,11 @@ export struct LimitData {
     level: int,
     // Claude Code is not connected: nothing filled and a dash, no number.
     off: bool,
+    // Part of the period that is over, 0–1: the mark on the bar. Below 0:
+    // none, and no pace.
+    elapsed: float,
+    // 0 on track, 1 going too fast, 2 almost at the limit.
+    pace: int,
 }
 
 // "10%": number with a smaller, quieter percent sign on the same baseline.
@@ -47,95 +52,133 @@ export component Percent inherits Rectangle {
     }
 }
 
-component Bar inherits VerticalLayout {
+component BarCard inherits Rectangle {
     in property <string> title;
     in property <LimitData> data;
 
-    property <float> shown: root.data.pct * Anim.e;
+    property <float> shown: root.data.off ? 0 : root.data.pct * Anim.e;
+    property <bool> live: root.data.elapsed >= 0 && !root.data.off;
+    property <length> pad-x: Metrics.compact ? 15px : 17px;
+    property <length> pad-y: Metrics.compact ? 13px : 15px;
+    property <length> line: Metrics.compact ? 14px : 16px;
 
-    spacing: 0px;
+    height: 2 * root.pad-y + 47px + root.line;
+    // Both cards of a row are as wide.
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
 
-    HorizontalLayout {
-        height: 18px;
-
-        Text {
-            text: root.title;
-            font-size: 13px;
-            font-weight: 600;
-            color: Theme.text;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-        }
-
-        VerticalLayout {
-            alignment: center;
-            Percent {
-                value: round(root.shown);
-                off: root.data.off;
-                size: 15px;
-                sign-size: 12px;
-            }
-        }
+    // Both stand on one line.
+    Text {
+        x: root.pad-x;
+        y: root.pad-y + 19px - self.font-metrics.ascent;
+        text: root.title;
+        font-size: Metrics.compact ? 12px : 13px;
+        font-weight: 600;
+        color: Theme.text;
     }
 
-    Rectangle { height: 10px; }
+    num := Percent {
+        x: root.width - root.pad-x - self.width;
+        y: root.pad-y + 19px - self.baseline;
+        value: round(root.shown);
+        off: root.data.off;
+        size: 22px;
+        sign-size: 12px;
+    }
 
     track := Rectangle {
-        height: 8px;
-        border-radius: 4px;
+        x: root.pad-x;
+        y: root.pad-y + 31px;
+        width: root.width - 2 * root.pad-x;
+        height: 10px;
+        border-radius: 5px;
         background: Theme.track;
         clip: true;
 
         Rectangle {
             x: 0;
             width: track.width * root.shown / 100;
-            height: 8px;
-            border-radius: 4px;
+            border-radius: 5px;
             background: Theme.level-color(root.data.level);
-            visible: root.shown > 0.05 && !root.data.off;
+            visible: root.shown > 0.05;
         }
     }
 
-    Rectangle { height: 8px; }
+    // How much of the time is over.
+    if root.live: Rectangle {
+        x: track.x + track.width * root.data.elapsed - 1px;
+        y: track.y - 4px;
+        width: 2px;
+        height: 18px;
+        border-radius: 1px;
+        background: Theme.text.with-alpha(0.55);
+    }
 
-    Text {
-        text: root.data.sub;
-        font-size: 12px;
-        color: Theme.text-secondary;
-        overflow: elide;
+    HorizontalLayout {
+        x: root.pad-x;
+        y: root.pad-y + 47px;
+        width: track.width;
+        height: root.line;
+        spacing: 8px;
+
+        Text {
+            text: root.data.sub;
+            font-size: Metrics.compact ? 11px : 12px;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+
+        if root.live: Text {
+            text: root.data.pace == 2 ? "Almost at limit" : root.data.pace == 1 ? "Going too fast" : "On track";
+            font-size: Metrics.compact ? 11px : 12px;
+            font-weight: root.data.pace > 0 ? 500 : 400;
+            color: root.data.pace == 2 ? Theme.danger : root.data.pace == 1 ? Theme.warn : Theme.text-secondary;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
     }
 }
 
-// Bar view: one card, session above week.
-export component BarView inherits Rectangle {
+// Bar view: a card each, session above week.
+export component BarStack inherits VerticalLayout {
     in property <LimitData> session;
     in property <LimitData> week;
 
-    border-radius: Theme.radius-card;
-    background: Theme.card;
-    border-width: 1px;
-    border-color: Theme.border;
+    spacing: Metrics.row-gap;
 
-    VerticalLayout {
-        padding: 17px;
-        spacing: 0px;
+    BarCard {
+        title: "Session";
+        data: root.session;
+    }
 
-        Bar {
-            title: "Current session";
-            data: root.session;
-        }
+    BarCard {
+        title: "This week";
+        data: root.week;
+    }
+}
 
-        Rectangle { height: 14px; }
-        Rectangle {
-            height: 1px;
-            background: Theme.border;
-        }
-        Rectangle { height: 14px; }
+// Side by side (Spacious).
+export component BarRow inherits HorizontalLayout {
+    in property <LimitData> session;
+    in property <LimitData> week;
 
-        Bar {
-            title: "This week";
-            data: root.week;
-        }
+    spacing: Metrics.col-gap;
+
+    BarCard {
+        title: "Session";
+        data: root.session;
+    }
+
+    BarCard {
+        title: "This week";
+        data: root.week;
     }
 }
 

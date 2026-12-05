@@ -16,6 +16,9 @@ fn compact() -> bool {
 
 /// The banner's picture at 100 %: 36 px high, above the footer.
 fn keep() {
+    // The window gets the new height of its content only after this step.
+    let size = slint::LogicalSize::new(ui().get_content_width(), ui().get_content_height());
+    ui().window().dispatch_event(WindowEvent::Resized { size });
     let Some(p) = rgb(ui().window()) else { return };
     let (pad, footer) = if compact() { (14, 53) } else { (20, 65) };
     let b = cut(&p, (pad, p.1 - footer - 36), (p.0 - 2 * pad, 36));

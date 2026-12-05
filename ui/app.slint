@@ -6,7 +6,7 @@
 import { Theme, Anim, Motion, Clock, Channel, Curve, Metrics } from "theme.slint";
 import { Hover } from "hover.slint";
 import { Header } from "header.slint";
-import { LimitData, BarView, AlertLine, NoticeIcon } from "limits.slint";
+import { LimitData, BarStack, BarRow, AlertLine, NoticeIcon } from "limits.slint";
 import { TankRow, TankColumn, Wave, Waves } from "tank.slint";
 import { ModelRowData, ChartData, ModelsCard } from "models.slint";
 import { StatsData, MonthData, HeatCellData, StatsTab } from "stats.slint";
@@ -132,7 +132,12 @@ component UsageTab inherits VerticalLayout {
         week: root.week;
     }
 
-    if root.bar-view: BarView {
+    if root.bar-view && !Metrics.spacious: BarStack {
+        session: root.session;
+        week: root.week;
+    }
+
+    if root.bar-view && Metrics.spacious: BarRow {
         session: root.session;
         week: root.week;
     }
@@ -183,8 +188,8 @@ export component AppWindow inherits Window {
     in-out property <Tab> tab: Tab.usage;
 
     // Usage tab.
-    in property <LimitData> session: { pct: 0, sub: "Waiting for Claude Code…", level: 0 };
-    in property <LimitData> week: { pct: 0, sub: "Waiting for Claude Code…", level: 0 };
+    in property <LimitData> session: { pct: 0, sub: "Waiting for Claude Code…", level: 0, elapsed: -1 };
+    in property <LimitData> week: { pct: 0, sub: "Waiting for Claude Code…", level: 0, elapsed: -1 };
     // Tank (false) or bar (true) view, switched from the menu.
     in property <bool> bar-view;
     in property <bool> show-models: true;

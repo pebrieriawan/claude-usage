@@ -102,6 +102,13 @@ fn limit_view(w: Option<Window>, now: DateTime<Local>) -> LimitView {
     }
 }
 
+/// Part of a limit's `period` that is over, 0–1; `None` before it has begun.
+pub fn elapsed(w: Option<Window>, period: Duration, now: DateTime<Local>) -> Option<f32> {
+    let left = w.filter(|w| !w.is_expired(now))?.resets_at - now;
+    let over = 1.0 - left.num_milliseconds() as f32 / period.num_milliseconds() as f32;
+    Some(over.clamp(0.0, 1.0))
+}
+
 /// (session, week). Without any limit data: "Waiting for Claude Code…".
 pub fn limits(limits: Option<&Limits>, now: DateTime<Local>) -> (LimitView, LimitView) {
     match limits {
@@ -836,6 +843,20 @@ mod tests {
         // Sessions not known: no row.
         assert_eq!(tip(1_200_000_000, 0), want("1.2B", ""));
         assert_eq!(tip(0, 0).1, "");
+    }
+
+    #[test]
+    fn time_over() {
+        let now = Local::now();
+        let w = |mins| Some(Window { used_pct: 10.0, resets_at: now + Duration::minutes(mins) });
+        let week = Duration::days(7);
+        // "Resets in 11h 44m": 93 % of the week.
+        assert_eq!(elapsed(w(11 * 60 + 44), week, now).map(|e| (e * 100.0).round()), Some(93.0));
+        assert_eq!(elapsed(w(150), Duration::hours(5), now), Some(0.5));
+        // A little longer than the period: its start.
+        assert_eq!(elapsed(w(301), Duration::hours(5), now), Some(0.0));
+        assert_eq!(elapsed(w(-1), week, now), None);
+        assert_eq!(elapsed(None, week, now), None);
     }
 
     #[test]

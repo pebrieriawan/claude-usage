@@ -10,7 +10,6 @@
 
 use crate::place::{self, Area};
 use crate::{prefs, window, AppWindow};
-use claude_usage::settings::WidgetSize;
 use slint::platform::WindowEvent;
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, PhysicalSize};
@@ -20,23 +19,26 @@ use std::time::Duration;
 const MARGIN: f32 = 8.0;
 const SMALLEST: f32 = 0.75;
 
-/// The widget's own scale: 1, unless the highest panel of this size would not
-/// fit. `height`: the work area's, in logical pixels.
-pub fn fit(size: WidgetSize, height: f32) -> f32 {
-    ((height - MARGIN) / size.tallest()).clamp(SMALLEST, 1.0)
+/// The Connect screen, with an error: no widget size, 100 % where it fits.
+pub const CONNECT: f32 = 600.0;
+
+/// The widget's own scale: 1, unless a panel of `tallest` would not fit.
+/// `height`: the work area's, in logical pixels.
+pub fn fit(tallest: f32, height: f32) -> f32 {
+    ((height - MARGIN) / tallest).clamp(SMALLEST, 1.0)
 }
 
-/// The size the panel has now: the Connect screen is always Standard.
-pub fn size() -> WidgetSize {
+/// The highest panel there can be now.
+fn tallest() -> f32 {
     match crate::ui() {
-        Some(ui) if ui.get_setup() => WidgetSize::Standard,
-        _ => prefs::get().size,
+        Some(ui) if ui.get_setup() => CONNECT,
+        _ => prefs::get().size.tallest(),
     }
 }
 
 /// Scale of the panel on a screen with this work area and Windows scale.
 fn total(dpi: f32, area: Option<Area>) -> f32 {
-    dpi * area.map_or(1.0, |a| fit(size(), (a.3 - a.1) as f32 / dpi))
+    dpi * area.map_or(1.0, |a| fit(tallest(), (a.3 - a.1) as f32 / dpi))
 }
 
 /// Scale of the panel on the screen at (or nearest to) the point.
@@ -122,6 +124,8 @@ mod tests {
 
     #[test]
     fn the_highest_panel_fits() {
+        use claude_usage::settings::WidgetSize;
+        let fit = |s: WidgetSize, height| fit(s.tallest(), height);
         use WidgetSize::{Compact, Spacious, Standard};
         for s in [Compact, Standard, Spacious] {
             assert_eq!(fit(s, 1032.0), 1.0);
@@ -137,6 +141,7 @@ mod tests {
         assert!((fit(Spacious, 672.0) - 664.0 / 680.0).abs() < 1e-4);
         // Never below 75 %.
         assert_eq!(fit(Standard, 500.0), 0.75);
+        // The Connect screen keeps its size on all of these.
+        assert_eq!(super::fit(CONNECT, 672.0), 1.0);
     }
-
 }

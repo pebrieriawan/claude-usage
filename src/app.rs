@@ -514,9 +514,14 @@ impl App {
         }
 
         let (session, week) = view::limits(limits.as_ref(), now);
-        let data = |l: &view::LimitView| if self.connected { limit_data(l) } else { not_connected() };
-        ui.set_session(data(&session));
-        ui.set_week(data(&week));
+        let [five, seven] = limits.map_or([None; 2], |l| [l.five_hour, l.seven_day]);
+        // The same rules as the banners'.
+        let fast = notice::fast_session(five, self.pace.runs_out(now), now).is_some();
+        let data = |l: &view::LimitView, elapsed: Option<f32>, fast: bool| {
+            if self.connected { limit_data(l, elapsed, fast) } else { not_connected() }
+        };
+        ui.set_session(data(&session, view::elapsed(five, notice::SESSION, now), fast));
+        ui.set_week(data(&week, view::elapsed(seven, notice::WEEK, now), notice::fast_week(seven, now)));
         crate::pill::update(&ui);
         self.show_notice(&ui, now);
         self.show_footer(&ui);
@@ -640,12 +645,15 @@ fn level(l: Level) -> i32 {
     }
 }
 
-fn limit_data(l: &view::LimitView) -> LimitData {
+/// `elapsed`: part of the period that is over. `fast`: going too fast.
+fn limit_data(l: &view::LimitView, elapsed: Option<f32>, fast: bool) -> LimitData {
     LimitData {
         pct: l.pct as i32,
         sub: SharedString::from(l.sub.as_str()),
         level: level(l.level()),
         off: false,
+        elapsed: elapsed.unwrap_or(-1.0),
+        pace: if l.level() == Level::Critical { 2 } else { fast as i32 },
     }
 }
 
@@ -656,5 +664,7 @@ fn not_connected() -> LimitData {
         sub: view::NOT_CONNECTED.into(),
         level: 0,
         off: true,
+        elapsed: -1.0,
+        pace: 0,
     }
 }
