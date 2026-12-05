@@ -1,9 +1,11 @@
 //! Win32 pieces Slint does not offer: dragging a frameless window,
 //! placing it in the top-right corner or where it was left,
-//! bringing it to the front, and the console for `--summary`.
+//! bringing it to the front, saving when Windows ends the session,
+//! and the console for `--summary`.
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use std::cell::{Cell, RefCell};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MonitorFromRect, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -13,9 +15,10 @@ use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    PostMessageW, SetForegroundWindow, SetWindowPos, SystemParametersInfoW, HTCAPTION, HWND_TOP,
-    SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    WM_NCLBUTTONDOWN,
+    CallWindowProcW, DefWindowProcW, PostMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    SystemParametersInfoW, GWLP_WNDPROC, HTCAPTION, HWND_TOP, SPI_GETWORKAREA, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_ENDSESSION, WM_NCLBUTTONDOWN,
+    WM_QUERYENDSESSION, WNDPROC,
 };
 
 /// Gap between the window and the screen edges, in logical pixels.
@@ -178,6 +181,51 @@ pub fn no_transitions(window: &slint::Window) -> bool {
         );
     }
     true
+}
+
+thread_local! {
+    /// Windows whose messages pass `session_proc` first, with their own
+    /// window procedure.
+    static WATCHED: RefCell<Vec<(isize, isize)>> = const { RefCell::new(Vec::new()) };
+    static ON_END: Cell<Option<fn()>> = const { Cell::new(None) };
+}
+
+/// Calls `save` when Windows is about to end the session (sign-out, restart,
+/// shut down): on WM_QUERYENDSESSION, and on WM_ENDSESSION when it does end.
+/// winit does not pass these on, so the window's procedure is wrapped. Once
+/// per window; false: the window does not exist yet.
+pub fn on_session_end(window: &slint::Window, save: fn()) -> bool {
+    let Some(hwnd) = hwnd(window) else { return false };
+    let key = hwnd.0 as isize;
+    ON_END.with(|f| f.set(Some(save)));
+    if WATCHED.with(|w| w.borrow().iter().any(|(h, _)| *h == key)) {
+        return true;
+    }
+    let own = session_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+    let before = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, own as usize as isize) };
+    if before != 0 {
+        WATCHED.with(|w| w.borrow_mut().push((key, before)));
+    }
+    true
+}
+
+unsafe extern "system" fn session_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_QUERYENDSESSION || (msg == WM_ENDSESSION && wparam.0 != 0) {
+        if let Some(save) = ON_END.with(|f| f.get()) {
+            save();
+        }
+    }
+    let key = hwnd.0 as isize;
+    let before = WATCHED.with(|w| w.borrow().iter().find(|(h, _)| *h == key).map(|(_, p)| *p));
+    match before {
+        // SAFETY: the value SetWindowLongPtrW returned: the window's own
+        // procedure, which stays valid as long as the window.
+        Some(p) => unsafe {
+            let own: WNDPROC = std::mem::transmute::<isize, WNDPROC>(p);
+            CallWindowProcW(own, hwnd, msg, wparam, lparam)
+        },
+        None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
 }
 
 /// Puts the window above the widget's other one, without the focus.

@@ -111,13 +111,16 @@ fn sized(size: slint::PhysicalSize, want: (i32, i32)) -> bool {
     size.width.abs_diff(want.0 as u32) <= 1 && size.height.abs_diff(want.1 as u32) <= 1
 }
 
-/// Turns off Windows' own show and hide animations for both windows, once
-/// they exist (soon after the event loop starts).
+/// Turns off Windows' own show and hide animations for both windows, and
+/// saves everything when Windows ends the session, once they exist (soon
+/// after the event loop starts).
 fn no_transitions() {
     slint::Timer::single_shot(Duration::from_millis(50), || {
         let (Some(ui), Some(p)) = (crate::ui(), pill()) else { return };
         // Both calls: one window may exist before the other.
         let (a, b) = (window::no_transitions(ui.window()), window::no_transitions(p.window()));
+        window::on_session_end(ui.window(), crate::save_all);
+        window::on_session_end(p.window(), crate::save_all);
         if !(a && b) {
             no_transitions();
         }

@@ -346,14 +346,15 @@ fn choose_view(ui: &AppWindow, bar: bool) {
 
 /// Another size or view: the top-right corner stays and the panel stays on
 /// the screen. Its new place is saved once it has settled (the menu's room
-/// is gone, the new height is known).
+/// is gone, the new height is known), and written once the charts have
+/// replayed.
 fn reshape(ui: &AppWindow, change: impl FnOnce()) {
     place::keep_corner(ui, change);
     ui.invoke_replay();
     let weak = ui.as_weak();
     slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
         let Some(p) = weak.upgrade().and_then(|ui| place::own_place(&ui)) else { return };
-        prefs::update(|s| s.window = Some(Position { x: p.x, y: p.y }));
+        prefs::update_soon(|s| s.window = Some(Position { x: p.x, y: p.y }));
     });
 }
 
@@ -410,6 +411,8 @@ fn menu_action(ui: &AppWindow, action: MenuAction) {
             if HAS_TRAY.with(|h| h.get()) {
                 save_position(ui);
                 let _ = ui.hide();
+                // What waited for the animations to end, too.
+                prefs::flush();
             }
         }
         MenuAction::Exit => exit(),
@@ -441,15 +444,23 @@ fn on_tray(action: tray::Action) {
     }
 }
 
-/// Saves the window position and ends the event loop.
+/// Saves everything and ends the event loop (Exit in the menu and the tray,
+/// Alt+F4).
 pub(crate) fn exit() {
+    save_all();
+    let _ = slint::quit_event_loop();
+}
+
+/// Writes what is not saved yet: the window's and the pill's place, the
+/// usage cache and the choices that wait for the animations to end. Before
+/// exit, and when Windows ends the session (`window::on_session_end`).
+pub(crate) fn save_all() {
     if let Some(ui) = ui() {
         save_position(&ui);
     }
     app::with_app(app::App::save_cache);
     pill::save_pill_position();
     prefs::flush();
-    let _ = slint::quit_event_loop();
 }
 
 /// `--selftest` is running (src/selftest.rs).

@@ -727,6 +727,10 @@ fn sizes(s: Script) -> Script {
             check(p.x == ROOMY.0 .0, "not against the left edge");
             check(p.y == want, format!("y {} instead of {want}", p.y));
             check_inside("Spacious from the bottom-left corner");
+        })
+        // The place is written once the charts have replayed.
+        .then(1200, || {
+            let p = ui().window().position();
             let kept = saved().window;
             check(kept == Some(settings::Position { x: p.x, y: p.y }), format!("place saved as {kept:?}"));
             set_look(scene(""));

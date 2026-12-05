@@ -49,6 +49,9 @@
 //! - `look` (steps 59-67): the pictures in tests/look, menu pages, widget
 //!   sizes, banners, lock, scale.
 //! - `tank` (steps 68-72): the water, its waves and their CPU time.
+//! - `save` (steps 73-78): the choices are written once nothing animates,
+//!   at most 5 s late, and at once at Close to tray and when Windows ends
+//!   the session.
 //!
 //! The Run entry is written only under `HKCU\Software\ClaudeUsageSelftest`
 //! (`CLAUDE_USAGE_RUN_KEY`), which every run deletes at its start and end.
@@ -63,9 +66,10 @@
 mod banners;
 mod latency;
 mod look;
+mod save;
 mod tank;
 
-use crate::{app, motion, pill, place, AppWindow, Clock, PillWindow, Tab, Theme};
+use crate::{app, motion, pill, place, prefs, AppWindow, Clock, PillWindow, Tab, Theme};
 use claude_usage::settings::{self, Settings, ThemeMode};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalPosition, Timer};
@@ -95,6 +99,8 @@ pub enum Mode {
     Look,
     /// Water and waves.
     Tank,
+    /// When the choices are written.
+    Save,
 }
 
 impl Mode {
@@ -176,6 +182,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         Some("latency-pill") => Mode::LatencyPill,
         Some("look") => Mode::Look,
         Some("tank") => Mode::Tank,
+        Some("save") => Mode::Save,
         _ => return None,
     };
     // The Run entry goes to the test key only, empty at the start.
@@ -311,6 +318,16 @@ fn near(a: f32, b: f32) -> bool {
 
 /// Frame gaps of the animation(s) since the last call: at least `min`
 /// frames, none over 20 ms, and the frame timer off again.
+/// The settings file was written since `prefs::record::take` last ran, and
+/// never while an animation ran.
+fn written(what: &str) {
+    let w = prefs::record::take();
+    let busy = w.iter().filter(|(_, animating)| *animating).count();
+    note(format!("{what}: settings written {} times, {busy} while animating", w.len()));
+    check(!w.is_empty(), format!("{what}: settings not written"));
+    check(busy == 0, format!("{what}: settings written while animating"));
+}
+
 fn frames(label: &str, min: usize) {
     let (gaps, _) = motion::record::take();
     let ms: Vec<f64> = gaps.iter().map(|d| d.as_secs_f64() * 1000.0).collect();
@@ -383,6 +400,7 @@ fn finish() {
         Mode::LatencyPill => "latency-pill",
         Mode::Look => "look",
         Mode::Tank => "tank",
+        Mode::Save => "save",
     };
     // Never leave a test Run entry behind.
     let _ = startup::delete_test_key(startup::TEST_KEY);
@@ -509,6 +527,7 @@ pub fn start() {
         Mode::Latency | Mode::LatencyPill => latency::run(),
         Mode::Look => look::run(),
         Mode::Tank => tank::run(),
+        Mode::Save => save::run(),
     }
 }
 
@@ -634,6 +653,7 @@ fn steps() {
                 let _ = motion::record::take();
                 begin(5, "Collapse");
                 main_pos.set(ui().window().position());
+                let _ = prefs::record::take();
                 double_click(ui().window(), EMPTY);
             }
         })
@@ -655,7 +675,6 @@ fn steps() {
                 let got = pill::anchor().unwrap_or_default();
                 note(format!("pill corner {got:?}, main window's corner {want:?}"));
                 check(got == want, "pill not at the main window's top-right corner");
-                check(saved().collapsed, "collapsed not saved");
                 frames("collapse", 20);
                 snap("5-pill", p.window());
                 leave(ui.window());
@@ -665,6 +684,9 @@ fn steps() {
         .then(300, {
             let pill_before = pill_before.clone();
             move || {
+                // The pill's numbers have ended: the collapse is written now.
+                check(saved().collapsed, "collapsed not saved");
+                written("collapse");
                 begin(6, "Pill drag and click");
                 let p = pill_window();
                 pill_before.set(p.window().position());
@@ -697,10 +719,14 @@ fn steps() {
                 snap("6-pill-dragged", p.window());
                 anchor.set(pill::anchor().unwrap_or_default());
                 let _ = motion::record::take();
+                let _ = prefs::record::take();
                 click(p.window(), PILL);
             }
         })
-        .then(190, || snap("6-expand-190ms", ui().window()))
+        .then(190, || {
+            snap("6-expand-190ms", ui().window());
+            check(saved().collapsed && prefs::unsaved(), "expand written while the panel grows");
+        })
         // The charts replay once the panel is open: 380 + 900 ms.
         .then(1300, move || {
             let ui = ui();
@@ -715,24 +741,28 @@ fn steps() {
             let got = ui.window().position();
             note(format!("pill corner ({ax}, {ay}), main window at {got:?}, expected {want:?}"));
             check(got == want, "main window not at the pill");
-            check(!saved().collapsed, "expanded not saved");
             frames("expand", 40);
             snap("6-expanded", ui.window());
             leave(ui.window());
         })
-        // 7. Collapse again, then exit; `resume` checks the pill's place.
+        // 7. Collapse again and exit while it still animates: what waited
+        // for its end is written at exit. `resume` checks it.
         .then(300, || {
-            begin(7, "Persistence (before exit)");
+            // Written once the charts had replayed, not while they did.
+            check(!saved().collapsed, "expanded not saved");
+            written("expand");
+            begin(7, "Persistence (exit right after a change)");
             double_click(ui().window(), EMPTY);
         })
-        .then(900, || {
+        .then(150, || {
             let p = pill_window();
-            check(pill::folded(), "not collapsed");
+            check(pill::folded() && p.window().is_visible(), "not collapsing");
+            check(motion::running(), "the collapse is over already");
+            check(!saved().collapsed && prefs::unsaved(), "collapse written while it animates");
             let at = p.window().position();
-            note(format!("pill window at {at:?}; exiting"));
+            note(format!("pill window at {at:?}; exiting 150 ms into the collapse"));
             let _ = std::fs::write(dir().join("expected-pill.txt"), format!("{} {}", at.x, at.y));
             snap("7-before-exit", p.window());
-            frames("collapse", 20);
             finish();
         });
     s.play();
@@ -742,6 +772,7 @@ fn resume() {
     let s = Script::new()
         .then(1500, || {
             begin(7, "Persistence (after restart)");
+            check(saved().collapsed, "the collapse before exit was not saved");
             let p = pill_window();
             let want = std::fs::read_to_string(dir().join("expected-pill.txt")).unwrap_or_default();
             let at = p.window().position();
