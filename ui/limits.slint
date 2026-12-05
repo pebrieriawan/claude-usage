@@ -1,5 +1,5 @@
-// Session and weekly limits: ring view, bar view and the
-// one-line warning under Models.
+// Session and weekly limits: bar view (the tank view is in
+// tank.slint) and the one-line warning under Models.
 
 import { Theme, Anim, Tween, Metrics } from "theme.slint";
 
@@ -10,26 +10,21 @@ export struct LimitData {
     sub: string,
     // 0 normal (blue), 1 high (yellow), 2 critical (red).
     level: int,
-    // Claude Code is not connected: an empty track and a dash, no number.
+    // Claude Code is not connected: nothing filled and a dash, no number.
     off: bool,
 }
 
-// Set by Rust (`dashed_ring` in src/view.rs).
-export global RingShape {
-    // The dashes of a ring that is not connected.
-    in property <string> dashes;
-}
-
 // "10%": number with a smaller, quieter percent sign on the same baseline.
-component Percent inherits Rectangle {
+export component Percent inherits Rectangle {
     in property <int> value;
     // No data: "–", without the sign.
     in property <bool> off;
     in property <length> size;
     in property <length> sign-size;
-    in property <int> weight: 700;
+    // From the top to the line the digits stand on.
+    out property <length> baseline: num.font-metrics.ascent;
 
-    width: num.preferred-width + sign.preferred-width;
+    width: num.preferred-width + (root.off ? 0px : sign.preferred-width + 1px);
     height: num.preferred-height;
 
     num := Text {
@@ -37,169 +32,18 @@ component Percent inherits Rectangle {
         y: 0;
         text: root.off ? "–" : root.value;
         font-size: root.size;
-        font-weight: root.weight;
-        letter-spacing: root.size * -0.03;
+        font-weight: 600;
+        letter-spacing: root.size * -0.02;
         color: Theme.text;
     }
 
     sign := Text {
-        x: num.preferred-width;
+        x: num.preferred-width + 1px;
         y: num.font-metrics.ascent - self.font-metrics.ascent;
         text: root.off ? "" : "%";
         font-size: root.sign-size;
-        font-weight: 600;
+        font-weight: 500;
         color: Theme.text-secondary;
-    }
-}
-
-// 112 px ring, 8 px stroke, filled clockwise from the top. `fit: preserve`:
-// otherwise Path shrinks the circle to make room for its stroke.
-component Ring inherits Rectangle {
-    in property <LimitData> data;
-
-    // Percentage drawn now (animates up from 0).
-    property <float> shown: root.data.pct * Anim.e;
-    property <angle> sweep: root.shown / 100 * 360deg;
-
-    width: 112px;
-    height: 112px;
-
-    // Not connected: 32 dashes that divide the ring exactly.
-    // Shapes of their own: a dash pattern along one circle
-    // drifts.
-    if root.data.off: Path {
-        width: 112px;
-        height: 112px;
-        fit: preserve;
-        fill: Theme.track;
-        commands: RingShape.dashes;
-    }
-
-    if !root.data.off: Path {
-        width: 112px;
-        height: 112px;
-        fit: preserve;
-        stroke: Theme.track;
-        stroke-width: 8px;
-        commands: "M 56 6 A 50 50 0 1 1 56 106 A 50 50 0 1 1 56 6 Z";
-    }
-
-    if root.shown > 0.05 && !root.data.off: Path {
-        width: 112px;
-        height: 112px;
-        fit: preserve;
-        stroke: Theme.level-color(root.data.level);
-        stroke-width: 8px;
-        stroke-line-cap: round;
-        commands: root.sweep >= 359.9deg
-            ? "M 56 6 A 50 50 0 1 1 56 106 A 50 50 0 1 1 56 6"
-            : "M 56 6 A 50 50 0 " + (root.sweep > 180deg ? "1" : "0") + " 1 "
-                + (56 + 50 * sin(root.sweep)) + " " + (56 - 50 * cos(root.sweep));
-    }
-
-    VerticalLayout {
-        alignment: center;
-        spacing: 0px;
-
-        HorizontalLayout {
-            alignment: center;
-            Percent {
-                value: round(root.shown);
-                off: root.data.off;
-                size: 28px;
-                sign-size: 16px;
-            }
-        }
-
-        Text {
-            text: root.data.off ? "no data" : "used";
-            font-size: 11px;
-            color: Theme.text-secondary;
-            horizontal-alignment: center;
-        }
-    }
-}
-
-component RingCard inherits Rectangle {
-    in property <string> title;
-    in property <LimitData> data;
-
-    border-radius: Theme.radius-card;
-    background: Theme.card;
-    border-width: 1px;
-    border-color: Theme.border;
-
-    VerticalLayout {
-        padding-top: 17px;
-        padding-bottom: 15px;
-        padding-left: 9px;
-        padding-right: 9px;
-        spacing: 0px;
-
-        HorizontalLayout {
-            alignment: center;
-            Ring { data: root.data; }
-        }
-
-        Rectangle { height: 14px; }
-
-        Text {
-            text: root.title;
-            font-size: 13px;
-            font-weight: 600;
-            color: Theme.text;
-            horizontal-alignment: center;
-        }
-
-        Rectangle { height: 2px; }
-
-        Text {
-            text: root.data.sub;
-            font-size: 12px;
-            color: Theme.text-secondary;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
-    }
-}
-
-// Ring view: two cards below each other (Spacious, beside the models).
-export component RingColumn inherits VerticalLayout {
-    in property <LimitData> session;
-    in property <LimitData> week;
-
-    spacing: Metrics.row-gap;
-
-    RingCard {
-        title: "Current session";
-        data: root.session;
-        vertical-stretch: 1;
-    }
-
-    RingCard {
-        title: "This week";
-        data: root.week;
-        vertical-stretch: 1;
-    }
-}
-
-// Ring view: two cards side by side.
-export component RingRow inherits HorizontalLayout {
-    in property <LimitData> session;
-    in property <LimitData> week;
-
-    spacing: Metrics.col-gap;
-
-    RingCard {
-        title: "Current session";
-        data: root.session;
-        horizontal-stretch: 1;
-    }
-
-    RingCard {
-        title: "This week";
-        data: root.week;
-        horizontal-stretch: 1;
     }
 }
 

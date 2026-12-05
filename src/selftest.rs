@@ -48,6 +48,7 @@
 //!
 //! - `look` (steps 59-67): the pictures in tests/look, menu pages, widget
 //!   sizes, banners, lock, scale.
+//! - `tank` (steps 68-72): the water, its waves and their CPU time.
 //!
 //! The Run entry is written only under `HKCU\Software\ClaudeUsageSelftest`
 //! (`CLAUDE_USAGE_RUN_KEY`), which every run deletes at its start and end.
@@ -62,6 +63,7 @@
 mod banners;
 mod latency;
 mod look;
+mod tank;
 
 use crate::{app, motion, pill, place, AppWindow, Clock, PillWindow, Tab, Theme};
 use claude_usage::settings::{self, Settings, ThemeMode};
@@ -91,6 +93,8 @@ pub enum Mode {
     LatencyPill,
     /// Next to the pictures in tests/look.
     Look,
+    /// Water and waves.
+    Tank,
 }
 
 impl Mode {
@@ -169,6 +173,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         Some("latency") => Mode::Latency,
         Some("latency-pill") => Mode::LatencyPill,
         Some("look") => Mode::Look,
+        Some("tank") => Mode::Tank,
         _ => return None,
     };
     // The Run entry goes to the test key only, empty at the start.
@@ -375,6 +380,7 @@ fn finish() {
         Mode::Latency => "latency",
         Mode::LatencyPill => "latency-pill",
         Mode::Look => "look",
+        Mode::Tank => "tank",
     };
     // Never leave a test Run entry behind.
     let _ = startup::delete_test_key(startup::TEST_KEY);
@@ -500,6 +506,7 @@ pub fn start() {
         Mode::Hover => hover_details(),
         Mode::Latency | Mode::LatencyPill => latency::run(),
         Mode::Look => look::run(),
+        Mode::Tank => tank::run(),
     }
 }
 

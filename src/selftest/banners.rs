@@ -73,6 +73,10 @@ fn playful(on: bool) {
 
 /// All of them, with the lines of the size that is on.
 pub fn run() {
+    // Without the nights of an earlier run: they are in the future.
+    if let Some(d) = crate::demo::parse("main") {
+        app::with_app(|a| a.set_store(d.store));
+    }
     banner(
         2,
         (&[], "Session limit reached, resets in 42m"),
@@ -291,6 +295,9 @@ fn late_night() {
         settle();
         use_claude();
         check(alert().0 == 0, "twice in one night");
+    }
+    if let Some(d) = crate::demo::parse("main") {
+        app::with_app(|a| a.set_store(d.store));
     }
 }
 

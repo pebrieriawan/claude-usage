@@ -10,7 +10,7 @@ use crate::settings::WidgetSize;
 use crate::store::{DayPoint, DayTotal, ModelRow, Snapshot, Tokens, HEATMAP_DAYS, HEATMAP_WEEKS};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 
-/// Colour level of a ring or bar.
+/// Colour level of a tank or bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     /// Below 75 %: blue.
@@ -33,7 +33,7 @@ impl Level {
     }
 }
 
-/// One limit (session or week) as shown in a ring or bar.
+/// One limit (session or week) as shown in a tank or bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LimitView {
     /// Rounded percentage used, 0–100.
@@ -481,33 +481,6 @@ pub fn day_tip(date: NaiveDate, day: DayTotal) -> DayTip {
     }
 }
 
-/// Ring of a limit that is not connected: 32 separate dashes, each 3.75° of
-/// a 100 px circle, 8 px thick with flat ends, centred every 11.25° from the
-/// top. SVG path commands for a filled shape in the ring's 112 px box.
-pub fn dashed_ring() -> String {
-    const DASHES: u32 = 32;
-    const STEP: f64 = 360.0 / DASHES as f64;
-    const ARC: f64 = STEP / 3.0;
-    let point = |deg: f64, r: f64| {
-        let a = deg.to_radians();
-        format!("{:.4} {:.4}", 56.0 + r * a.cos(), 56.0 + r * a.sin())
-    };
-    (0..DASHES)
-        .map(|i| {
-            let mid = -90.0 + f64::from(i) * STEP;
-            let (a, b) = (mid - ARC / 2.0, mid + ARC / 2.0);
-            format!(
-                "M{} L{} A54 54 0 0 1 {} L{} A46 46 0 0 0 {} Z ",
-                point(a, 46.0),
-                point(a, 54.0),
-                point(b, 54.0),
-                point(b, 46.0),
-                point(a, 46.0),
-            )
-        })
-        .collect()
-}
-
 /// The Stats overview as text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatsView {
@@ -863,15 +836,6 @@ mod tests {
         // Sessions not known: no row.
         assert_eq!(tip(1_200_000_000, 0), want("1.2B", ""));
         assert_eq!(tip(0, 0).1, "");
-    }
-
-    #[test]
-    fn dashes_divide_the_ring() {
-        let ring = dashed_ring();
-        let dashes: Vec<&str> = ring.split('Z').filter(|s| !s.trim().is_empty()).collect();
-        assert_eq!(dashes.len(), 32);
-        // First dash: from -91.875° to -88.125°, on the inner edge.
-        assert!(dashes[0].starts_with("M54.4949 10.0246 L54.2332 2.0289 A54 54 0 0 1 57.7668 2.0289"));
     }
 
     #[test]

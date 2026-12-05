@@ -161,8 +161,8 @@ export component Menu inherits Rectangle {
             MenuItem {
                 scale: root.scale;
                 compact: root.compact;
-                icon: root.bar-view ? @image-url("../assets/circle.svg") : @image-url("../assets/bars.svg");
-                label: root.bar-view ? "Switch to ring view" : "Switch to bar view";
+                icon: root.bar-view ? @image-url("../assets/droplet.svg") : @image-url("../assets/bars.svg");
+                label: root.bar-view ? "Switch to tank view" : "Switch to bar view";
                 clicked => { root.activated(MenuAction.toggle-view); }
             }
             MenuItem {

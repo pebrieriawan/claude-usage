@@ -1,7 +1,7 @@
 //! `settings.json`: the user's choices, kept between runs.
 //!
 //! ```json
-//! {"theme":"light","view":"ring","tab":"usage","range":"all",
+//! {"theme":"light","view":"tank","tab":"usage","range":"all",
 //!  "show_models":true,"always_on_top":true,"launch_at_startup":true,
 //!  "size":"standard","playful":true,"locked":false,
 //!  "window":{"x":1520,"y":20},"collapsed":false,"pill":{"x":1690,"y":8},
@@ -33,8 +33,10 @@ pub enum ThemeMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LimitView {
+    /// "ring" in files of older versions.
     #[default]
-    Ring,
+    #[serde(alias = "ring")]
+    Tank,
     Bar,
 }
 
@@ -160,7 +162,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: ThemeMode::Light,
-            view: LimitView::Ring,
+            view: LimitView::Tank,
             tab: TabChoice::Usage,
             range: Range::AllTime,
             show_models: true,
@@ -286,7 +288,7 @@ mod tests {
         .unwrap();
         let s = Settings::load(&path).unwrap();
         assert_eq!(s.theme, ThemeMode::Light);
-        assert_eq!(s.view, LimitView::Ring);
+        assert_eq!(s.view, LimitView::Tank);
         assert_eq!(s.range, Range::AllTime);
         assert!(s.show_models);
         assert!(!s.always_on_top);
@@ -306,7 +308,7 @@ mod tests {
         assert!(!again.contains("previous_status_line"), "{again}");
     }
 
-    /// Files of versions that had Small, Medium and Large.
+    /// Files of versions that had Small, Medium and Large, and rings.
     #[test]
     fn old_names() {
         for (name, size) in [
@@ -319,6 +321,10 @@ mod tests {
         ] {
             let s: Settings = serde_json::from_value(serde_json::json!({ "size": name })).unwrap();
             assert_eq!(s.size, size, "{name}");
+        }
+        for (name, view) in [("ring", LimitView::Tank), ("tank", LimitView::Tank), ("bar", LimitView::Bar)] {
+            let s: Settings = serde_json::from_value(serde_json::json!({ "view": name })).unwrap();
+            assert_eq!(s.view, view, "{name}");
         }
         let json = serde_json::to_value(Settings { size: WidgetSize::Compact, ..Default::default() }).unwrap();
         assert_eq!(json["size"], "compact");

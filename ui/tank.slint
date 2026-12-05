@@ -1,0 +1,189 @@
+// Tank view: the card fills with water up
+// to the percentage used.
+
+import { Theme, Anim, Metrics } from "theme.slint";
+import { LimitData, Percent } from "limits.slint";
+import { HoverArea } from "hover.slint";
+
+// How far the two layers of waves of a card have moved, in periods (0–1).
+export struct Wave {
+    front: float,
+    back: float,
+}
+
+// Moved by Rust (src/wave.rs), at most 30 times a second and only while they
+// should. Cards: 0 session, 1 week.
+export global Waves {
+    in property <[Wave]> cards: [{ front: 0, back: 0 }, { front: 0, back: 0 }];
+    // The number of a card changed, or (-1) the panel opened: move for 10 s.
+    callback stir(int);
+    // The pointer came or went: move as long as it is there.
+    callback hover(int, bool);
+}
+
+component WaveLayer inherits Rectangle {
+    // Half a card.
+    in property <length> period;
+    // 0–1.
+    in property <float> moved;
+    // Up first (the front layer) or down first.
+    in property <int> first: -1;
+    in property <color> tint;
+
+    property <float> a: root.period / 4px;
+    property <float> b: root.period / 2px;
+    property <float> up: root.first * 2.67;
+    property <string> one: "q " + root.a + " " + root.up + " " + root.b + " 0 "
+        + "q " + root.a + " " + (-root.up) + " " + root.b + " 0 ";
+
+    height: 8px;
+
+    Path {
+        x: -root.period * root.moved;
+        y: 0;
+        width: root.period * 3;
+        height: 8px;
+        fit: preserve;
+        fill: root.tint;
+        commands: "M 0 4 " + root.one + root.one + root.one + "V 8 H 0 Z";
+    }
+}
+
+component TankCard inherits Rectangle {
+    in property <int> card;
+    in property <string> title;
+    in property <LimitData> data;
+
+    property <float> shown: root.data.off ? 0 : root.data.pct * Anim.e;
+    // Colour of the level: 45 % at the surface, 16 % from 70 px below it
+    // (dark 55 and 22 %); the waves behind 24 % (dark 30 %).
+    property <color> tone: Theme.level-color(root.data.level);
+    property <color> tint: root.tone.mix(Theme.card, 0.45 + 0.1 * Theme.k);
+    property <color> deep: root.tone.mix(Theme.card, 0.16 + 0.06 * Theme.k);
+    property <length> surface: root.height - 1px - (root.height - 2px) * root.shown / 100;
+    property <length> pad: Metrics.compact ? 13px : Metrics.spacious ? 17px : 15px;
+    property <bool> wet: root.data.pct > 0 && !root.data.off;
+    property <int> number: root.data.off ? -1 : root.data.pct;
+
+    changed number => { Waves.stir(root.card); }
+
+    min-height: Metrics.compact ? 112px : Metrics.spacious ? 150px : 140px;
+    // Both cards of a row are as wide.
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    if root.wet: Rectangle {
+        x: 0;
+        y: root.surface;
+        width: root.width;
+        height: root.height - root.surface;
+        background: root.deep;
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            height: 70px;
+            background: @linear-gradient(180deg, root.tint 0%, root.deep 100%);
+        }
+    }
+
+    if root.wet: WaveLayer {
+        x: 0;
+        y: root.surface - 7px;
+        width: root.width;
+        period: root.width / 2;
+        moved: 1 - Waves.cards[root.card].back;
+        first: 1;
+        tint: root.tone.mix(Theme.card, 0.24 + 0.06 * Theme.k);
+    }
+
+    if root.wet: WaveLayer {
+        x: 0;
+        y: root.surface - 7px;
+        width: root.width;
+        period: root.width / 2;
+        moved: Waves.cards[root.card].front;
+        tint: root.tint;
+    }
+
+    Text {
+        x: root.pad;
+        y: root.pad + ((Metrics.compact ? 16px : 18px) - self.height) / 2;
+        text: root.title;
+        font-size: Metrics.compact ? 12px : 13px;
+        font-weight: 600;
+        color: Theme.text;
+    }
+
+    Text {
+        x: root.pad;
+        y: root.pad + (Metrics.compact ? 27px : 30px) - self.height / 2;
+        width: root.width - 2 * root.pad;
+        text: root.data.sub;
+        font-size: Metrics.compact ? 11px : 12px;
+        color: Theme.text-secondary;
+        overflow: elide;
+    }
+
+    num := Percent {
+        x: root.width - self.width - (Metrics.compact ? 13px : Metrics.spacious ? 17px : 15px);
+        // The digits stand on the line of a box as high as the font size.
+        y: root.height - (Metrics.compact ? 11px : Metrics.spacious ? 15px : 13px)
+            - self.size * 0.136 - self.baseline;
+        value: round(root.shown);
+        off: root.data.off;
+        size: Metrics.compact ? 26px : Metrics.spacious ? 32px : 30px;
+        sign-size: self.size / 2;
+    }
+
+    area := HoverArea {
+        property <bool> there: self.on && root.wet;
+        changed there => { Waves.hover(root.card, self.there); }
+    }
+}
+
+// Two cards side by side.
+export component TankRow inherits HorizontalLayout {
+    in property <LimitData> session;
+    in property <LimitData> week;
+
+    spacing: Metrics.col-gap;
+
+    TankCard {
+        card: 0;
+        title: "Session";
+        data: root.session;
+    }
+
+    TankCard {
+        card: 1;
+        title: "This week";
+        data: root.week;
+    }
+}
+
+// Below each other, beside the models (Spacious).
+export component TankColumn inherits VerticalLayout {
+    in property <LimitData> session;
+    in property <LimitData> week;
+
+    spacing: Metrics.row-gap;
+
+    TankCard {
+        card: 0;
+        title: "Session";
+        data: root.session;
+    }
+
+    TankCard {
+        card: 1;
+        title: "This week";
+        data: root.week;
+    }
+}

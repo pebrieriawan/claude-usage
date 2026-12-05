@@ -19,6 +19,7 @@ mod scale;
 #[cfg(feature = "selftest")]
 mod selftest;
 mod tray;
+mod wave;
 mod window;
 
 use claude_usage::cache;
@@ -121,6 +122,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     motion::wire!(&ui);
     fold::wire(&ui);
+    wave::wire(&ui);
 
     // Saved choices.
     let settings = prefs::load(demo.is_some() && !selftest_active());
@@ -358,7 +360,7 @@ fn menu_action(ui: &AppWindow, action: MenuAction) {
             ui.set_bar_view(bar);
             app::with_app(app::App::relayout);
             ui.invoke_replay();
-            prefs::update(|s| s.view = if bar { LimitView::Bar } else { LimitView::Ring });
+            prefs::update(|s| s.view = if bar { LimitView::Bar } else { LimitView::Tank });
         }
         MenuAction::ToggleModels => {
             let show = !ui.get_show_models();

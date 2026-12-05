@@ -9,7 +9,7 @@
 
 use crate::{
     AppWindow, ChartData, ChartDayData, ChartLineData, ChartPointData, HeatCellData, LimitData,
-    ModelRowData, MonthData, NoticeIcon, RingShape, StatsData, Tab, TickData,
+    ModelRowData, MonthData, NoticeIcon, StatsData, Tab, TickData,
 };
 use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
 use claude_usage::cache;
@@ -142,7 +142,6 @@ impl App {
         save_cache: bool,
     ) -> Rc<RefCell<App>> {
         ui.set_range_label(range.label().into());
-        ui.global::<RingShape>().set_dashes(view::dashed_ring().into());
         let now = now();
         let cache = save_cache
             .then(claude_usage::app_dir)

@@ -265,6 +265,7 @@ fn start_timer() {
             d.timer.start(slint::TimerMode::Repeated, FRAME, || {
                 #[cfg(feature = "selftest")]
                 record::tick();
+                crate::wave::step();
                 if !tick() {
                     DRIVER.with(|d| d.borrow().timer.stop());
                 }
@@ -422,7 +423,6 @@ pub fn unfreeze() {
 }
 
 /// Whether the frame timer runs (something is animating).
-#[cfg(any(test, feature = "selftest"))]
 pub fn running() -> bool {
     DRIVER.with(|d| d.borrow().timer.running())
 }

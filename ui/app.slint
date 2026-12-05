@@ -6,14 +6,15 @@
 import { Theme, Anim, Motion, Clock, Channel, Curve, Metrics } from "theme.slint";
 import { Hover } from "hover.slint";
 import { Header } from "header.slint";
-import { LimitData, RingShape, RingRow, RingColumn, BarView, AlertLine, NoticeIcon } from "limits.slint";
+import { LimitData, BarView, AlertLine, NoticeIcon } from "limits.slint";
+import { TankRow, TankColumn, Wave, Waves } from "tank.slint";
 import { ModelRowData, ChartData, ModelsCard } from "models.slint";
 import { StatsData, MonthData, HeatCellData, StatsTab } from "stats.slint";
 import { MenuAction, Menu } from "menu.slint";
 import { PillWindow } from "pill.slint";
 import { ConnectScreen } from "connect.slint";
 
-export { Theme, Motion, Clock, Metrics, Hover, RingShape, HeatCellData, MenuAction, NoticeIcon, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
+export { Theme, Motion, Clock, Metrics, Hover, Wave, Waves, HeatCellData, MenuAction, NoticeIcon, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
 export { ChartLineData, ChartDayData, ChartPointData, TickData } from "models.slint";
 
 export enum Tab { usage, stats }
@@ -126,7 +127,7 @@ component UsageTab inherits VerticalLayout {
 
     spacing: Metrics.row-gap;
 
-    if !root.bar-view && !root.beside: RingRow {
+    if !root.bar-view && !root.beside: TankRow {
         session: root.session;
         week: root.week;
     }
@@ -139,7 +140,7 @@ component UsageTab inherits VerticalLayout {
     if root.beside: HorizontalLayout {
         spacing: Metrics.col-gap;
 
-        RingColumn {
+        TankColumn {
             width: 148px;
             session: root.session;
             week: root.week;
@@ -184,7 +185,7 @@ export component AppWindow inherits Window {
     // Usage tab.
     in property <LimitData> session: { pct: 0, sub: "Waiting for Claude Code…", level: 0 };
     in property <LimitData> week: { pct: 0, sub: "Waiting for Claude Code…", level: 0 };
-    // Ring (false) or bar (true) view, switched from the menu.
+    // Tank (false) or bar (true) view, switched from the menu.
     in property <bool> bar-view;
     in property <bool> show-models: true;
     // The banner: 0 none, 1 yellow, 2 red, 3 green, 4 blue.
@@ -282,9 +283,10 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Restarts the chart, ring and bar animations.
+    // Restarts the chart, tank and bar animations.
     public function replay() {
         Anim.replay();
+        Waves.stir(-1);
     }
 
     // Charts at their end at once: the picture of an expanding panel shows
@@ -295,7 +297,7 @@ export component AppWindow inherits Window {
     }
 
     changed tab => {
-        Anim.replay();
+        root.replay();
         root.tab-changed();
     }
 

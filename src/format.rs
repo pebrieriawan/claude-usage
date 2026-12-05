@@ -67,7 +67,7 @@ pub fn share(share: f64) -> String {
     }
 }
 
-/// Rounded limit percentage for the rings and bars.
+/// Rounded limit percentage for the tanks and bars.
 pub fn percent(used_pct: f32) -> u32 {
     used_pct.clamp(0.0, 100.0).round() as u32
 }
