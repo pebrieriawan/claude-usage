@@ -364,20 +364,22 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     let start_folded = demo_folded.unwrap_or(settings.collapsed) && !first_run;
     if start_folded {
         // Only the pill: at its saved place, else at the main
-        // window's top-right corner.
-        let fallback = match saved {
+        // window's corner nearest to the screen's.
+        let panel = saved
+            .map(|p| slint::PhysicalPosition::new(p.x, p.y))
+            .or_else(|| place::main_default(&ui));
+        let fallback = match panel {
             Some(p) => {
-                (p.x + place::main_size(&ui, scale::at(p.x, p.y)).0, p.y)
+                let size = place::main_size(&ui, scale::at(p.x, p.y));
+                (p.x, p.y, p.x + size.0, p.y + size.1)
             }
-            None => window::top_right()
-                .map(|(x, y, _)| (x, y))
-                .unwrap_or((0, 0)),
+            None => (0, 0, 1, 1),
         };
         if let Some(p) = saved {
             ui.window()
                 .set_position(slint::PhysicalPosition::new(p.x, p.y));
         }
-        pill::start_folded(&ui, settings.pill, fallback);
+        pill::start_folded(&ui, &settings, fallback);
     } else {
         // The window must exist first: before that Slint ignores the position.
         ui.show()?;

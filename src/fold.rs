@@ -241,6 +241,15 @@ mod tests {
     }
 
     #[test]
+    fn shrinks_into_the_bottom_left_corner() {
+        let out = Picture::new(&square(100, 200), (0.0, 200.0)).scaled(0.3);
+        let at = |x: usize, y: usize| out.as_slice()[y * 100 + x].a;
+        // 30 × 60 pixels, at the left, at the bottom.
+        assert_eq!((at(0, 199), at(28, 141)), (255, 255));
+        assert_eq!((at(31, 199), at(0, 138), at(99, 199), at(0, 0)), (0, 0, 0, 0));
+    }
+
+    #[test]
     fn shrinks_into_the_pill_when_the_panel_had_to_move() {
         // The pill is 150 px down the panel's right edge.
         let out = Picture::new(&square(100, 200), (100.0, 150.0)).scaled(0.4);

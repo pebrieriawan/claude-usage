@@ -1,6 +1,8 @@
-//! `--selftest look` (steps 59-67): every picture in tests/look that shows
-//! the panel, the menu's pages, the widget sizes, every banner, Lock
-//! position, Collapse to pill and the scale that follows the screen.
+//! `--selftest look` (steps 59-67, 93-94): every picture in tests/look that
+//! shows the panel, the menu's pages, the widget sizes, every banner, Lock
+//! position, Collapse to pill, the corner collapse and expand turn about and
+//! the screen's edges (src/selftest/anchor.rs), and the scale that follows
+//! the screen.
 //!
 //! The screen is a made-up one (`window::FAKE_SCREEN`), so each picture has the
 //! pixels of its PNG in tests/look. Both are saved side by side
@@ -19,7 +21,7 @@ use claude_usage::store::Range;
 use claude_usage::watcher::Change;
 
 /// 100 %, with room for every size.
-const ROOMY: FakeScreen = ((0, 0, 1920, 1040), 1.0);
+pub(super) const ROOMY: FakeScreen = ((0, 0, 1920, 1040), 1.0);
 /// Share of pixels that may differ strongly from the design's.
 const FAR_APART: f64 = 0.10;
 
@@ -594,6 +596,7 @@ pub fn run() {
             app::with_app(app::App::wake);
         });
     s = lock(s);
+    s = super::anchor::run(s);
     screens(s)
         .then(100, || {
             FAKE_SCREEN.with(|f| f.set(None));

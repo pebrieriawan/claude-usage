@@ -1,12 +1,13 @@
 // Collapsed pill: logo, "S 10%"
 // for the session and "W 98%" for the week. A window of its own, created
 // once at start and then only shown and hidden; its size never changes. The
-// pill is right-aligned in it with room for its shadow, and Rust places the
-// window so the pill's top-right corner is the main window's.
+// pill sits at its right or left side (`align-left`) with room for its
+// shadow, and Rust places the window so the pill's corner is the panel's
+// (the corner of the screen nearest to the panel, src/place.rs).
 //
-// Animation: grows in from 60 % at its top-right corner after
-// 120 ms (340 ms) and fades in (220 ms); the numbers count up (700 ms)
-// only when the widget starts collapsed.
+// Animation: grows in from 60 % at that corner (`from-left`,
+// `from-bottom`) after 120 ms (340 ms) and fades in (220 ms); the numbers
+// count up (700 ms) only when the widget starts collapsed.
 // Going away it shrinks and fades the same way, without the delay. The
 // software renderer has no transforms, so every size is multiplied by `s`.
 
@@ -68,8 +69,16 @@ export component PillWindow inherits Window {
     // Rust uses the same numbers to place the window.
     out property <length> margin-top: 12px;
     out property <length> margin-right: 18px;
+    out property <length> margin-left: 18px;
 
-    // Size of the pill: 0.6 → 1, top-right corner fixed. Rust hides the
+    // At the window's left side instead of its right: the pill's left edge
+    // stays where it is when its numbers get wider. Set while it is hidden.
+    in property <bool> align-left;
+    // The corner the pill grows from and shrinks into.
+    in property <bool> from-left;
+    in property <bool> from-bottom;
+
+    // Size of the pill: 0.6 → 1, its corner fixed. Rust hides the
     // window after it went away. Not a `changed` handler: those run later,
     // after the first frame.
     public function appear(open: bool) {
@@ -110,8 +119,12 @@ export component PillWindow inherits Window {
     pill := Rectangle {
         width: row.preferred-width;
         height: root.pill-height * root.s;
-        x: root.width - root.margin-right - self.width;
-        y: root.margin-top;
+        // The pill at full size is here, `pill-width` × `pill-height`; it
+        // grows and shrinks inside that, at its corner.
+        property <length> full-x: root.align-left ? root.margin-left
+            : root.width - root.margin-right - root.pill-width;
+        x: root.from-left ? self.full-x : self.full-x + root.pill-width - self.width;
+        y: root.from-bottom ? root.margin-top + root.pill-height - self.height : root.margin-top;
         border-radius: self.height / 2;
         background: Theme.pill-bg;
         border-width: 1px;

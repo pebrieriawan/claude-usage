@@ -4,7 +4,7 @@
 //! {"theme":"light","view":"tank","tab":"usage","range":"all","stats_range":"all",
 //!  "show_models":true,"always_on_top":true,"launch_at_startup":true,
 //!  "size":"standard","playful":true,"locked":false,
-//!  "window":{"x":1520,"y":20},"collapsed":false,"pill":{"x":1690,"y":8},
+//!  "window":{"x":1520,"y":20},"collapsed":false,"pill":{"x":1690,"y":8},"pill_left":false,
 //!  "setup_done":true,
 //!  "previous_status_line":{"type":"command","command":"…"}}
 //! ```
@@ -143,6 +143,11 @@ pub struct Settings {
     /// never collapsed so far (the tip how to do it still shows).
     #[serde(deserialize_with = "or_default")]
     pub pill: Option<Position>,
+    /// The pill is at the left side of its window (it went to a left corner
+    /// of the screen), so `pill` means another place for it.
+    /// Missing in files of earlier versions: at the right side.
+    #[serde(deserialize_with = "or_default")]
+    pub pill_left: bool,
     /// The first-run setup (Connect or Skip) is over. Until then the
     /// widget opens on the Connect screen and leaves the Run entry alone.
     #[serde(deserialize_with = "or_default")]
@@ -174,6 +179,7 @@ impl Default for Settings {
             window: None,
             collapsed: false,
             pill: None,
+            pill_left: false,
             setup_done: false,
             previous_status_line: None,
             other: serde_json::Map::new(),
@@ -262,6 +268,7 @@ mod tests {
             window: Some(Position { x: -1200, y: 40 }),
             collapsed: true,
             pill: Some(Position { x: -1020, y: 28 }),
+            pill_left: true,
             setup_done: true,
             previous_status_line: Some(serde_json::json!({"type":"command","command":"echo hi","padding":0})),
             other: serde_json::Map::new(),
@@ -282,7 +289,7 @@ mod tests {
             &path,
             r#"{"theme":"purple","view":3,"range":"90d","stats_range":7,"show_models":"no",
                 "always_on_top":false,"window":{"x":"a"},"plan":"Pro plan",
-                "collapsed":"yes","pill":"top right","setup_done":"yes",
+                "collapsed":"yes","pill":"top right","pill_left":"yes","setup_done":"yes",
                 "size":"huge","playful":1,"locked":"no","late_night":"today",
                 "later_field":{"a":1}}"#,
         )
@@ -296,6 +303,7 @@ mod tests {
         assert_eq!(s.window, None);
         assert!(!s.collapsed);
         assert_eq!(s.pill, None);
+        assert!(!s.pill_left);
         assert!(!s.setup_done);
         assert_eq!((s.size, s.playful, s.locked), (WidgetSize::Standard, true, false));
         assert_eq!(s.late_night, None);

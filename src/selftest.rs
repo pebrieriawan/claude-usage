@@ -46,8 +46,9 @@
 //! - `latency` (steps 49-51): from the input to the first frame of collapse
 //!   and expand; `latency-pill`: the same, started as the pill.
 //!
-//! - `look` (steps 59-67): the pictures in tests/look, menu pages, widget
-//!   sizes, banners, lock, scale.
+//! - `look` (steps 59-67, 93-94): the pictures in tests/look, menu pages,
+//!   widget sizes, banners, lock, the corner collapse and expand turn about
+//!   and the screen's edges, scale.
 //! - `tank` (steps 68-72): the water, its waves and their CPU time.
 //! - `save` (steps 73-78): the choices are written once nothing animates,
 //!   at most 5 s late, and at once at Close to tray and when Windows ends
@@ -70,6 +71,7 @@
 //! demo's (`--demo main`), except for `realtime` and `live`, whose app
 //! folders are `target/selftest/{realtime,live}/appdir`.
 
+mod anchor;
 mod banners;
 mod latency;
 mod look;
@@ -565,7 +567,7 @@ fn stand_in_drag(dragged: Rc<Cell<bool>>) {
 fn steps() {
     let main_pos = Rc::new(Cell::new(PhysicalPosition::new(0, 0)));
     let pill_before = Rc::new(Cell::new(PhysicalPosition::new(0, 0)));
-    let anchor = Rc::new(Cell::new((0, 0)));
+    let anchor = Rc::new(Cell::new(((0, 0), place::Corner::TOP_RIGHT)));
     let dragged = Rc::new(Cell::new(false));
     stand_in_drag(dragged.clone());
 
@@ -736,7 +738,7 @@ fn steps() {
                 check(s.is_some_and(|s| s.x == now.x && s.y == now.y), "pill position not saved");
                 note(format!("pill window moved from {before:?} to {now:?}"));
                 snap("6-pill-dragged", p.window());
-                anchor.set(pill::anchor().unwrap_or_default());
+                anchor.set(pill::opens_from().unwrap_or_default());
                 let _ = motion::record::take();
                 let _ = prefs::record::take();
                 click(p.window(), PILL);
@@ -755,10 +757,10 @@ fn steps() {
             check(!p.window().is_visible(), "pill still shown");
             check(near(ui.global::<Clock>().get_unfold(), 1.0), "panel not unfolded");
             check(near(ui.global::<Clock>().get_chart(), 1.0), "charts not replayed to the end");
-            let (ax, ay) = anchor.get();
-            let want = place::main_at_pill(&ui, (ax, ay));
+            let ((ax, ay), c) = anchor.get();
+            let want = place::main_at_pill(&ui, (ax, ay), c);
             let got = ui.window().position();
-            note(format!("pill corner ({ax}, {ay}), main window at {got:?}, expected {want:?}"));
+            note(format!("pill corner ({ax}, {ay}) {}, main window at {got:?}, expected {want:?}", c.name()));
             check(got == want, "main window not at the pill");
             frames("expand", 40);
             snap("6-expanded", ui.window());
@@ -1943,9 +1945,7 @@ fn polish_settings(s: Settings) -> Settings {
 /// The shown window (the pill without its shadow): left, top, right, bottom.
 fn shown_rect() -> (i32, i32, i32, i32) {
     if pill::folded() {
-        let (x, y) = pill::anchor().unwrap_or_default();
-        let (w, h) = pill::pill_size(&pill_window(), (x, y));
-        return (x - w, y, x, y + h);
+        return pill::rect().unwrap_or_default();
     }
     let (p, s) = (ui().window().position(), ui().window().size());
     (p.x, p.y, p.x + s.width as i32, p.y + s.height as i32)

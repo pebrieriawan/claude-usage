@@ -1,28 +1,42 @@
-//! Compiles the Slint UI, and gives both exes the logo as their icon and a
-//! version resource (the Start menu, Settings → Apps, Explorer).
+//! Compiles the Slint UI, and gives both exes their icon and a version
+//! resource (the Start menu, Settings → Apps, Explorer).
 //!
-//! The resource file (`.res`) is written here directly from
-//! `assets/logo.ico` (made by a test in src/tray.rs): no resource compiler
-//! and no extra crate. The MSVC linker takes a `.res` as an input.
+//! The resource file (`.res`) is written here directly from the `.ico` files
+//! (made by tests in src/tray.rs): no resource compiler and no extra crate.
+//! The MSVC linker takes a `.res` as an input.
+//!
+//! - Icon group 1, the exe's own icon (Windows shows the first group):
+//!   `assets/app.ico`, the app icon on its cream square.
+//! - Icon group 2, only in claude-usage.exe: `assets/logo.ico`, the logo
+//!   without a background, which the tray loads (src/tray.rs).
 
 use std::path::Path;
 
 fn main() {
     slint_build::compile("ui/app.slint").expect("Slint UI failed to compile");
 
+    println!("cargo:rerun-if-changed=assets/app.ico");
     println!("cargo:rerun-if-changed=assets/logo.ico");
     println!("cargo:rerun-if-changed=Cargo.toml");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         return;
     }
-    let ico = std::fs::read("assets/logo.ico").expect("assets/logo.ico");
+    // A missing file (before the test made it) leaves its icon out.
+    let read = |path: &str| {
+        let ico = std::fs::read(path).ok().filter(|i| i.len() > 6);
+        if ico.is_none() {
+            println!("cargo:warning={path} is missing: run `cargo test` with WRITE_ICONS=1");
+        }
+        ico.unwrap_or_default()
+    };
+    let (app, logo) = (read("assets/app.ico"), read("assets/logo.ico"));
     let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
     let out = std::env::var("OUT_DIR").expect("OUT_DIR");
-    for (bin, description) in [
-        ("claude-usage", "Claude Usage"),
-        ("claude-usage-bridge", "Claude Usage status line bridge"),
+    for (bin, description, icons) in [
+        ("claude-usage", "Claude Usage", vec![&app, &logo]),
+        ("claude-usage-bridge", "Claude Usage status line bridge", vec![&app]),
     ] {
-        let res = resources(&ico, &version, bin, description);
+        let res = resources(&icons, &version, bin, description);
         let path = Path::new(&out).join(format!("{bin}.res"));
         std::fs::write(&path, res).expect("write .res");
         println!("cargo:rustc-link-arg-bin={bin}={}", path.display());
@@ -35,26 +49,31 @@ const RT_VERSION: u16 = 16;
 /// English (United States).
 const LANGUAGE: u16 = 0x0409;
 
-fn resources(ico: &[u8], version: &str, bin: &str, description: &str) -> Vec<u8> {
+/// `icons`: the .ico files, as icon groups 1, 2, …
+fn resources(icons: &[&Vec<u8>], version: &str, bin: &str, description: &str) -> Vec<u8> {
     let mut res = Vec::new();
     // A .res file starts with an empty entry.
     entry(&mut res, 0, 0, 0, &[]);
 
-    // Icons: each image as RT_ICON 1..n, the directory as RT_GROUP_ICON 1.
-    let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
-    let mut group = vec![0, 0, 1, 0];
-    group.extend_from_slice(&(count as u16).to_le_bytes());
-    for i in 0..count {
-        let e = &ico[6 + 16 * i..22 + 16 * i];
-        let size = u32::from_le_bytes([e[8], e[9], e[10], e[11]]) as usize;
-        let offset = u32::from_le_bytes([e[12], e[13], e[14], e[15]]) as usize;
-        let id = i as u16 + 1;
-        entry(&mut res, RT_ICON, id, 0x1010, &ico[offset..offset + size]);
-        // GRPICONDIRENTRY: the ICONDIRENTRY's first 12 bytes, then the id.
-        group.extend_from_slice(&e[..12]);
-        group.extend_from_slice(&id.to_le_bytes());
+    // Icons: each image as RT_ICON 1..n over all files, each file's
+    // directory as an RT_GROUP_ICON.
+    let mut id = 0u16;
+    for (g, ico) in icons.iter().enumerate().filter(|(_, i)| !i.is_empty()) {
+        let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+        let mut group = vec![0, 0, 1, 0];
+        group.extend_from_slice(&(count as u16).to_le_bytes());
+        for i in 0..count {
+            let e = &ico[6 + 16 * i..22 + 16 * i];
+            let size = u32::from_le_bytes([e[8], e[9], e[10], e[11]]) as usize;
+            let offset = u32::from_le_bytes([e[12], e[13], e[14], e[15]]) as usize;
+            id += 1;
+            entry(&mut res, RT_ICON, id, 0x1010, &ico[offset..offset + size]);
+            // GRPICONDIRENTRY: the ICONDIRENTRY's first 12 bytes, then the id.
+            group.extend_from_slice(&e[..12]);
+            group.extend_from_slice(&id.to_le_bytes());
+        }
+        entry(&mut res, RT_GROUP_ICON, g as u16 + 1, 0x1030, &group);
     }
-    entry(&mut res, RT_GROUP_ICON, 1, 0x1030, &group);
     entry(&mut res, RT_VERSION, 1, 0x0030, &version_info(version, bin, description));
     res
 }

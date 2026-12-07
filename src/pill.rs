@@ -4,17 +4,26 @@
 //! only shown and hidden; neither window is ever resized or moved while an
 //! animation runs. Both animations are drawn inside the windows:
 //!
-//! - Collapse: the pill window is placed so the pill's top-right corner is
-//!   the panel's, and shown; the panel shrinks into that corner (380 ms,
+//! Both turn about a corner: the corner of
+//! the work area nearest to the middle of the panel (collapse) or of the
+//! pill (expand), on the monitor it is on (`place::nearest`).
+//!
+//! - Collapse: the pill window is placed so the pill's corner is that corner
+//!   of the panel, and shown; the panel shrinks into that corner (380 ms,
 //!   src/fold.rs) while the pill grows in 120 ms later (340 ms). Then the
-//!   main window is hidden.
-//! - Expand: the main window is placed so its top-right corner is the
-//!   pill's, kept inside the screen, and shown; the panel grows out of the
-//!   pill while the pill shrinks away (340 ms). Once it is open the charts
-//!   replay.
+//!   main window is hidden. A panel still where the pill opened it (it was
+//!   moved to fit on the screen) sends the pill back to its own place.
+//! - Expand: the main window is placed so that corner of it is the pill's,
+//!   moved as far as needed to be on the screen, and shown; the panel grows
+//!   out of the pill while the pill shrinks away (340 ms). Once it is open
+//!   the charts replay.
+//!
+//! Places are those of the pill and the panel themselves, not of their
+//! windows: the pill's shadow may go past the screen's edge.
 
+use crate::place::{Area, Corner};
 use crate::{app, fold, motion, place, prefs, scale, window, AppWindow, Clock, Hover, PillWindow, Theme};
-use claude_usage::settings::Position;
+use claude_usage::settings::{Position, Settings};
 use slint::{ComponentHandle, PhysicalPosition};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
@@ -25,6 +34,11 @@ thread_local! {
     /// Counts collapses and expands: work left over from an earlier one
     /// (the user was quicker) does nothing.
     static TURN: Cell<u32> = const { Cell::new(0) };
+    /// The pill's corner: the side of its window it sits at (`left`) and
+    /// where it grows from. Changed only while the pill is hidden.
+    static CORNER: Cell<Corner> = const { Cell::new(Corner::TOP_RIGHT) };
+    /// Where the last expand put the panel.
+    static OPENED_AT: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
 }
 
 pub(crate) fn pill() -> Option<PillWindow> {
@@ -89,8 +103,11 @@ fn get_ready(ui: &AppWindow, tries: u32) {
         return;
     }
     // The panel opens on the pill's screen.
-    let (x, y) = pill().map_or((0, 0), |p| anchor_of_pill(&p, p.window().position()));
-    let scale = scale::at(x - 1, y + 1);
+    let (x, y) = pill().map_or((0, 0), |p| {
+        let (at, c) = opening(&p);
+        place::inside(at, c)
+    });
+    let scale = scale::at(x, y);
     scale::set(ui, scale);
     ui.invoke_finish_charts();
     fold::prepare(ui);
@@ -152,45 +169,133 @@ pub fn update(ui: &AppWindow) {
     }
 }
 
-/// Physical size of the pill window and the pill's top-right corner within
-/// it, at `scale`.
-fn geometry(pill: &PillWindow, scale: f32) -> (i32, i32, i32) {
-    let width = (pill.get_window_width() * scale).round() as i32;
-    let right = (pill.get_margin_right() * scale).round() as i32;
-    let top = (pill.get_margin_top() * scale).round() as i32;
-    (width, right, top)
+/// The pill window at `scale`, physical pixels: its width, and the room for
+/// the shadow left, right and above the pill.
+struct Room {
+    width: i32,
+    left: i32,
+    right: i32,
+    top: i32,
 }
 
-/// The pill's top-right corner on screen, for a pill window at `p`.
-fn anchor_of_pill(pill: &PillWindow, p: PhysicalPosition) -> (i32, i32) {
-    let scale = window::scale_at(p.x, p.y);
-    let (width, right, top) = geometry(pill, scale);
-    (p.x + width - right, p.y + top)
+fn room(pill: &PillWindow, scale: f32) -> Room {
+    let px = |l: f32| (l * scale).round() as i32;
+    Room {
+        width: px(pill.get_window_width()),
+        left: px(pill.get_margin_left()),
+        right: px(pill.get_margin_right()),
+        top: px(pill.get_margin_top()),
+    }
 }
 
-/// The pill's top-right corner on screen now.
-#[cfg(feature = "selftest")]
-pub(crate) fn anchor() -> Option<(i32, i32)> {
-    let p = pill()?;
-    Some(anchor_of_pill(&p, p.window().position()))
-}
-
-/// Physical size of the pill itself (without its shadow) at `corner`.
-pub(crate) fn pill_size(pill: &PillWindow, corner: (i32, i32)) -> (i32, i32) {
-    let scale = window::scale_at(corner.0, corner.1);
+/// Physical size of the pill itself (without its shadow) at `scale`.
+fn size_at(pill: &PillWindow, scale: f32) -> (i32, i32) {
     (
         (pill.get_pill_width() * scale).ceil() as i32,
         (pill.get_pill_height() * scale).ceil() as i32,
     )
 }
 
-/// Where to put the pill window so the pill's top-right corner is `anchor`,
-/// or as close as the screen allows.
-fn pill_at(pill: &PillWindow, anchor: (i32, i32)) -> PhysicalPosition {
-    let anchor = place::fit_corner(anchor, pill_size(pill, anchor));
-    let scale = window::scale_at(anchor.0, anchor.1);
-    let (width, right, top) = geometry(pill, scale);
-    PhysicalPosition::new(anchor.0 - width + right, anchor.1 - top)
+/// The pill itself, at full size, for a pill window at `pos` with the pill
+/// at its left side or not: left, top, right, bottom.
+fn body_at(pill: &PillWindow, pos: PhysicalPosition, left: bool) -> Area {
+    let scale = window::scale_at(pos.x, pos.y);
+    let r = room(pill, scale);
+    let (w, h) = size_at(pill, scale);
+    let x = if left { pos.x + r.left } else { pos.x + r.width - r.right - w };
+    let y = pos.y + r.top;
+    (x, y, x + w, y + h)
+}
+
+/// The pill itself for its window at `pos`.
+fn body(pill: &PillWindow, pos: PhysicalPosition) -> Area {
+    body_at(pill, pos, CORNER.with(|c| c.get()).left)
+}
+
+/// Where the pill window goes so the pill's top-left corner is `at`.
+fn window_for(pill: &PillWindow, at: (i32, i32)) -> PhysicalPosition {
+    let scale = window::scale_at(at.0, at.1);
+    let r = room(pill, scale);
+    let (w, _) = size_at(pill, scale);
+    let x = if CORNER.with(|c| c.get()).left { at.0 - r.left } else { at.0 - r.width + r.right + w };
+    PhysicalPosition::new(x, at.1 - r.top)
+}
+
+/// Gives the pill its corner: the side of its window, and where it grows
+/// from. Only while it is hidden: the pill would jump sideways.
+fn set_corner(pill: &PillWindow, c: Corner) {
+    CORNER.with(|k| k.set(c));
+    pill.set_align_left(c.left);
+    set_origin(pill, c);
+}
+
+/// Where the pill grows from and shrinks into.
+fn set_origin(pill: &PillWindow, c: Corner) {
+    pill.set_from_left(c.left);
+    pill.set_from_bottom(c.bottom);
+}
+
+/// Where the pill window goes so the pill's corner `c` is at `at`, or as
+/// close as the screen allows.
+fn pill_at(pill: &PillWindow, at: (i32, i32), c: Corner) -> PhysicalPosition {
+    let (x, y) = place::inside(at, c);
+    let size = size_at(pill, window::scale_at(x, y));
+    let top_left = place::fit_on_screen(place::top_left(at, size, c), size);
+    window_for(pill, top_left)
+}
+
+/// The corner the panel opens from: the screen's corner nearest to the
+/// pill, and that corner of the pill.
+fn opening(pill: &PillWindow) -> ((i32, i32), Corner) {
+    let r = body(pill, pill.window().position());
+    let c = place::nearest_on_screen(r);
+    (place::point(r, c), c)
+}
+
+/// The pill's place in `s`: its own corner, the one the panel opens from.
+fn saved_corner(pill: &PillWindow, s: &Settings) -> Option<((i32, i32), Corner)> {
+    let p = s.pill?;
+    let r = body_at(pill, PhysicalPosition::new(p.x, p.y), s.pill_left);
+    let c = place::nearest_on_screen(r);
+    Some((place::point(r, c), c))
+}
+
+/// Keeps where the pill window is, and at which side of it the pill sits.
+fn keep_place(s: &mut Settings, at: PhysicalPosition) {
+    s.pill = Some(Position { x: at.x, y: at.y });
+    s.pill_left = CORNER.with(|c| c.get()).left;
+}
+
+/// Self-test: the pill itself (left, top, right, bottom), its corner and
+/// that corner's place on screen.
+#[cfg(feature = "selftest")]
+pub(crate) fn rect() -> Option<Area> {
+    let p = pill()?;
+    Some(body(&p, p.window().position()))
+}
+
+#[cfg(feature = "selftest")]
+pub(crate) fn corner() -> Corner {
+    CORNER.with(|c| c.get())
+}
+
+#[cfg(feature = "selftest")]
+pub(crate) fn anchor() -> Option<(i32, i32)> {
+    Some(place::point(rect()?, corner()))
+}
+
+/// Self-test: the corner a click on the pill opens the panel from.
+#[cfg(feature = "selftest")]
+pub(crate) fn opens_from() -> Option<((i32, i32), Corner)> {
+    Some(opening(&pill()?))
+}
+
+/// Self-test: puts the pill's top-left corner at `at`, as a drag could.
+#[cfg(feature = "selftest")]
+pub(crate) fn put(at: (i32, i32)) {
+    if let Some(p) = pill() {
+        p.window().set_position(window_for(&p, at));
+    }
 }
 
 /// Moves the pill back inside its monitor.
@@ -199,35 +304,40 @@ pub fn fit() {
     if !p.window().is_visible() {
         return;
     }
-    let now = p.window().position();
-    let want = pill_at(&p, anchor_of_pill(&p, now));
-    if want != now {
-        p.window().set_position(want);
+    let r = body(&p, p.window().position());
+    let size = (r.2 - r.0, r.3 - r.1);
+    let to = place::fit_on_screen((r.0, r.1), size);
+    if to != (r.0, r.1) {
+        p.window().set_position(window_for(&p, to));
     }
 }
 
-/// Shows the pill at `anchor` (its top-right corner) and lets it grow in.
-fn show_pill(pill: &PillWindow, anchor: (i32, i32)) {
-    pill.window().set_position(pill_at(pill, anchor));
+/// Shows the pill at the corner of `rect` (the panel, or the pill's own
+/// place) nearest to the screen's, and lets it grow in from there.
+fn show_pill(pill: &PillWindow, rect: Area) {
+    let c = place::nearest_on_screen(rect);
+    set_corner(pill, c);
+    pill.window().set_position(pill_at(pill, place::point(rect, c), c));
     let _ = pill.show();
     pill.invoke_appear(true);
 }
 
-/// Starts collapsed (saved choice): only the pill shows. `pill_pos`: the
-/// saved pill window position, if still on screen; else `fallback`, the
-/// main window's top-right corner.
-pub fn start_folded(ui: &AppWindow, pill_pos: Option<Position>, fallback: (i32, i32)) {
+/// Starts collapsed (saved choice): only the pill shows. `s.pill`: the saved
+/// pill window position, if the pill is still on a screen; else at the
+/// corner of `fallback`, the main window.
+pub fn start_folded(ui: &AppWindow, s: &Settings, fallback: Area) {
     let Some(p) = pill() else { return };
     FOLDED.with(|f| f.set(true));
     ui.global::<Clock>().set_unfold(0.0);
     ui.global::<Clock>().set_unfade(0.0);
     ui.set_folding(true);
     sync(ui, &p);
-    let anchor = pill_pos
-        .map(|pos| anchor_of_pill(&p, PhysicalPosition::new(pos.x, pos.y)))
-        .filter(|a| window::on_screen(a.0 - 20, a.1 + 20))
+    let rect = s
+        .pill
+        .map(|pos| body_at(&p, PhysicalPosition::new(pos.x, pos.y), s.pill_left))
+        .filter(|r| window::on_screen((r.0 + r.2) / 2, (r.1 + r.3) / 2))
         .unwrap_or(fallback);
-    show_pill(&p, anchor);
+    show_pill(&p, rect);
     p.invoke_replay();
 }
 
@@ -251,12 +361,21 @@ pub fn collapse(ui: &AppWindow) {
 
     let pos = ui.window().position();
     let size = ui.window().size();
+    // The panel itself: the window can still have the room for the menu.
+    let height = ((ui.get_panel_height() * ui.window().scale_factor()).round() as i32).clamp(1, size.height as i32);
+    let panel = (pos.x, pos.y, pos.x + size.width as i32, pos.y + height);
+    let (at, c) = back_home(ui, &p, (pos.x, pos.y)).unwrap_or_else(|| {
+        let c = place::nearest_on_screen(panel);
+        (place::point(panel, c), c)
+    });
     if !motion::reduce() {
-        fold::start(ui, (size.width as f32, 0.0));
+        let origin = ((at.0 - pos.x).clamp(0, size.width as i32), (at.1 - pos.y).clamp(0, height));
+        fold::start(ui, (origin.0 as f32, origin.1 as f32));
     }
     motion::mark("picture");
     sync(ui, &p);
-    p.window().set_position(pill_at(&p, (pos.x + size.width as i32, pos.y)));
+    set_corner(&p, c);
+    p.window().set_position(pill_at(&p, at, c));
     motion::mark("place");
     motion::since(start, || {
         ui.invoke_fold(true);
@@ -268,7 +387,7 @@ pub fn collapse(ui: &AppWindow) {
             if let (Some(p), true) = (weak.upgrade(), is_turn(turn)) {
                 let _ = p.show();
                 let at = p.window().position();
-                prefs::update_soon(|s| s.pill = Some(Position { x: at.x, y: at.y }));
+                prefs::update_soon(|s| keep_place(s, at));
             }
         });
         let weak = ui.as_weak();
@@ -283,6 +402,16 @@ pub fn collapse(ui: &AppWindow) {
         s.window = Some(Position { x: pos.x, y: pos.y });
     });
     motion::mark("rest");
+}
+
+/// The pill's own place and corner, if the panel at `panel` is where the
+/// pill opened it: the panel may have moved to fit on the screen, and the
+/// pill goes back where it was. Also after a restart.
+fn back_home(ui: &AppWindow, pill: &PillWindow, panel: (i32, i32)) -> Option<((i32, i32), Corner)> {
+    let (at, c) = saved_corner(pill, &prefs::get())?;
+    let opened = OPENED_AT.with(|o| o.get()) == Some(panel);
+    let p = place::main_at_pill(ui, at, c);
+    (opened || (p.x, p.y) == panel).then_some((at, c))
 }
 
 /// Hides the main window after a collapse. Not while the double-click's
@@ -340,8 +469,7 @@ pub fn show_again() -> bool {
         return false;
     }
     if !p.window().is_visible() {
-        let corner = anchor_of_pill(&p, p.window().position());
-        show_pill(&p, corner);
+        show_pill(&p, body(&p, p.window().position()));
         p.invoke_replay();
     }
     window::bring_to_front(p.window());
@@ -361,17 +489,21 @@ pub fn expand(ui: &AppWindow) {
     ui.global::<Hover>().set_off(true);
 
     let pill_pos = p.window().position();
-    let corner = anchor_of_pill(&p, pill_pos);
-    let at = place::main_at_pill(ui, corner);
+    let (corner, c) = opening(&p);
+    // It shrinks into the corner the panel grows out of.
+    set_origin(&p, c);
+    let at = place::main_at_pill(ui, corner, c);
     ui.window().set_position(at);
-    scale::set(ui, scale::at(corner.0 - 1, corner.1 + 1));
+    OPENED_AT.with(|o| o.set(Some((at.x, at.y))));
+    let (x, y) = place::inside(corner, c);
+    scale::set(ui, scale::at(x, y));
     // Still transparent: the panel's picture comes first.
     let _ = ui.show();
     motion::mark("show");
     grow(ui, turn, corner, start, 0);
     prefs::update_soon(|s| {
         s.collapsed = false;
-        s.pill = Some(Position { x: pill_pos.x, y: pill_pos.y });
+        keep_place(s, pill_pos);
         s.window = Some(Position { x: at.x, y: at.y });
     });
     motion::mark("rest");
@@ -394,7 +526,7 @@ fn grow(ui: &AppWindow, turn: u32, corner: (i32, i32), start: i64, tries: u32) {
         });
         return;
     }
-    // The panel grows out of the pill's corner: its own top-right corner,
+    // The panel grows out of the pill's corner: the same corner of its own,
     // unless it had to move to stay on the screen.
     let at = win.position();
     let origin = (
@@ -421,6 +553,8 @@ fn grow(ui: &AppWindow, turn: u32, corner: (i32, i32), start: i64, tries: u32) {
                 ui.set_folding(false);
                 fold::clear();
                 place::fit_main(&ui);
+                let at = ui.window().position();
+                OPENED_AT.with(|o| o.set(Some((at.x, at.y))));
                 ui.invoke_replay();
             }
         });
@@ -436,5 +570,5 @@ pub fn save_pill_position() {
         return;
     }
     let pos = p.window().position();
-    prefs::update(|s| s.pill = Some(Position { x: pos.x, y: pos.y }));
+    prefs::update(|s| keep_place(s, pos));
 }

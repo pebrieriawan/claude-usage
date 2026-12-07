@@ -57,37 +57,53 @@ pub fn create(on_action: fn(Action)) -> Option<TrayIcon> {
         .ok()
 }
 
-/// The logo, drawn at 32 × 32 pixels.
+/// The tray's icon: the logo without a background, not the
+/// exe's icon. Group 2 of the exe's resources (build.rs, `assets/logo.ico`),
+/// so Windows picks 16, 20, 24 or 32 px for the screen's scale. Without it
+/// (a build without resources), the logo drawn at 32 px.
 fn icon() -> Option<Icon> {
-    let pixels = logo_rgba(32)?;
+    if let Ok(icon) = Icon::from_resource(TRAY_ICON, None) {
+        return Some(icon);
+    }
+    let pixels = svg_rgba(include_str!("../assets/logo.svg"), 32)?;
     Icon::from_rgba(pixels.as_bytes().to_vec(), pixels.width(), pixels.height()).ok()
 }
 
-/// The logo at `size` × `size` pixels, RGBA.
-fn logo_rgba(size: u32) -> Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>> {
-    let svg = include_str!("../assets/logo.svg").replacen(
-        r#"width="248" height="248""#,
-        &format!(r#"width="{size}" height="{size}""#),
-        1,
-    );
+/// Resource id of the tray's icon group in claude-usage.exe (build.rs).
+const TRAY_ICON: u16 = 2;
+
+/// An SVG of this folder at `size` × `size` pixels, RGBA. Its first
+/// `width` and `height` are replaced.
+fn svg_rgba(svg: &str, size: u32) -> Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>> {
+    let start = svg.find(r#"width=""#)?;
+    let end = start + svg[start..].find(r#"" height=""#)? + r#"" height=""#.len();
+    let end = end + svg[end..].find('"')? + 1;
+    let svg = format!(r#"{}width="{size}" height="{size}"{}"#, &svg[..start], &svg[end..]);
     slint::Image::load_from_svg_data(svg.as_bytes()).ok()?.to_rgba8()
 }
 
-/// `assets/logo.ico`, the exe's icon (build.rs) and the installer's, is
-/// made from `assets/logo.svg` here, the way the tray draws it. Run the
-/// test with `WRITE_LOGO_ICO=1` to write it after the logo changed.
+/// The icons build.rs puts into the exes are made here from the SVGs, the way
+/// the tray draws them (Slint's renderer, no other crate). Run the tests with
+/// `WRITE_ICONS=1` to write them again after an SVG changed.
+///
+/// - `assets/app.ico`: the app's icon on its cream square:
+///   the exes (Start menu, Settings → Apps, Task
+///   Manager, Explorer) and the installer. 16, 20 and 24 px from
+///   `app-icon-small.svg` (the logo at 80 %, to stay readable), 32 to 256 px
+///   from `app-icon.svg` (64 %).
+/// - `assets/logo.ico`: the logo alone, for the tray at 100 to 200 %.
 #[cfg(test)]
 mod tests {
-    use super::logo_rgba;
+    use super::svg_rgba;
 
-    /// Sizes Windows picks from: small icons at 100-250% scale, the Start
-    /// menu and Settings, and 256 for large views.
-    const SIZES: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 256];
+    const APP: &str = include_str!("../assets/app-icon.svg");
+    const APP_SMALL: &str = include_str!("../assets/app-icon-small.svg");
+    const LOGO: &str = include_str!("../assets/logo.svg");
 
     /// One image of the icon: a 32-bit DIB (bottom-up BGRA, then an empty AND
     /// mask) below 256 px, PNG at 256 px.
-    fn image(size: u32) -> Vec<u8> {
-        let px = logo_rgba(size).expect("logo drawn");
+    fn image(svg: &str, size: u32) -> Vec<u8> {
+        let px = svg_rgba(svg, size).expect("icon drawn");
         assert_eq!((px.width(), px.height()), (size, size));
         let rgba = px.as_bytes();
         if size == 256 {
@@ -118,8 +134,12 @@ mod tests {
         out
     }
 
-    fn ico() -> Vec<u8> {
-        let images: Vec<(u32, Vec<u8>)> = SIZES.iter().map(|&s| (s, image(s))).collect();
+    /// An .ico file of these images: each SVG at its sizes.
+    fn ico(parts: &[(&str, &[u32])]) -> Vec<u8> {
+        let images: Vec<(u32, Vec<u8>)> = parts
+            .iter()
+            .flat_map(|(svg, sizes)| sizes.iter().map(move |&s| (s, image(svg, s))))
+            .collect();
         let mut out = Vec::new();
         out.extend_from_slice(&[0, 0, 1, 0]);
         out.extend_from_slice(&(images.len() as u16).to_le_bytes());
@@ -139,14 +159,37 @@ mod tests {
         out
     }
 
+    fn same_as_file(name: &str, want: Vec<u8>) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(name);
+        if std::env::var_os("WRITE_ICONS").is_some() {
+            std::fs::write(&path, &want).unwrap();
+        }
+        let have = std::fs::read(&path).unwrap_or_default();
+        assert!(have == want, "assets/{name} is not made from its SVGs: run this test with WRITE_ICONS=1");
+    }
+
+    #[test]
+    fn app_ico_is_the_app_icon() {
+        same_as_file("app.ico", ico(&[(APP_SMALL, &[16, 20, 24]), (APP, &[32, 40, 48, 64, 256])]));
+    }
+
     #[test]
     fn logo_ico_is_the_logo() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/logo.ico");
-        let want = ico();
-        if std::env::var_os("WRITE_LOGO_ICO").is_some() {
-            std::fs::write(path, &want).unwrap();
+        same_as_file("logo.ico", ico(&[(LOGO, &[16, 20, 24, 32])]));
+    }
+
+    #[test]
+    fn svgs_get_their_size() {
+        for (svg, size) in [(APP, 40), (APP_SMALL, 20), (LOGO, 24)] {
+            let px = svg_rgba(svg, size).unwrap();
+            assert_eq!((px.width(), px.height()), (size, size));
         }
-        let have = std::fs::read(path).unwrap_or_default();
-        assert!(have == want, "assets/logo.ico is not assets/logo.svg: run this test with WRITE_LOGO_ICO=1");
+        // The app icon is the design's: cream square, logo in the middle.
+        let px = svg_rgba(APP, 64).unwrap();
+        let at = |x: usize, y: usize| px.as_slice()[y * 64 + x];
+        let cream = at(32, 6);
+        assert_eq!((cream.r, cream.g, cream.b, cream.a), (0xF0, 0xEE, 0xE6, 255));
+        let corner = at(0, 0);
+        assert_eq!(corner.a, 0);
     }
 }

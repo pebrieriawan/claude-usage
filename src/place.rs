@@ -39,8 +39,68 @@ pub fn fit(pos: (i32, i32), size: (i32, i32), area: Area) -> (i32, i32) {
     )
 }
 
+/// A corner of the screen, of the panel or of the pill: where the panel
+/// shrinks into the pill and grows out of it again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Corner {
+    pub left: bool,
+    pub bottom: bool,
+}
+
+impl Corner {
+    pub const TOP_RIGHT: Corner = Corner { left: false, bottom: false };
+
+    #[cfg(any(test, feature = "selftest"))]
+    pub fn name(self) -> &'static str {
+        match (self.left, self.bottom) {
+            (false, false) => "top right",
+            (true, false) => "top left",
+            (false, true) => "bottom right",
+            (true, true) => "bottom left",
+        }
+    }
+}
+
+/// The corner of `area` nearest to the middle of `rect` (both left, top,
+/// right, bottom): left or right of the area's middle, above or below it.
+/// Right on the middle counts as right and top, the default place.
+pub fn nearest(rect: Area, area: Area) -> Corner {
+    Corner {
+        left: rect.0 + rect.2 < area.0 + area.2,
+        bottom: rect.1 + rect.3 > area.1 + area.3,
+    }
+}
+
+/// `nearest` in the work area of the monitor that shows most of `rect`.
+pub fn nearest_on_screen(rect: Area) -> Corner {
+    let size = (rect.2 - rect.0, rect.3 - rect.1);
+    match window::work_area_of((rect.0, rect.1), size) {
+        Some(area) => nearest(rect, area),
+        None => Corner::TOP_RIGHT,
+    }
+}
+
+/// That corner of `rect`.
+pub fn point(rect: Area, c: Corner) -> (i32, i32) {
+    (if c.left { rect.0 } else { rect.2 }, if c.bottom { rect.3 } else { rect.1 })
+}
+
+/// Top-left corner of a rectangle of `size` whose corner `c` is at `at`.
+pub fn top_left(at: (i32, i32), size: (i32, i32), c: Corner) -> (i32, i32) {
+    (
+        if c.left { at.0 } else { at.0 - size.0 },
+        if c.bottom { at.1 - size.1 } else { at.1 },
+    )
+}
+
+/// A point one pixel inside a rectangle's corner `c` at `at`: on the
+/// rectangle's monitor even when the corner is on the edge to the next one.
+pub fn inside(at: (i32, i32), c: Corner) -> (i32, i32) {
+    (at.0 + if c.left { 1 } else { -1 }, at.1 + if c.bottom { -1 } else { 1 })
+}
+
 /// `fit` inside the monitor that shows most of the rectangle.
-fn fit_on_screen(pos: (i32, i32), size: (i32, i32)) -> (i32, i32) {
+pub fn fit_on_screen(pos: (i32, i32), size: (i32, i32)) -> (i32, i32) {
     match window::work_area_of(pos, size) {
         Some(area) => fit(pos, size, area),
         None => pos,
@@ -63,13 +123,14 @@ pub fn main_start(ui: &AppWindow, x: i32, y: i32) -> PhysicalPosition {
     PhysicalPosition::new(x, y)
 }
 
-/// Where the main window goes when the pill, whose top-right corner is
-/// `corner`, opens: that corner, kept inside the pill's monitor.
-pub fn main_at_pill(ui: &AppWindow, corner: (i32, i32)) -> PhysicalPosition {
-    let inside = (corner.0 - 1, corner.1 + 1);
-    let size = main_size(ui, scale::at(inside.0, inside.1));
-    let mut pos = (corner.0 - size.0, corner.1);
-    if let Some(area) = window::work_area_at(inside.0, inside.1) {
+/// Where the main window goes when the pill opens: its corner `c` on the
+/// pill's corner `at`, so it grows away from the screen's edges; moved as
+/// far as needed to be whole inside the pill's monitor.
+pub fn main_at_pill(ui: &AppWindow, at: (i32, i32), c: Corner) -> PhysicalPosition {
+    let (x, y) = inside(at, c);
+    let size = main_size(ui, scale::at(x, y));
+    let mut pos = top_left(at, size, c);
+    if let Some(area) = window::work_area_at(x, y) {
         pos = fit(pos, size, area);
     }
     PhysicalPosition::new(pos.0, pos.1)
@@ -167,13 +228,6 @@ pub fn own_place(ui: &AppWindow) -> Option<PhysicalPosition> {
     let p = win.position();
     let (x, y) = home((p.x, p.y));
     Some(PhysicalPosition::new(x, y))
-}
-
-/// The pill's top-right corner, moved so the pill (`size`) is inside its
-/// monitor.
-pub fn fit_corner(corner: (i32, i32), size: (i32, i32)) -> (i32, i32) {
-    let (x, y) = fit_on_screen((corner.0 - size.0, corner.1), size);
-    (x + size.0, y)
 }
 
 /// Whichever of the two is shown.
@@ -323,6 +377,69 @@ mod tests {
         assert_eq!(same_corner((-400, 50), 350, 500, Some((-2560, 0, 0, 1400))), (-550, 50));
         // No monitor known: only the corner.
         assert_eq!(same_corner((10, 10), 350, 300, None), (60, 10));
+    }
+
+    #[test]
+    fn nearest_corner_from_the_middle() {
+        let rect = |x: i32, y: i32| (x, y, x + 350, y + 755);
+        let c = |left, bottom| Corner { left, bottom };
+        assert_eq!(nearest(rect(1554, 16), MAIN), Corner::TOP_RIGHT);
+        assert_eq!(nearest(rect(0, 0), MAIN), c(true, false));
+        assert_eq!(nearest(rect(1570, 265), MAIN), c(false, true));
+        assert_eq!(nearest(rect(10, 265), MAIN), c(true, true));
+        // A pill (130 × 42) exactly in the middle: right and top, as the
+        // default place. One pixel off the middle: left and bottom.
+        assert_eq!(nearest((895, 489, 1025, 531), MAIN), Corner::TOP_RIGHT);
+        assert_eq!(nearest((894, 490, 1024, 532), MAIN), c(true, true));
+        // The pill (130 × 42) on a second monitor left of the first: its own
+        // work area, not the first one's.
+        let left = (-2560, -200, 0, 1200);
+        assert_eq!(nearest((-200, 1100, -70, 1142), left), c(false, true));
+        assert_eq!(nearest((-2500, -150, -2370, -108), left), c(true, false));
+    }
+
+    #[test]
+    fn corners_of_a_rectangle() {
+        let r = (100, 50, 450, 805);
+        let all = [
+            (Corner::TOP_RIGHT, (450, 50)),
+            (Corner { left: true, bottom: false }, (100, 50)),
+            (Corner { left: false, bottom: true }, (450, 805)),
+            (Corner { left: true, bottom: true }, (100, 805)),
+        ];
+        for (c, at) in all {
+            assert_eq!(point(r, c), at, "{}", c.name());
+            assert_eq!(top_left(at, (350, 755), c), (100, 50), "{}", c.name());
+            let (x, y) = inside(at, c);
+            assert!(x > r.0 && x < r.2 && y > r.1 && y < r.3, "{}", c.name());
+        }
+    }
+
+    #[test]
+    fn opens_from_the_corner_and_moves_only_to_fit() {
+        // The pill touches the bottom-left corner: the panel's bottom-left
+        // corner is there too, and it grows up and right.
+        let c = Corner { left: true, bottom: true };
+        assert_eq!(fit(top_left((0, 1020), PANEL, c), PANEL, MAIN), (0, 76));
+        // Too low a pill for the panel above it: moved down to the top.
+        assert_eq!(fit(top_left((0, 600), PANEL, c), PANEL, MAIN), (0, 0));
+        // Bottom right, flush: nothing moves.
+        let c = Corner { left: false, bottom: true };
+        assert_eq!(fit(top_left((1920, 1020), PANEL, c), PANEL, MAIN), (1445, 76));
+    }
+
+    #[test]
+    fn touches_every_edge() {
+        // The visible panel goes right up to each edge of the work area.
+        for at in [(0, 30), (1445, 30), (300, 0), (300, 76), (0, 0), (1445, 76)] {
+            assert_eq!(fit(at, PANEL, MAIN), at);
+        }
+        // The pill too (its shadow is not part of its size).
+        let pill = (130, 42);
+        for at in [(0, 500), (1790, 500), (800, 0), (800, 978)] {
+            assert_eq!(fit(at, pill, MAIN), at);
+        }
+        assert_eq!(fit((1795, 990), pill, MAIN), (1790, 978));
     }
 
     #[test]
