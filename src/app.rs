@@ -420,7 +420,7 @@ impl App {
         let models = snapshot.models.len();
         let widget_size = crate::prefs::get().size;
         let size = view::chart_size(widget_size, ui.get_bar_view(), models);
-        let chart = view::chart(&snapshot.daily, models, self.focus, size);
+        let chart = view::chart(&snapshot.daily, models, self.focus, size, self.choice.models);
         let color_of = |m: usize| {
             rows.get(m).map(|r| r.color).unwrap_or(ThemeColor {
                 light: [0; 3],
@@ -472,9 +472,19 @@ impl App {
                     .map(|t| TickData {
                         label: t.label.as_str().into(),
                         x: t.x,
+                        align: match t.align {
+                            view::Align::Left => -1,
+                            view::Align::Centre => 0,
+                            view::Align::Right => 1,
+                        },
                     })
                     .collect(),
             ),
+            marks: model(chart.marks.clone()),
+            year: chart.year.as_str().into(),
+            label: chart
+                .label(self.focus.and_then(|f| rows.get(f)).map(|r| r.name.as_str()))
+                .into(),
             days: model(
                 chart
                     .days

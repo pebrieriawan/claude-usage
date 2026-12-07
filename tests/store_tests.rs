@@ -817,7 +817,7 @@ fn ids_with_and_without_a_date_are_one_model() {
     // Chart and the card over it.
     let daily: Vec<_> = s.daily.iter().map(|d| d.tokens.clone()).collect();
     assert_eq!(daily, [[550, 0, 0], [50, 400, 150]]);
-    let chart = view::chart(&s.daily, s.models.len(), Some(0), (310.0, 96.0));
+    let chart = view::chart(&s.daily, s.models.len(), Some(0), (310.0, 96.0), s.range);
     assert_eq!(chart.days[0].points[0].1, "550");
     // Opus 5.5 is ahead of either id of Opus 5.6, not of both together.
     assert_eq!(view::stats(&s).favorite, "Opus 5.6");
@@ -865,7 +865,7 @@ fn colours_follow_the_models_shown() {
 
     // A focused line still points at its own row, so at the same colour.
     for i in 0..3 {
-        let c = view::chart(&week.daily, week.models.len(), Some(i), (310.0, 96.0));
+        let c = view::chart(&week.daily, week.models.len(), Some(i), (310.0, 96.0), week.range);
         assert_eq!((c.lines.len(), c.lines[0].model, c.area_model), (1, i, i));
     }
     // The favorite's dot is as in the list.

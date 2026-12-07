@@ -273,20 +273,150 @@ pub struct ChartLine {
     pub commands: String,
 }
 
-/// A date under the x axis.
+/// How much time one point of the chart covers:
+/// picked from the length of the range, so the chart never has
+/// more than about 90 points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Unit {
+    #[default]
+    Day,
+    /// Seven days, counted back from today.
+    Week,
+    /// A calendar month.
+    Month,
+    /// A calendar quarter.
+    Quarter,
+}
+
+impl Unit {
+    /// For a range of `days` days. Last 30 days and Last 7 days are always
+    /// per day; All time: up to 90 days per day, up to a year per week, up
+    /// to five years per month, then per quarter.
+    pub fn of(range: Range, days: usize) -> Unit {
+        if range != Range::AllTime || days <= 90 {
+            Unit::Day
+        } else if days <= 366 {
+            Unit::Week
+        } else if days <= 1830 {
+            Unit::Month
+        } else {
+            Unit::Quarter
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Unit::Day => "day",
+            Unit::Week => "week",
+            Unit::Month => "month",
+            Unit::Quarter => "quarter",
+        }
+    }
+}
+
+/// The days behind one point of the chart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bucket {
+    pub first: NaiveDate,
+    pub last: NaiveDate,
+    /// Index of `first` and `last` in the range's days.
+    pub from: usize,
+    pub to: usize,
+}
+
+/// The `n` days from `first` in points of `unit`, oldest first. Weeks are
+/// counted back from the last day (today), so the oldest one may be
+/// shorter; months and quarters are calendar ones, the first and the last
+/// cut by the range.
+pub fn buckets(first: NaiveDate, n: usize, unit: Unit) -> Vec<Bucket> {
+    let date = |i: usize| first + Duration::days(i as i64);
+    let bucket = |from: usize, to: usize| Bucket {
+        first: date(from),
+        last: date(to),
+        from,
+        to,
+    };
+    let mut out = Vec::new();
+    match unit {
+        Unit::Day => out.extend((0..n).map(|i| bucket(i, i))),
+        Unit::Week => {
+            let mut to = n as i64 - 1;
+            while to >= 0 {
+                let from = (to - 6).max(0);
+                out.push(bucket(from as usize, to as usize));
+                to -= 7;
+            }
+            out.reverse();
+        }
+        Unit::Month | Unit::Quarter => {
+            let span = if unit == Unit::Month { 1 } else { 3 };
+            let mut from = 0;
+            while from < n {
+                let d = date(from);
+                let month0 = d.month0() - d.month0() % span + span;
+                let next = NaiveDate::from_ymd_opt(d.year() + (month0 / 12) as i32, month0 % 12 + 1, 1)
+                    .unwrap_or(d);
+                let to = (((next - first).num_days() - 1).max(from as i64) as usize).min(n - 1);
+                out.push(bucket(from, to));
+                from = to + 1;
+            }
+        }
+    }
+    out
+}
+
+/// What the card under the pointer says for a point: `Wed, Nov 12`,
+/// `Nov 3 – 9`, `Oct 27 – Nov 2`, `Nov 2025`, `Q4 2025`. The newest month or
+/// quarter is not over yet: ` · so far`.
+pub fn bucket_label(b: &Bucket, unit: Unit, newest: bool) -> String {
+    let so_far = if newest { " · so far" } else { "" };
+    match unit {
+        Unit::Day => format::day_date(b.first),
+        Unit::Week if b.first.month() == b.last.month() => {
+            format!("{} – {}", format::short_date(b.first), b.last.day())
+        }
+        Unit::Week => format!("{} – {}", format::short_date(b.first), format::short_date(b.last)),
+        Unit::Month => format!("{}{so_far}", b.first.format("%b %Y")),
+        Unit::Quarter => format!("Q{} {}{so_far}", b.first.month0() / 3 + 1, b.first.year()),
+    }
+}
+
+/// How a label under the x axis sits on its point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    /// Starts at `x`: the first date, at the start of the line.
+    Left,
+    /// Centred on `x`, then moved as far as needed to stay over the line.
+    Centre,
+    /// Ends at `x`: the last date (today), at the end of the line.
+    Right,
+}
+
+/// A label under the x axis.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tick {
     pub label: String,
-    /// Centre of the label, chart pixels.
+    /// Its point, chart pixels; see `align`.
     pub x: f32,
+    pub align: Align,
+    /// Where it starts and how wide it is, as measured here (10 px text).
+    /// The window places it with the text's own
+    /// width, by `x` and `align`, inside the line the same way.
+    pub left: f32,
+    pub width: f32,
 }
 
-/// One day of the chart, shown while the pointer is near it.
+/// Width of a 10 px label under the chart.
+pub fn tick_width(label: &str) -> f32 {
+    label.chars().count() as f32 * 5.6 + 2.0
+}
+
+/// One point of the chart, shown while the pointer is near it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartDay {
-    /// `Sun, Oct 11`.
+    /// `Sun, Oct 11`, `Nov 3 – 9`, `Dec 2026 · so far`: see `bucket_label`.
     pub date: String,
-    /// Where the day is, chart pixels.
+    /// Where the point is, chart pixels.
     pub x: f32,
     /// Height (chart pixels) and tokens (`884M`) per line, as `Chart::lines`.
     pub points: Vec<(f32, String)>,
@@ -304,37 +434,168 @@ pub struct Chart {
     pub y_max: String,
     pub y_mid: String,
     pub ticks: Vec<Tick>,
-    /// Every day of the range, oldest first.
+    /// Small marks under the axis at the labelled Januaries (months and
+    /// quarters), chart pixels.
+    pub marks: Vec<f32>,
+    /// Every point of the range, oldest first.
     pub days: Vec<ChartDay>,
+    pub unit: Unit,
+    /// Beside the title: `2026`, or `2024–2026` across New Year.
+    pub year: String,
 }
 
-/// Line chart of tokens per day. `focus` is an index into the
-/// models: only that line is drawn and the y axis fits it. `size`: see
-/// `chart_size`.
-pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>, size: (f32, f32)) -> Chart {
+impl Chart {
+    /// For screen readers: `Tokens per week by model`, or with the focused
+    /// model `Tokens per day, Opus 5.5`.
+    pub fn label(&self, focused: Option<&str>) -> String {
+        match focused {
+            Some(name) => format!("Tokens per {}, {name}", self.unit.name()),
+            None => format!("Tokens per {} by model", self.unit.name()),
+        }
+    }
+}
+
+/// Labels under the x axis for the points `buckets` at `x(i)`, in a chart
+/// `width` wide whose line starts at `PLOT_X`.
+/// Each stays between the start and the end of the line.
+/// - Per day: four dates (start, ⅓, ⅔, end); the first starts at the start
+///   of the line, the last (today) ends at its end, the others are centred.
+/// - Per week: the month where a week ends in a new one. Per month or
+///   quarter: the year at each January, with a mark. Centred on their point;
+///   when too close, every k-th (the smallest k that leaves 14 px between
+///   them), so they stay evenly spaced.
+/// - A label in between that still comes within 6 px of the one before is
+///   left out; the first and the last date always show.
+///
+/// Returns the labels and the marks.
+pub fn ticks(buckets: &[Bucket], unit: Unit, x: impl Fn(usize) -> f32, width: f32) -> (Vec<Tick>, Vec<f32>) {
+    let nb = buckets.len();
+    if nb == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    // (point, label, mark)
+    let mut cand: Vec<(usize, String, bool)> = match unit {
+        Unit::Day => {
+            let third = |k: f32| ((nb - 1) as f32 * k / 3.0).round() as usize;
+            let mut at: Vec<usize> = Vec::new();
+            for i in [0, third(1.0), third(2.0), nb - 1] {
+                if !at.contains(&i) {
+                    at.push(i);
+                }
+            }
+            at.into_iter()
+                .map(|i| (i, format::short_date(buckets[i].first), false))
+                .collect()
+        }
+        Unit::Week => buckets
+            .iter()
+            .enumerate()
+            .filter(|(i, b)| *i == 0 || b.last.month() != buckets[i - 1].last.month())
+            .map(|(i, b)| (i, b.last.format("%b").to_string(), false))
+            .collect(),
+        Unit::Month | Unit::Quarter => buckets
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.first.month() == 1)
+            .map(|(i, b)| (i, b.first.year().to_string(), true))
+            .collect(),
+    };
+    if cand.len() > 2 && unit != Unit::Day {
+        let gap = cand
+            .windows(2)
+            .map(|w| x(w[1].0) - x(w[0].0))
+            .fold(f32::INFINITY, f32::min);
+        let need = cand.iter().map(|c| tick_width(&c.1)).fold(0.0, f32::max) + 14.0;
+        let k = ((need / gap).ceil() as usize).max(1);
+        cand = cand.into_iter().enumerate().filter(|(j, _)| j % k == 0).map(|(_, c)| c).collect();
+    }
+    let last_j = cand.len() - 1;
+    let mut ticks: Vec<(Tick, bool)> = Vec::new();
+    for (j, (i, label, mark)) in cand.into_iter().enumerate() {
+        let w = tick_width(&label);
+        let at = x(i);
+        let (anchor, align, left) = match unit {
+            Unit::Day if j == 0 => (PLOT_X, Align::Left, PLOT_X),
+            Unit::Day if j == last_j => (width, Align::Right, width - w),
+            _ => (at, Align::Centre, at - w / 2.0),
+        };
+        let left = left.min(width - w).max(PLOT_X);
+        let pin = unit == Unit::Day && j == last_j && j > 0;
+        let mut keep = true;
+        while let Some((prev, _)) = ticks.last() {
+            if prev.left + prev.width + 6.0 <= left {
+                break;
+            }
+            if pin && ticks.len() > 1 {
+                ticks.pop();
+            } else {
+                keep = false;
+                break;
+            }
+        }
+        if keep {
+            let tick = Tick {
+                label,
+                x: anchor,
+                align,
+                left,
+                width: w,
+            };
+            ticks.push((tick, mark));
+        }
+    }
+    let marks = ticks
+        .iter()
+        .filter(|(_, mark)| *mark)
+        .map(|(t, _)| t.x)
+        .collect();
+    (ticks.into_iter().map(|(t, _)| t).collect(), marks)
+}
+
+/// Line chart of tokens per day, week, month or quarter:
+/// `range` and its length pick the unit (`Unit::of`); a point is the
+/// total of its days. `focus` is an index into the models: only that line
+/// is drawn and the y axis fits it. `size`: see `chart_size`.
+pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>, size: (f32, f32), range: Range) -> Chart {
     let n = daily.len();
     if n == 0 || model_count == 0 {
         return Chart::default();
     }
+    let unit = Unit::of(range, n);
+    let buckets = buckets(daily[0].date, n, unit);
+    let nb = buckets.len();
     let shown: Vec<usize> = match focus {
         Some(i) if i < model_count => vec![i],
         _ => (0..model_count).rev().collect(),
     };
     let lead = *shown.last().unwrap_or(&0);
-    let value = |d: &DayPoint, m: usize| d.tokens.get(m).copied().unwrap_or(0);
+    let sums: Vec<Vec<u64>> = (0..model_count)
+        .map(|m| {
+            buckets
+                .iter()
+                .map(|b| {
+                    daily[b.from..=b.to]
+                        .iter()
+                        .map(|d| d.tokens.get(m).copied().unwrap_or(0))
+                        .sum()
+                })
+                .collect()
+        })
+        .collect();
+    let value = |i: usize, m: usize| sums[m][i];
     let max = shown
         .iter()
-        .flat_map(|&m| daily.iter().map(move |d| value(d, m)))
+        .flat_map(|&m| sums[m].iter().copied())
         .max()
         .unwrap_or(0);
 
     let (width, bottom) = (size.0, size.1 - PLOT_MARGIN);
     let plot_w = width - PLOT_X;
     let x = |i: usize| {
-        if n == 1 {
+        if nb == 1 {
             PLOT_X + plot_w * i as f32
         } else {
-            PLOT_X + plot_w * i as f32 / (n - 1) as f32
+            PLOT_X + plot_w * i as f32 / (nb - 1) as f32
         }
     };
     let y = |v: u64| {
@@ -350,12 +611,12 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>, size:
             let cmd = if s.is_empty() { 'M' } else { 'L' };
             s.push_str(&format!("{cmd}{:.1} {:.1} ", x(i), y(v)));
         };
-        for (i, d) in daily.iter().enumerate() {
-            point(i, value(d, m));
+        for i in 0..nb {
+            point(i, value(i, m));
         }
-        // A single day still gets a visible line across the plot.
-        if n == 1 {
-            point(1, value(&daily[0], m));
+        // A single point still gets a visible line across the plot.
+        if nb == 1 {
+            point(1, value(0, m));
         }
         s.trim_end().to_string()
     };
@@ -367,37 +628,23 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>, size:
             commands: path(m),
         })
         .collect();
-    let right = if n == 1 { x(1) } else { x(n - 1) };
+    let right = if nb == 1 { x(1) } else { x(nb - 1) };
     let area = format!(
         "{} L{right:.1} {bottom:.1} L{PLOT_X:.1} {bottom:.1} Z",
         path(lead)
     );
 
-    // Four dates at even steps, the last short of the right edge so its
-    // label fits (as in the design).
-    let mut ticks: Vec<Tick> = Vec::new();
-    let mut last_index = None;
-    for k in 0..4 {
-        let i = ((k as f32 * 2.0 / 7.0) * (n - 1) as f32).round() as usize;
-        if last_index == Some(i) {
-            continue;
-        }
-        last_index = Some(i);
-        ticks.push(Tick {
-            label: format::short_date(daily[i].date),
-            x: x(i).clamp(14.0, width - 18.0),
-        });
-    }
+    let (ticks, marks) = ticks(&buckets, unit, x, width);
 
-    let days = daily
+    let days = buckets
         .iter()
         .enumerate()
-        .map(|(i, d)| ChartDay {
-            date: format::day_date(d.date),
+        .map(|(i, b)| ChartDay {
+            date: bucket_label(b, unit, i == nb - 1),
             x: x(i),
             points: shown
                 .iter()
-                .map(|&m| (y(value(d, m)), format::short(value(d, m))))
+                .map(|&m| (y(value(i, m)), format::short(value(i, m))))
                 .collect(),
         })
         .collect();
@@ -417,7 +664,10 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>, size:
             format::short(max / 2)
         },
         ticks,
+        marks,
         days,
+        unit,
+        year: years(buckets[0].first, buckets[nb - 1].last),
     }
 }
 
@@ -890,7 +1140,7 @@ mod tests {
             [0, 0],
             [30, 3],
         ]);
-        let c = chart(&daily, 2, None, SIZE);
+        let c = chart(&daily, 2, None, SIZE, Range::AllTime);
         // Smaller model first, biggest drawn last.
         assert_eq!(
             c.lines.iter().map(|l| l.model).collect::<Vec<_>>(),
@@ -902,9 +1152,13 @@ mod tests {
             .commands
             .starts_with("M34.0 69.0 L73.4 6.0 L112.9 90.0"));
         assert!(c.area.ends_with("L310.0 90.0 L34.0 90.0 Z"));
-        // 8 days: ticks at days 0, 2, 4, 6.
+        // 8 days: per day, ticks at days 0, ⅓, ⅔ and the last.
+        assert_eq!(c.unit, Unit::Day);
         let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
-        assert_eq!(labels, ["Oct 1", "Oct 3", "Oct 5", "Oct 7"]);
+        assert_eq!(labels, ["Oct 1", "Oct 3", "Oct 6", "Oct 8"]);
+        assert_eq!(c.year, "2026");
+        assert_eq!(c.label(None), "Tokens per day by model");
+        assert_eq!(c.label(Some("Opus 5.5")), "Tokens per day, Opus 5.5");
 
         // Hovering a day: the values in the order of the lines.
         assert_eq!(c.days.len(), 8);
@@ -916,7 +1170,7 @@ mod tests {
         );
 
         // Focus on the small model: the y axis fits it.
-        let c = chart(&daily, 2, Some(1), SIZE);
+        let c = chart(&daily, 2, Some(1), SIZE, Range::AllTime);
         assert_eq!(c.days[2].points, [(6.0, "40".to_string())]);
         assert_eq!(c.lines.len(), 1);
         assert_eq!((c.lines[0].model, c.area_model), (1, 1));
@@ -926,13 +1180,258 @@ mod tests {
 
     #[test]
     fn chart_edge_cases() {
-        assert_eq!(chart(&[], 2, None, SIZE), Chart::default());
-        let one = chart(&points(&[[5, 0]]), 1, None, SIZE);
+        assert_eq!(chart(&[], 2, None, SIZE, Range::AllTime), Chart::default());
+        let one = chart(&points(&[[5, 0]]), 1, None, SIZE, Range::AllTime);
         assert_eq!(one.lines[0].commands, "M34.0 6.0 L310.0 6.0");
         assert_eq!(one.ticks.len(), 1);
-        let zero = chart(&points(&[[0, 0], [0, 0]]), 2, None, SIZE);
+        assert_eq!((one.ticks[0].align, one.ticks[0].left), (Align::Left, PLOT_X));
+        let zero = chart(&points(&[[0, 0], [0, 0]]), 2, None, SIZE, Range::AllTime);
         assert_eq!(zero.y_max, "");
         assert!(zero.lines[0].commands.contains("90.0"));
+    }
+
+    /// `days` days up to `today`, one model, `per_day` tokens each day.
+    fn history(today: NaiveDate, days: i64, per_day: u64) -> Vec<DayPoint> {
+        (0..days)
+            .map(|i| DayPoint {
+                date: today - Duration::days(days - 1 - i),
+                tokens: vec![per_day],
+            })
+            .collect()
+    }
+
+    /// Every label starts at or after the line's start and ends at or before
+    /// its end, and no two come within 6 px.
+    fn inside_the_line(c: &Chart, width: f32) {
+        for t in &c.ticks {
+            assert!(t.left >= PLOT_X - 0.01, "{} starts at {}", t.label, t.left);
+            assert!(t.left + t.width <= width + 0.01, "{} ends at {}", t.label, t.left + t.width);
+        }
+        for w in c.ticks.windows(2) {
+            assert!(w[0].left + w[0].width + 6.0 <= w[1].left + 0.01, "{} and {}", w[0].label, w[1].label);
+        }
+    }
+
+    #[test]
+    fn unit_from_the_range_length() {
+        assert_eq!(Unit::of(Range::AllTime, 1), Unit::Day);
+        assert_eq!(Unit::of(Range::AllTime, 90), Unit::Day);
+        assert_eq!(Unit::of(Range::AllTime, 91), Unit::Week);
+        assert_eq!(Unit::of(Range::AllTime, 366), Unit::Week);
+        assert_eq!(Unit::of(Range::AllTime, 367), Unit::Month);
+        assert_eq!(Unit::of(Range::AllTime, 1830), Unit::Month);
+        assert_eq!(Unit::of(Range::AllTime, 1831), Unit::Quarter);
+        // Last 30 and Last 7 days: always per day.
+        assert_eq!(Unit::of(Range::Last30Days, 30), Unit::Day);
+        assert_eq!(Unit::of(Range::Last7Days, 7), Unit::Day);
+        assert_eq!(Unit::of(Range::Last30Days, 400), Unit::Day);
+        // Never more than about 90 points.
+        for days in [90usize, 91, 200, 366, 367, 1000, 1830, 1831, 3650] {
+            let unit = Unit::of(Range::AllTime, days);
+            let n = buckets(date(2020, 1, 1), days, unit).len();
+            assert!(n <= 92, "{days} days per {}: {n} points", unit.name());
+        }
+    }
+
+    #[test]
+    fn weeks_count_back_from_today() {
+        // 100 days up to Wednesday Dec 2, 2026.
+        let today = date(2026, 12, 2);
+        let first = today - Duration::days(99);
+        let b = buckets(first, 100, Unit::Week);
+        assert_eq!(b.len(), 15);
+        // The newest ends today, seven days long.
+        let last = b[b.len() - 1];
+        assert_eq!((last.first, last.last), (date(2026, 11, 26), today));
+        // Each the day after the one before, none longer than 7 days.
+        for w in b.windows(2) {
+            assert_eq!(w[0].last + Duration::days(1), w[1].first);
+            assert_eq!(w[0].to + 1, w[1].from);
+        }
+        assert!(b.iter().all(|x| x.to - x.from < 7));
+        // The oldest takes what is left: 100 = 14 × 7 + 2.
+        assert_eq!((b[0].first, b[0].from, b[0].to), (first, 0, 1));
+        assert_eq!(bucket_label(&b[13], Unit::Week, false), "Nov 19 – 25");
+        assert_eq!(bucket_label(&b[12], Unit::Week, false), "Nov 12 – 18");
+        // Across two months; no "so far" for weeks.
+        let across = buckets(date(2026, 10, 27), 7, Unit::Week)[0];
+        assert_eq!(bucket_label(&across, Unit::Week, true), "Oct 27 – Nov 2");
+    }
+
+    #[test]
+    fn months_and_quarters_are_calendar_ones() {
+        // Oct 15, 2024 to Dec 2, 2026.
+        let first = date(2024, 10, 15);
+        let today = date(2026, 12, 2);
+        let n = (today - first).num_days() as usize + 1;
+        let m = buckets(first, n, Unit::Month);
+        assert_eq!(m.len(), 27);
+        assert_eq!((m[0].first, m[0].last), (first, date(2024, 10, 31)));
+        assert_eq!((m[2].first, m[2].last), (date(2024, 12, 1), date(2024, 12, 31)));
+        assert_eq!((m[3].first, m[3].last), (date(2025, 1, 1), date(2025, 1, 31)));
+        assert_eq!((m[4].first, m[4].last), (date(2025, 2, 1), date(2025, 2, 28)));
+        assert_eq!((m[26].first, m[26].last), (date(2026, 12, 1), today));
+        assert_eq!(m[26].to, n - 1);
+        assert_eq!(bucket_label(&m[25], Unit::Month, false), "Nov 2026");
+        assert_eq!(bucket_label(&m[26], Unit::Month, true), "Dec 2026 · so far");
+
+        let q = buckets(first, n, Unit::Quarter);
+        assert_eq!(q.len(), 9);
+        assert_eq!((q[0].first, q[0].last), (first, date(2024, 12, 31)));
+        assert_eq!((q[1].first, q[1].last), (date(2025, 1, 1), date(2025, 3, 31)));
+        assert_eq!((q[4].first, q[4].last), (date(2025, 10, 1), date(2025, 12, 31)));
+        assert_eq!((q[8].first, q[8].last), (date(2026, 10, 1), today));
+        assert_eq!(bucket_label(&q[4], Unit::Quarter, false), "Q4 2025");
+        assert_eq!(bucket_label(&q[8], Unit::Quarter, true), "Q4 2026 · so far");
+        assert_eq!(bucket_label(&q[1], Unit::Quarter, false), "Q1 2025");
+        // Days: Wed, Nov 12 (and no "so far").
+        let d = buckets(date(2025, 11, 12), 1, Unit::Day)[0];
+        assert_eq!(bucket_label(&d, Unit::Day, true), "Wed, Nov 12");
+    }
+
+    #[test]
+    fn a_point_is_the_total_of_its_days() {
+        let today = date(2026, 12, 2);
+        // 2 years: per month, 1M a day.
+        let c = chart(&history(today, 820, 1_000_000), 1, None, SIZE, Range::AllTime);
+        assert_eq!(c.unit, Unit::Month);
+        assert_eq!(c.days.len(), 28);
+        // November: 30 days; this December so far: 2 days.
+        let nov = &c.days[c.days.len() - 2];
+        assert_eq!((nov.date.as_str(), nov.points[0].1.as_str()), ("Nov 2026", "30M"));
+        let dec = &c.days[c.days.len() - 1];
+        assert_eq!((dec.date.as_str(), dec.points[0].1.as_str()), ("Dec 2026 · so far", "2M"));
+        assert_eq!(c.y_max, "31M");
+        assert_eq!(c.year, "2024–2026");
+        assert_eq!(c.label(None), "Tokens per month by model");
+        // The same days as Last 30 days: per day.
+        let c = chart(&history(today, 30, 1_000_000), 1, None, SIZE, Range::Last30Days);
+        assert_eq!((c.unit, c.days.len(), c.y_max.as_str()), (Unit::Day, 30, "1M"));
+        assert_eq!(c.days[29].date, "Wed, Dec 2");
+        assert_eq!(c.year, "2026");
+        // Last 7 days across New Year.
+        let c = chart(&history(date(2027, 1, 3), 7, 5), 1, None, SIZE, Range::Last7Days);
+        assert_eq!(c.year, "2026–2027");
+    }
+
+    #[test]
+    fn day_labels_start_and_end_with_the_line() {
+        // Standard: 280 wide.
+        let width = 280.0;
+        for days in [7i64, 30, 31, 61, 90] {
+            let c = chart(&history(date(2026, 12, 2), days, 9), 1, None, (width, 96.0), Range::AllTime);
+            assert_eq!(c.ticks.len(), 4, "{days} days");
+            let first = &c.ticks[0];
+            let last = &c.ticks[3];
+            assert_eq!((first.align, first.x, first.left), (Align::Left, PLOT_X, PLOT_X));
+            assert_eq!((last.align, last.x), (Align::Right, width));
+            assert!((last.left + last.width - width).abs() < 0.01);
+            assert_eq!(last.label, "Dec 2");
+            assert!(c.ticks[1..3].iter().all(|t| t.align == Align::Centre));
+            assert!(c.marks.is_empty());
+            inside_the_line(&c, width);
+        }
+        // Last 7 days: Nov 26, Nov 28, Nov 30, Dec 2.
+        let c = chart(&history(date(2026, 12, 2), 7, 9), 1, None, (width, 96.0), Range::Last7Days);
+        let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["Nov 26", "Nov 28", "Nov 30", "Dec 2"]);
+        // Two days: both, at the ends.
+        let c = chart(&history(date(2026, 12, 2), 2, 9), 1, None, (width, 96.0), Range::AllTime);
+        let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["Dec 1", "Dec 2"]);
+        // Three days in a narrow chart: the middle one would touch the
+        // last, which always shows.
+        let c = chart(&history(date(2026, 12, 2), 3, 9), 1, None, (120.0, 96.0), Range::AllTime);
+        let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["Nov 30", "Dec 2"]);
+        inside_the_line(&c, 120.0);
+    }
+
+    #[test]
+    fn week_labels_are_months() {
+        // 9 months up to Dec 2, 2026 (Mar 5 on): per week, a month name
+        // where a week ends in a new month, Mar to Dec. Four weeks apart is
+        // too close for "May" and 14 px: every other month (models-ranges.png).
+        let width = 280.0;
+        let c = chart(&history(date(2026, 12, 2), 273, 9), 1, None, (width, 96.0), Range::AllTime);
+        assert_eq!(c.unit, Unit::Week);
+        assert_eq!(c.days.len(), 39);
+        let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["Mar", "May", "Jul", "Sep", "Nov"]);
+        assert!(c.ticks.iter().all(|t| t.align == Align::Centre));
+        assert!(c.marks.is_empty());
+        inside_the_line(&c, width);
+        // The first is moved right to start with the line.
+        assert_eq!(c.ticks[0].left, PLOT_X);
+        assert_eq!(c.days[38].date, "Nov 26 – Dec 2");
+        // A year in a narrow chart: every fourth month, still inside.
+        let c = chart(&history(date(2026, 12, 2), 366, 9), 1, None, (150.0, 96.0), Range::AllTime);
+        let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["Dec", "Apr", "Aug", "Dec"]);
+        inside_the_line(&c, 150.0);
+        assert!((c.ticks[3].left + c.ticks[3].width - 150.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn year_labels_for_two_and_four_years() {
+        let width = 280.0;
+        let today = date(2026, 12, 2);
+        // 2 years (Sep 2024 on): per month, 2025 and 2026 at their
+        // Januaries, centred on them, with a mark each.
+        let c = chart(&history(today, 820, 9), 1, None, (width, 96.0), Range::AllTime);
+        assert_eq!(c.unit, Unit::Month);
+        let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["2025", "2026"]);
+        let jan = |y: i32| c.days.iter().position(|d| d.date == format!("Jan {y}")).unwrap();
+        assert_eq!(c.ticks[0].x, c.days[jan(2025)].x);
+        assert_eq!(c.ticks[1].x, c.days[jan(2026)].x);
+        assert!((c.ticks[0].left + c.ticks[0].width / 2.0 - c.ticks[0].x).abs() < 0.01);
+        assert_eq!(c.marks, [c.ticks[0].x, c.ticks[1].x]);
+        inside_the_line(&c, width);
+
+        // 4 years (Nov 2022 on): 2023 to 2026; the first moved right to
+        // start with the line.
+        let c = chart(&history(today, 1490, 9), 1, None, (width, 96.0), Range::AllTime);
+        assert_eq!(c.unit, Unit::Month);
+        let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["2023", "2024", "2025", "2026"]);
+        assert_eq!(c.marks.len(), 4);
+        assert_eq!(c.year, "2022–2026");
+        assert_eq!(c.ticks[0].left, PLOT_X);
+        inside_the_line(&c, width);
+        // Evenly spaced: 12 months apart each.
+        let gaps: Vec<f32> = c.ticks.windows(2).map(|w| w[1].x - w[0].x).collect();
+        assert!(gaps.windows(2).all(|g| (g[0] - g[1]).abs() < 0.01), "{gaps:?}");
+
+        // 4 years in a narrow chart: every third year, still evenly.
+        let c = chart(&history(today, 1490, 9), 1, None, (110.0, 96.0), Range::AllTime);
+        let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["2023", "2026"]);
+        assert_eq!(c.marks.len(), 2);
+        inside_the_line(&c, 110.0);
+
+        // A January right at the start: moved right to start with the line.
+        let c = chart(&history(date(2027, 6, 30), 2 * 365 + 181, 9), 1, None, (width, 96.0), Range::AllTime);
+        assert_eq!(c.days[0].date, "Jan 2025");
+        let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["2025", "2026", "2027"]);
+        assert_eq!(c.ticks[0].left, PLOT_X);
+        assert_eq!(c.marks[0], PLOT_X);
+        inside_the_line(&c, width);
+    }
+
+    #[test]
+    fn quarters_past_five_years() {
+        let today = date(2026, 12, 2);
+        let c = chart(&history(today, 6 * 365, 9), 1, None, (280.0, 96.0), Range::AllTime);
+        assert_eq!(c.unit, Unit::Quarter);
+        assert_eq!(c.days.len(), 25);
+        assert_eq!(c.days[24].date, "Q4 2026 · so far");
+        assert_eq!(c.label(None), "Tokens per quarter by model");
+        let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["2021", "2022", "2023", "2024", "2025", "2026"]);
+        assert_eq!(c.marks.len(), 6);
+        inside_the_line(&c, 280.0);
     }
 
     #[test]

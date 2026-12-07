@@ -1,8 +1,9 @@
 //! Keeps the widget on the screen: the panel and the pill always stay inside
 //! the work area (taskbar excluded) of their monitor. Physical pixels; each
 //! monitor's own scale. Checked when the panel opens, at the end of a drag,
-//! when its height changes, and when the monitors or the taskbar change.
-//! UI thread only.
+//! when its height changes, and when the monitors or the taskbar change
+//! (then also against an edge less than 8 px away, as a drag let go:
+//! src/drag.rs). UI thread only.
 
 use crate::{pill, scale, window, AppWindow};
 use slint::{ComponentHandle, PhysicalPosition};
@@ -107,6 +108,21 @@ pub fn fit_on_screen(pos: (i32, i32), size: (i32, i32)) -> (i32, i32) {
     }
 }
 
+/// `fit_on_screen`, or with `snap` (at `scale`) as a drag let go there
+/// (`drag::settle`): also against each edge closer than 8 px.
+pub fn keep_on_screen(pos: (i32, i32), size: (i32, i32), snap: bool, scale: f32) -> (i32, i32) {
+    if !snap {
+        return fit_on_screen(pos, size);
+    }
+    match window::work_area_of(pos, size) {
+        Some(area) => {
+            let body = (pos.0, pos.1, pos.0 + size.0, pos.1 + size.1);
+            crate::drag::settle(body, area, (crate::drag::SNAP * scale).round() as i32)
+        }
+        None => pos,
+    }
+}
+
 /// Physical size of the main window at `scale` (src/scale.rs), from its
 /// content (known before the window is shown).
 pub fn main_size(ui: &AppWindow, scale: f32) -> (i32, i32) {
@@ -146,6 +162,11 @@ pub fn main_default(ui: &AppWindow) -> Option<PhysicalPosition> {
 /// Gives the main window its size and moves it back inside its monitor, if it
 /// is shown.
 pub fn fit_main(ui: &AppWindow) {
+    fit_main_with(ui, false);
+}
+
+/// `fit_main`; `snap`: also against an edge closer than 8 px.
+fn fit_main_with(ui: &AppWindow, snap: bool) {
     let win = ui.window();
     if !win.is_visible() || pill::folded() || DRAGGING.with(|d| d.get()) {
         return;
@@ -163,7 +184,7 @@ pub fn fit_main(ui: &AppWindow) {
             at = before;
         }
     }
-    let to = fit_on_screen(at, main_size(ui, win.scale_factor()));
+    let to = keep_on_screen(at, main_size(ui, win.scale_factor()), snap, win.scale_factor());
     if grown && to != at {
         let before = BEFORE_MENU.with(|b| b.get()).map_or(at, |b| b.0);
         BEFORE_MENU.with(|b| b.set(Some((before, to))));
@@ -232,13 +253,18 @@ pub fn own_place(ui: &AppWindow) -> Option<PhysicalPosition> {
 
 /// Whichever of the two is shown.
 pub fn fit_shown() {
+    fit_shown_with(false);
+}
+
+/// `fit_shown`; `snap`: also against an edge closer than 8 px.
+fn fit_shown_with(snap: bool) {
     if DRAGGING.with(|d| d.get()) {
         return;
     }
     if pill::folded() {
-        pill::fit();
+        pill::fit_with(snap);
     } else if let Some(ui) = crate::ui() {
-        fit_main(&ui);
+        fit_main_with(&ui, snap);
     }
 }
 
@@ -256,12 +282,16 @@ pub fn dropped(save: fn()) {
     save();
 }
 
-/// Monitors, resolution, scale or taskbar changed. Windows moves windows
-/// itself for a moment afterwards, so it is checked again.
+/// Monitors, resolution, scale or taskbar changed (auto-hide turned off or
+/// on): pulled into the new work area as a drag let go there, at once.
+/// Windows moves windows itself for a moment afterwards, so it is checked
+/// again. A taskbar that only shows for a moment (auto-hide) changes no
+/// work area: nothing moves.
 fn screens_changed() {
-    fit_shown();
+    let settle = || fit_shown_with(true);
+    settle();
     for ms in [300, 1500] {
-        slint::Timer::single_shot(Duration::from_millis(ms), fit_shown);
+        slint::Timer::single_shot(Duration::from_millis(ms), settle);
     }
 }
 

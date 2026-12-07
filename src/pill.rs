@@ -295,15 +295,16 @@ pub(crate) fn put(at: (i32, i32)) {
     }
 }
 
-/// Moves the pill back inside its monitor.
-pub fn fit() {
+/// Moves the pill back inside its monitor; `snap`: also against an edge
+/// closer than 8 px (`drag::settle`).
+pub fn fit_with(snap: bool) {
     let Some(p) = pill() else { return };
     if !p.window().is_visible() {
         return;
     }
     let r = body(&p, p.window().position());
     let size = (r.2 - r.0, r.3 - r.1);
-    let to = place::fit_on_screen((r.0, r.1), size);
+    let to = place::keep_on_screen((r.0, r.1), size, snap, p.window().scale_factor());
     if to != (r.0, r.1) {
         p.window().set_position(window_for(&p, to));
     }

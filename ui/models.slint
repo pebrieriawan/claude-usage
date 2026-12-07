@@ -1,5 +1,6 @@
-// Models card: line chart of tokens per day, the top 3
-// models, focus on one model, and the range button.
+// Models card: line chart of tokens per day, week, month or
+// quarter, the top 3 models, focus on one
+// model, and the range button.
 // Geometry matches src/view.rs (`chart_size`, PLOT_* constants).
 
 import { Theme, Anim, Tween, Metrics } from "theme.slint";
@@ -25,8 +26,10 @@ export struct ChartLineData {
 
 export struct TickData {
     label: string,
-    // Centre of the label.
+    // -1: starts at `x`, 1: ends at `x`, 0: centred on `x`. Always kept
+    // between the start and the end of the line.
     x: length,
+    align: int,
 }
 
 export struct ChartPointData {
@@ -36,7 +39,7 @@ export struct ChartPointData {
 }
 
 export struct ChartDayData {
-    // "Sun, Oct 11".
+    // "Sun, Oct 11", "Nov 3 – 9", "Nov 2025", "Dec 2026 · so far".
     date: string,
     x: length,
     // One per line, in the order of `ChartData.lines`.
@@ -56,8 +59,14 @@ export struct ChartData {
     y-max: string,
     y-mid: string,
     ticks: [TickData],
-    // Every day, oldest first.
+    // Small marks under the zero line at the labelled years.
+    marks: [length],
+    // Every point (day, week, month or quarter), oldest first.
     days: [ChartDayData],
+    // Beside the title: "2026", "2024–2026".
+    year: string,
+    // "Tokens per week by model".
+    label: string,
 }
 
 // Tooltip with the widget's own colours.
@@ -128,7 +137,7 @@ component DottedLine inherits Rectangle {
         x: i * 5px;
         width: 2px;
         height: 1px;
-        background: Theme.border;
+        background: Theme.chart-grid;
     }
 }
 
@@ -217,15 +226,26 @@ component Chart inherits Rectangle {
 
     width: root.data.width;
     height: root.data.height + 18px;
+    accessible-role: image;
+    accessible-label: root.data.label;
 
     DottedLine { x: 34px; y: 6px; width: root.plot; }
     DottedLine { x: 34px; y: 6px + root.drop / 2; width: root.plot; }
+    // The zero line, under the lines of the models, and a 3 px mark below
+    // it at each labelled year.
     Rectangle {
         x: 34px;
         y: 6px + root.drop;
         width: root.plot;
         height: 1px;
-        background: Theme.border;
+        background: Theme.chart-base;
+    }
+    for mark in root.data.marks: Rectangle {
+        x: mark - 0.5px;
+        y: 6px + root.drop;
+        width: 1px;
+        height: 4px;
+        background: Theme.chart-base;
     }
 
     // Y labels, right-aligned left of the plot.
@@ -258,7 +278,7 @@ component Chart inherits Rectangle {
             fit: preserve;
             commands: root.data.area;
             fill: Theme.pick(root.data.area-light, root.data.area-dark)
-                .with-alpha(0.12 * max(0, (Anim.t - 0.4) / 0.6));
+                .with-alpha((0.14 + 0.02 * Theme.k) * max(0, (Anim.t - 0.4) / 0.6));
             visible: root.data.area != "";
         }
 
@@ -271,14 +291,17 @@ component Chart inherits Rectangle {
             fit: preserve;
             commands: line.commands;
             stroke: Theme.pick(line.light, line.dark);
-            stroke-width: 1.75px;
+            stroke-width: 2px;
             stroke-line-join: round;
             stroke-line-cap: round;
         }
     }
 
+    // Never past the start or the end of the line.
     for tick in root.data.ticks: Text {
-        x: tick.x - self.preferred-width / 2;
+        x: clamp(
+            tick.align < 0 ? tick.x : tick.align > 0 ? tick.x - self.preferred-width : tick.x - self.preferred-width / 2,
+            34px, root.data.width - self.preferred-width);
         y: root.data.height + 4px;
         height: 14px;
         text: tick.label;
@@ -426,8 +449,20 @@ export component ModelsCard inherits Rectangle {
                 font-weight: 600;
                 color: Theme.text;
                 vertical-alignment: center;
-                horizontal-stretch: 1;
             }
+
+            // The year(s) of the chart, as Activity's; Compact has no chart.
+            if !Metrics.compact && root.models.length > 0 && root.chart.year != "": HorizontalLayout {
+                padding-left: 6px;
+                Text {
+                    text: root.chart.year;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
 
             RangeButton {
                 label: root.range-label;
