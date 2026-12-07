@@ -111,14 +111,16 @@ fn sized(size: slint::PhysicalSize, want: (i32, i32)) -> bool {
     size.width.abs_diff(want.0 as u32) <= 1 && size.height.abs_diff(want.1 as u32) <= 1
 }
 
-/// Turns off Windows' own show and hide animations for both windows, and
-/// saves everything when Windows ends the session, once they exist (soon
-/// after the event loop starts).
+/// Turns off Windows' own show and hide animations for both windows, keeps
+/// them out of Alt+Tab, and saves everything when Windows ends the
+/// session, once they exist (soon after the event loop starts).
 fn no_transitions() {
     slint::Timer::single_shot(Duration::from_millis(50), || {
         let (Some(ui), Some(p)) = (crate::ui(), pill()) else { return };
         // Both calls: one window may exist before the other.
         let (a, b) = (window::no_transitions(ui.window()), window::no_transitions(p.window()));
+        window::tray_only(ui.window());
+        window::tray_only(p.window());
         window::on_session_end(ui.window(), crate::save_all);
         window::on_session_end(p.window(), crate::save_all);
         if !(a && b) {
@@ -306,7 +308,47 @@ fn hide_main(ui: &AppWindow, turn: u32) {
     app::with_app(app::App::wake);
 }
 
-/// A click on the pill, or the tray's Show while collapsed.
+/// Whether the panel or the pill shows.
+pub fn widget_shown(ui: &AppWindow) -> bool {
+    ui.window().is_visible() || pill().is_some_and(|p| p.window().is_visible())
+}
+
+/// Hides the widget to the tray, panel or pill (the tray's click, Close to
+/// tray), and saves where it was. A collapse or expand still running stops
+/// where it is: its timers do nothing any more. The next `show_again` brings
+/// back what was hidden.
+pub fn hide(ui: &AppWindow) {
+    next_turn();
+    save_pill_position();
+    crate::save_position(ui);
+    if let Some(p) = pill() {
+        let _ = p.hide();
+    }
+    let _ = ui.hide();
+    // As a finished collapse or expand leaves it.
+    ui.set_folding(folded());
+    fold::clear();
+    prefs::flush();
+}
+
+/// Shows the pill again when the widget is collapsed: where it was, or
+/// brought to the front if it shows. False: not collapsed (the panel is the
+/// caller's).
+pub fn show_again() -> bool {
+    let Some(p) = pill() else { return false };
+    if !folded() {
+        return false;
+    }
+    if !p.window().is_visible() {
+        let corner = anchor_of_pill(&p, p.window().position());
+        show_pill(&p, corner);
+        p.invoke_replay();
+    }
+    window::bring_to_front(p.window());
+    true
+}
+
+/// A click on the pill.
 pub fn expand(ui: &AppWindow) {
     let Some(p) = pill() else { return };
     if !folded() {

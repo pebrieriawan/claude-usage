@@ -133,16 +133,25 @@ fn disconnect(ui: &AppWindow) {
         show(ui, false);
         return;
     }
-    let (Some(file), Some(backups)) = (claude_settings(), backup_dir()) else {
-        return;
-    };
-    let previous = prefs::get().previous_status_line;
-    if let Ok(done) = setup::disconnect(&file, &backups, previous.as_ref(), chrono::Local::now()) {
-        if done.changed {
-            prefs::update(|s| s.previous_status_line = None);
-        }
-    }
+    let _ = disconnect_files();
     refresh(ui);
+}
+
+/// Disconnect, for the menu and for `--disconnect` (the uninstaller): a
+/// backup of Claude Code's `settings.json`, then the old status line back
+/// (or none, if there was none), and it is forgotten in ours. Nothing
+/// happens if the status line is not this widget's bridge. `Ok(true)`: the
+/// file changed.
+pub fn disconnect_files() -> Result<bool, String> {
+    let file = claude_settings().ok_or("Claude Code's folder was not found.")?;
+    let backups = backup_dir().ok_or("The app folder was not found.")?;
+    let previous = prefs::get().previous_status_line;
+    let done = setup::disconnect(&file, &backups, previous.as_ref(), chrono::Local::now())
+        .map_err(|e| e.to_string())?;
+    if done.changed {
+        prefs::update(|s| s.previous_status_line = None);
+    }
+    Ok(done.changed)
 }
 
 /// Connect or Skip: the setup is over.

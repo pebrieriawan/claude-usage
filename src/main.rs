@@ -52,6 +52,29 @@ fn main() {
             };
             summary(&ranges);
         }
+        // The installer and the uninstaller (installer/claude-usage.iss).
+        Some("--quit") => {
+            window::attach_parent_console();
+            let q = instance::quit(QUIT_WAIT);
+            println!(
+                "{}",
+                match q {
+                    instance::Quit::NotRunning => "Claude Usage is not running.",
+                    instance::Quit::Ended => "Claude Usage saved and ended.",
+                    instance::Quit::TooOld => "A Claude Usage older than 1.0 runs; it does not know --quit.",
+                    instance::Quit::StillRunning => "Claude Usage still runs.",
+                }
+            );
+            std::process::exit(q.code());
+        }
+        Some("--disconnect") => {
+            window::attach_parent_console();
+            std::process::exit(disconnect_command());
+        }
+        Some("--forget-startup") => {
+            window::attach_parent_console();
+            std::process::exit(forget_startup());
+        }
         Some("--demo") => {
             let Some(demo) = args.get(1).and_then(|a| demo::parse(a)) else {
                 window::attach_parent_console();
@@ -74,7 +97,7 @@ fn main() {
                 std::process::exit(2);
             };
             // Single instance, as a normal start.
-            if instance::claim(show_requested) == instance::Start::Second {
+            if instance::claim(show_requested, quit_requested) == instance::Start::Second {
                 std::process::exit(2);
             }
             let demo = if mode.real_files() {
@@ -88,7 +111,7 @@ fn main() {
         // A normal start; also `--minimized`, the Run entry's argument (it
         // shows the widget as it was left: window or pill).
         _ => {
-            if instance::claim(show_requested) == instance::Start::Second {
+            if instance::claim(show_requested, quit_requested) == instance::Start::Second {
                 return;
             }
             if let Err(e) = run_window(None) {
@@ -102,6 +125,61 @@ fn main() {
 
 /// Page opened by "Open usage in browser".
 const USAGE_URL: &str = "https://claude.ai/settings/usage";
+
+/// How long `--quit` waits for the widget to end.
+const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `--disconnect`: the menu's Disconnect without the window (the
+/// uninstaller asks first). Exit code 0: done, or nothing to do; 1: an
+/// error; 2: the widget still runs (it would write its settings over ours).
+fn disconnect_command() -> i32 {
+    if instance::running() {
+        eprintln!("Claude Usage is running. Exit it first (or run --quit).");
+        return 2;
+    }
+    prefs::load(false);
+    match connect::disconnect_files() {
+        Ok(true) => {
+            println!("Disconnected: Claude Code's status line is the one from before Connect again.");
+            0
+        }
+        Ok(false) => {
+            println!("Not connected: nothing changed.");
+            0
+        }
+        Err(e) => {
+            eprintln!("Disconnect failed: {e}");
+            1
+        }
+    }
+}
+
+/// `--forget-startup`: removes the Run entry only if it starts an exe in
+/// this exe's folder (the uninstaller). Exit code 0, or 1 on an error.
+fn forget_startup() -> i32 {
+    let folder = match std::env::current_exe() {
+        Ok(exe) => exe.parent().map(std::path::Path::to_path_buf).unwrap_or_default(),
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    let entry = claude_usage::startup::RunEntry::from_env();
+    match entry.forget_if_in(&folder) {
+        Ok(true) => {
+            println!("Launch at startup removed (it started {}).", folder.display());
+            0
+        }
+        Ok(false) => {
+            println!("Launch at startup left as it is (it does not start {}).", folder.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("Launch at startup could not be removed: {e}");
+            1
+        }
+    }
+}
 
 thread_local! {
     /// The window, for the tray's handlers (UI thread only).
@@ -118,6 +196,8 @@ pub(crate) fn ui() -> Option<AppWindow> {
 /// The widget window. `demo`: made-up data instead of the real files, and
 /// choices are not saved.
 fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
+    // Before the first window: no taskbar buttons.
+    window::select_backend();
     let ui = AppWindow::new()?;
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     motion::wire!(&ui);
@@ -413,10 +493,8 @@ fn menu_action(ui: &AppWindow, action: MenuAction) {
         }
         MenuAction::CloseToTray => {
             if HAS_TRAY.with(|h| h.get()) {
-                save_position(ui);
-                let _ = ui.hide();
-                // What waited for the animations to end, too.
-                prefs::flush();
+                // Also writes what waited for the animations to end.
+                pill::hide(ui);
             }
         }
         MenuAction::Exit => exit(),
@@ -428,23 +506,42 @@ fn show_requested() {
     on_tray(tray::Action::Show);
 }
 
-fn on_tray(action: tray::Action) {
+/// `--quit` asked the widget to end (the installer): as Exit.
+fn quit_requested() {
+    on_tray(tray::Action::Exit);
+}
+
+pub(crate) fn on_tray(action: tray::Action) {
+    let Some(ui) = ui() else {
+        if action == tray::Action::Exit {
+            exit();
+        }
+        return;
+    };
     match action {
-        tray::Action::Show => {
-            let Some(ui) = ui() else { return };
-            if pill::folded() {
-                pill::expand(&ui);
-                return;
-            }
-            let was_hidden = !ui.window().is_visible();
-            let _ = ui.show();
-            place::fit_main(&ui);
-            window::bring_to_front(ui.window());
-            if was_hidden {
-                ui.invoke_replay();
+        tray::Action::Toggle if pill::widget_shown(&ui) => {
+            // Without a tray icon nothing would bring it back.
+            if HAS_TRAY.with(|h| h.get()) {
+                pill::hide(&ui);
             }
         }
+        tray::Action::Toggle | tray::Action::Show => show_widget(&ui),
         tray::Action::Exit => exit(),
+    }
+}
+
+/// Shows the widget as it was left, panel or pill (the pill stays a pill),
+/// or brings it to the front.
+fn show_widget(ui: &AppWindow) {
+    if pill::show_again() {
+        return;
+    }
+    let was_hidden = !ui.window().is_visible();
+    let _ = ui.show();
+    place::fit_main(ui);
+    window::bring_to_front(ui.window());
+    if was_hidden {
+        ui.invoke_replay();
     }
 }
 

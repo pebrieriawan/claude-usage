@@ -55,6 +55,10 @@
 //! - `ranges` (steps 79-82): the Models and Stats ranges apart,
 //!   the Activity card in every size and range, the pages of All time, and
 //!   the details under the pointer in each view.
+//! - `tray` (steps 83-92): no taskbar button and not in Alt+Tab,
+//!   the tray's click and "Show widget", a second start, and `--quit`,
+//!   `--disconnect`, `--forget-startup` on a second widget in its own
+//!   folders.
 //!
 //! The Run entry is written only under `HKCU\Software\ClaudeUsageSelftest`
 //! (`CLAUDE_USAGE_RUN_KEY`), which every run deletes at its start and end.
@@ -72,6 +76,7 @@ mod look;
 mod ranges;
 mod save;
 mod tank;
+mod tray_only;
 
 use crate::{app, motion, pill, place, prefs, AppWindow, Clock, PillWindow, Tab, Theme};
 use claude_usage::settings::{self, Settings, ThemeMode};
@@ -107,6 +112,8 @@ pub enum Mode {
     Save,
     /// The Models and Stats ranges, the Activity card's views.
     Ranges,
+    /// Tray only, and the installer's command line modes.
+    Tray,
 }
 
 impl Mode {
@@ -190,6 +197,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         Some("tank") => Mode::Tank,
         Some("save") => Mode::Save,
         Some("ranges") => Mode::Ranges,
+        Some("tray") => Mode::Tray,
         _ => return None,
     };
     // The Run entry goes to the test key only, empty at the start.
@@ -409,6 +417,7 @@ fn finish() {
         Mode::Tank => "tank",
         Mode::Save => "save",
         Mode::Ranges => "ranges",
+        Mode::Tray => "tray",
     };
     // Never leave a test Run entry behind.
     let _ = startup::delete_test_key(startup::TEST_KEY);
@@ -537,6 +546,7 @@ pub fn start() {
         Mode::Tank => tank::run(),
         Mode::Save => save::run(),
         Mode::Ranges => ranges::run(),
+        Mode::Tray => tray_only::run(),
     }
 }
 

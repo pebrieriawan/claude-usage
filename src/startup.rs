@@ -74,6 +74,44 @@ pub fn command(exe: &Path) -> String {
     format!("\"{}\" --minimized", exe.display())
 }
 
+impl RunEntry {
+    /// Removes the entry only if it starts an exe right inside `folder`
+    /// (`--forget-startup`, run by the uninstaller from the installed
+    /// folder). An entry for a widget elsewhere stays. True: removed.
+    pub fn forget_if_in(&self, folder: &Path) -> io::Result<bool> {
+        match self.current() {
+            Some(cmd) if starts_in(&cmd, folder) => {
+                let key = RegKey::predef(HKEY_CURRENT_USER)
+                    .open_subkey_with_flags(&self.key, winreg::enums::KEY_SET_VALUE)?;
+                key.delete_value(&self.value)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// Whether `command` (`"<exe>" --minimized`, or a path without quotes)
+/// starts an exe right inside `folder`. Case and a trailing backslash do not
+/// matter.
+pub fn starts_in(command: &str, folder: &Path) -> bool {
+    let cmd = command.trim();
+    let exe = match cmd.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or_default(),
+        None => cmd.split_whitespace().next().unwrap_or_default(),
+    };
+    let norm = |p: &Path| {
+        p.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    match Path::new(exe).parent() {
+        Some(parent) if !exe.is_empty() => norm(parent) == norm(folder),
+        _ => false,
+    }
+}
+
 /// Deletes `HKCU\<TEST_KEY>` and everything in it (test clean-up). Refuses
 /// any other key.
 pub fn delete_test_key(key: &str) -> io::Result<()> {
@@ -104,6 +142,53 @@ mod tests {
             command(Path::new(r"C:\Program Files\Claude Usage\claude-usage.exe")),
             r#""C:\Program Files\Claude Usage\claude-usage.exe" --minimized"#
         );
+    }
+
+    #[test]
+    fn starts_in_only_its_own_folder() {
+        let folder = Path::new(r"C:\Users\Me\AppData\Local\Programs\ClaudeUsage");
+        let ours = command(&folder.join("claude-usage.exe"));
+        assert!(starts_in(&ours, folder));
+        assert!(starts_in(
+            &ours.to_uppercase(),
+            Path::new(r"c:\users\me\appdata\local\programs\claudeusage\")
+        ));
+        assert!(starts_in(
+            r"C:\Users\Me\AppData\Local\Programs\ClaudeUsage\claude-usage.exe --minimized",
+            folder
+        ));
+        // Elsewhere, or a folder below, above or with a longer name.
+        for other in [
+            r#""C:\Projects\claude-usage\target\release\claude-usage.exe" --minimized"#,
+            r#""C:\Users\Me\AppData\Local\Programs\ClaudeUsage\old\claude-usage.exe""#,
+            r#""C:\Users\Me\AppData\Local\Programs\claude-usage.exe""#,
+            r#""C:\Users\Me\AppData\Local\Programs\ClaudeUsage2\claude-usage.exe""#,
+            "",
+        ] {
+            assert!(!starts_in(other, folder), "{other}");
+        }
+    }
+
+    /// Under the test key only (the real Run key is never opened).
+    #[test]
+    fn forget_removes_only_an_entry_in_the_folder() {
+        let key = format!(r"{TEST_KEY}\forget-{}", std::process::id());
+        let entry = RunEntry {
+            key: key.clone(),
+            value: "ClaudeUsageTest".into(),
+        };
+        let folder = Path::new(r"C:\Apps\ClaudeUsage");
+        assert!(!entry.forget_if_in(folder).unwrap());
+        entry.set(true, Path::new(r"D:\Elsewhere\claude-usage.exe")).unwrap();
+        assert!(!entry.forget_if_in(folder).unwrap());
+        assert!(entry.current().is_some());
+        entry.set(true, &folder.join("claude-usage.exe")).unwrap();
+        assert!(entry.forget_if_in(folder).unwrap());
+        assert_eq!(entry.current(), None);
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        hkcu.delete_subkey(&key).unwrap();
+        let _ = hkcu.delete_subkey(TEST_KEY);
     }
 
     #[test]
