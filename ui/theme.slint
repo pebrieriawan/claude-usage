@@ -205,6 +205,13 @@ export global Theme {
     public pure function heat(level: int) -> color {
         pick(heat-light[clamp(level, 0, 4)], heat-dark[clamp(level, 0, 4)])
     }
+
+    // The date written in a day of that level (Last 30 days), readable on it.
+    out property <[color]> heat-text-light: [#6B6B70, #6B6B70, #5A3A2E, #FFFFFF, #FFFFFF];
+    out property <[color]> heat-text-dark: [#A1A1AA, #D4D4D8, #F4F4F5, #FFFFFF, #1B1B1D];
+    public pure function heat-text(level: int) -> color {
+        pick(heat-text-light[clamp(level, 0, 4)], heat-text-dark[clamp(level, 0, 4)])
+    }
 }
 
 // "Widget size": each size has its
@@ -216,7 +223,7 @@ export global Metrics {
     out property <bool> compact: !setup && choice == 0;
     out property <bool> spacious: !setup && choice == 2;
 
-    out property <length> width: compact ? 300px : spacious ? 540px : 360px;
+    out property <length> width: compact ? 300px : spacious ? 500px : 350px;
     // Left, right and bottom edge of the panel.
     out property <length> pad: compact ? 14px : 20px;
     // Between the cards: down and across.
@@ -227,10 +234,17 @@ export global Metrics {
     out property <length> menu-top: compact ? 48px : 56px;
     out property <length> menu-right: compact ? 10px : 16px;
 
-    // Activity heatmap.
-    out property <length> cell: compact ? 12px : spacious ? 25px : 13px;
-    out property <length> pitch: compact ? 14px : spacious ? 29px : 17px;
+    // Activity heatmap (All time). Same numbers in src/view.rs, `heat_cell`.
+    out property <length> cell: compact ? 12px : spacious ? 23px : 12px;
+    out property <length> pitch: compact ? 14px : spacious ? 27px : 16px;
     out property <length> cell-radius: spacious ? 5px : 3px;
+    // Last 30 days: a day's height, the gap and its date's size.
+    out property <length> day-height: compact ? 22px : spacious ? 30px : 26px;
+    out property <length> day-gap: compact ? 4px : spacious ? 6px : 5px;
+    out property <length> day-font: spacious ? 11px : 10px;
+    // Last 7 days: a tile and its corners (about a 4.5th of it).
+    out property <length> tile: compact ? 28px : spacious ? 52px : 34px;
+    out property <length> tile-radius: compact ? 6px : spacious ? 12px : 8px;
 }
 
 // Chart and number animations: `replay()` restarts them. `e`

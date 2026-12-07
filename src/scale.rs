@@ -55,6 +55,11 @@ fn screen_point(win: &slint::Window) -> (i32, i32) {
     }
 }
 
+thread_local! {
+    /// The main window's size last asked for.
+    static ASKED: std::cell::Cell<Option<PhysicalSize>> = const { std::cell::Cell::new(None) };
+}
+
 /// Draws the panel at the right scale for the screen it is on, and gives the
 /// window the size of its content.
 pub fn apply(ui: &AppWindow) {
@@ -70,7 +75,12 @@ pub fn set(ui: &AppWindow, scale: f32) {
     }
     let (w, h) = place::main_size(ui, scale);
     let want = PhysicalSize::new(w as u32, h as u32);
-    if win.size() != want {
+    // `size()` changes only once Windows' resize comes back through the
+    // event loop: after two changes in one turn of it (higher, then back),
+    // it still shows the size from before both, and the first request would
+    // stay. So the size last asked for counts too.
+    let asked = ASKED.with(|a| a.replace(Some(want)));
+    if win.size() != want || asked.is_some_and(|a| a != want) {
         win.set_size(want);
     }
     // Slint makes a window without a fixed size one that the user can resize.
@@ -137,8 +147,9 @@ mod tests {
         assert!((fit(Standard, 720.0) - 712.0 / 760.0).abs() < 1e-4);
         assert_eq!(fit(Spacious, 720.0), 1.0);
         // With a taskbar of 48 px.
+        assert!((fit(Compact, 672.0) - 664.0 / 700.0).abs() < 1e-4);
         assert!((fit(Standard, 672.0) - 664.0 / 760.0).abs() < 1e-4);
-        assert!((fit(Spacious, 672.0) - 664.0 / 680.0).abs() < 1e-4);
+        assert!((fit(Spacious, 672.0) - 664.0 / 690.0).abs() < 1e-4);
         // Never below 75 %.
         assert_eq!(fit(Standard, 500.0), 0.75);
         // The Connect screen keeps its size on all of these.

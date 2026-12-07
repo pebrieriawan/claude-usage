@@ -143,7 +143,7 @@ fn offscreen() {
         if s.height > 0 {
             (s.width, s.height)
         } else {
-            phys(360.0, 755.0)
+            phys(350.0, 755.0)
         }
     };
     let pill_size = phys(216.0, 78.0);

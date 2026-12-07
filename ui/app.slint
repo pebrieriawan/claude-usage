@@ -9,12 +9,12 @@ import { Header } from "header.slint";
 import { LimitData, BarStack, BarRow, AlertLine, NoticeIcon } from "limits.slint";
 import { TankRow, TankColumn, Wave, Waves } from "tank.slint";
 import { ModelRowData, ChartData, ModelsCard } from "models.slint";
-import { StatsData, MonthData, HeatCellData, StatsTab } from "stats.slint";
+import { StatsData, MonthData, HeatCellData, ActivityData, StatsTab } from "stats.slint";
 import { MenuAction, MenuPage, Menu } from "menu.slint";
 import { PillWindow } from "pill.slint";
 import { ConnectScreen } from "connect.slint";
 
-export { Theme, Motion, Clock, Metrics, Hover, Wave, Waves, HeatCellData, MenuAction, MenuPage, NoticeIcon, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
+export { Theme, Motion, Clock, Metrics, Hover, Wave, Waves, HeatCellData, ActivityData, MenuAction, MenuPage, NoticeIcon, LimitData, ModelRowData, ChartData, StatsData, MonthData, PillWindow }
 export { ChartLineData, ChartDayData, ChartPointData, TickData } from "models.slint";
 
 export enum Tab { usage, stats }
@@ -200,15 +200,25 @@ export component AppWindow inherits Window {
     in property <[ModelRowData]> models;
     in property <ChartData> chart;
     in property <int> focused-model: -1;
+    // The Models card's range.
     in property <string> range-label: "All time";
     // Usage history is still being read.
     in property <bool> loading: true;
+    // Width the banner's text needs on one line and the room it has there
+    // (ui/limits.slint, AlertLine): the self-test checks every line fits.
+    out property <length> alert-need: alert-probe.preferred-width;
+    out property <length> alert-room: Metrics.width - 2 * Metrics.pad - 12px - 14px - 8px - 12px;
 
-    // Stats tab.
+    // Stats tab: its own range.
+    in property <string> stats-range-label: "All time";
     in property <StatsData> stats;
-    // 15 weeks × 7 days.
+    // All time: 15 weeks × 7 days; Last 30 days: the 30 days; Last 7 days:
+    // the 7 days.
     in property <[HeatCellData]> heat-cells;
     in property <[MonthData]> heat-months;
+    in property <ActivityData> activity;
+    // Width of the dates between ‹ and › (the self-test finds ‹ with it).
+    out property <length> activity-span-width: span-probe.preferred-width;
 
     // ⋮ menu.
     in-out property <bool> menu-open;
@@ -239,6 +249,10 @@ export component AppWindow inherits Window {
     callback tab-changed();
     callback menu-action(MenuAction);
     callback cycle-range();
+    callback cycle-stats-range();
+    // ‹ and › of the All time calendar.
+    callback older-page();
+    callback newer-page();
     callback toggle-focus(int);
 
     // Collapsed to the pill (`fold`): the panel shrinks to 0.3 of its size into its
@@ -327,7 +341,7 @@ export component AppWindow inherits Window {
     min-height: 1px;
     max-width: 10000px;
     max-height: 10000px;
-    preferred-width: 360px;
+    preferred-width: 350px;
     preferred-height: 755px;
 
     panel := Rectangle {
@@ -415,8 +429,11 @@ export component AppWindow inherits Window {
                 stats: root.stats;
                 heat-cells: root.heat-cells;
                 heat-months: root.heat-months;
-                range-label: root.range-label;
-                cycle-range => { root.cycle-range(); }
+                activity: root.activity;
+                range-label: root.stats-range-label;
+                cycle-range => { root.cycle-stats-range(); }
+                older-page => { root.older-page(); }
+                newer-page => { root.newer-page(); }
             }
 
             if !root.setup: Rectangle { height: Metrics.compact ? 12px : 16px; }
@@ -426,6 +443,20 @@ export component AppWindow inherits Window {
                 last-updated: root.last-updated;
             }
         }
+    }
+
+    alert-probe := Text {
+        visible: false;
+        text: root.alert-text;
+        font-size: 12px;
+        font-weight: 500;
+    }
+
+    span-probe := Text {
+        visible: false;
+        text: root.activity.span;
+        font-size: 10px;
+        font-weight: 500;
     }
 
     if root.folding && Clock.unfade > 0: Image {

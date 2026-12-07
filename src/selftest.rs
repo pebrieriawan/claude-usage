@@ -52,6 +52,9 @@
 //! - `save` (steps 73-78): the choices are written once nothing animates,
 //!   at most 5 s late, and at once at Close to tray and when Windows ends
 //!   the session.
+//! - `ranges` (steps 79-82): the Models and Stats ranges apart,
+//!   the Activity card in every size and range, the pages of All time, and
+//!   the details under the pointer in each view.
 //!
 //! The Run entry is written only under `HKCU\Software\ClaudeUsageSelftest`
 //! (`CLAUDE_USAGE_RUN_KEY`), which every run deletes at its start and end.
@@ -66,6 +69,7 @@
 mod banners;
 mod latency;
 mod look;
+mod ranges;
 mod save;
 mod tank;
 
@@ -101,6 +105,8 @@ pub enum Mode {
     Tank,
     /// When the choices are written.
     Save,
+    /// The Models and Stats ranges, the Activity card's views.
+    Ranges,
 }
 
 impl Mode {
@@ -111,14 +117,14 @@ impl Mode {
 }
 
 // Places in the main window (logical pixels, ui/app.slint layout).
-// Standard is 360 px wide: what is on the right is 20 px left of where it
-// was at 380.
-const MOON: (f32, f32) = (290.0, 36.0);
-const MORE: (f32, f32) = (324.0, 36.0);
-const USAGE_TAB: (f32, f32) = (101.0, 84.0);
-const STATS_TAB: (f32, f32) = (259.0, 84.0);
-const RANGE: (f32, f32) = (293.0, 296.0);
-const MODEL_ROW: (f32, f32) = (175.0, 463.0);
+// Standard is 350 px wide: what is on the right is 10 px left
+// of where it was at 360.
+const MOON: (f32, f32) = (280.0, 36.0);
+const MORE: (f32, f32) = (314.0, 36.0);
+const USAGE_TAB: (f32, f32) = (98.0, 84.0);
+const STATS_TAB: (f32, f32) = (252.0, 84.0);
+const RANGE: (f32, f32) = (283.0, 296.0);
+const MODEL_ROW: (f32, f32) = (170.0, 463.0);
 /// Inside the session card, no control of its own.
 const EMPTY: (f32, f32) = (32.0, 200.0);
 const OUTSIDE_MENU: (f32, f32) = (40.0, 600.0);
@@ -183,6 +189,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         Some("look") => Mode::Look,
         Some("tank") => Mode::Tank,
         Some("save") => Mode::Save,
+        Some("ranges") => Mode::Ranges,
         _ => return None,
     };
     // The Run entry goes to the test key only, empty at the start.
@@ -401,6 +408,7 @@ fn finish() {
         Mode::Look => "look",
         Mode::Tank => "tank",
         Mode::Save => "save",
+        Mode::Ranges => "ranges",
     };
     // Never leave a test Run entry behind.
     let _ = startup::delete_test_key(startup::TEST_KEY);
@@ -528,6 +536,7 @@ pub fn start() {
         Mode::Look => look::run(),
         Mode::Tank => tank::run(),
         Mode::Save => save::run(),
+        Mode::Ranges => ranges::run(),
     }
 }
 
@@ -1533,26 +1542,26 @@ fn row_y() -> f32 {
     height() - 20.0 - 18.0
 }
 fn connect_button() -> (f32, f32) {
-    (360.0 - 20.0 - 44.0, row_y())
+    (350.0 - 20.0 - 44.0, row_y())
 }
 fn skip_button() -> (f32, f32) {
-    (360.0 - 20.0 - 89.0 - 8.0 - 30.0, row_y())
+    (350.0 - 20.0 - 89.0 - 8.0 - 30.0, row_y())
 }
 /// Connect in the "Limits not connected" line, above the footer.
 fn banner_connect() -> (f32, f32) {
-    (297.0, height() - 83.0)
+    (287.0, height() - 83.0)
 }
 fn startup_box() -> (f32, f32) {
     (20.0 + 8.0, row_y())
 }
 // ⋮ menu items (tests/look/menu-open.png, and models-hidden-menu.png).
-const MENU_MODELS: (f32, f32) = (236.0, 167.0);
-const MENU_SETTINGS: (f32, f32) = (236.0, 339.0);
-const MENU_TRAY: (f32, f32) = (236.0, 371.0);
+const MENU_MODELS: (f32, f32) = (226.0, 167.0);
+const MENU_SETTINGS: (f32, f32) = (226.0, 339.0);
+const MENU_TRAY: (f32, f32) = (226.0, 371.0);
 /// On the Settings page (menu-settings.png).
-const MENU_STARTUP: (f32, f32) = (236.0, 144.0);
-const MENU_CONNECT: (f32, f32) = (236.0, 266.0);
-const COMPACT_MODELS: (f32, f32) = (236.0, 131.0);
+const MENU_STARTUP: (f32, f32) = (226.0, 144.0);
+const MENU_CONNECT: (f32, f32) = (226.0, 266.0);
+const COMPACT_MODELS: (f32, f32) = (226.0, 131.0);
 
 fn open_menu() {
     click(ui().window(), MORE);
@@ -2329,11 +2338,11 @@ fn polish() {
 /// cards they are in (left, top, right, bottom); logical pixels.
 const CHART: (f32, f32) = (35.0, 317.0);
 const HEAT: (f32, f32) = (63.0, 183.0);
-const MODELS_CARD: (f32, f32, f32, f32) = (20.0, 272.0, 340.0, 588.0);
-const ACTIVITY_CARD: (f32, f32, f32, f32) = (20.0, 116.0, 340.0, 337.0);
-/// Heatmap in Standard: cell 13, a cell and its gap 17.
-const HEAT_CELL: f32 = 13.0;
-const HEAT_PITCH: f32 = 17.0;
+const MODELS_CARD: (f32, f32, f32, f32) = (20.0, 272.0, 330.0, 588.0);
+const ACTIVITY_CARD: (f32, f32, f32, f32) = (20.0, 116.0, 330.0, 330.0);
+/// Heatmap in Standard: cell 12, a cell and its gap 16.
+const HEAT_CELL: f32 = 12.0;
+const HEAT_PITCH: f32 = 16.0;
 
 /// The details card drawn inside `area`, found by its background colour:
 /// left, top, right, bottom in logical pixels. `None`: no card.
@@ -2430,10 +2439,11 @@ fn check_day(what: &str, week: usize, row: usize) {
         return;
     };
     let idle = d.tokens.is_empty();
+    // 124 / 136 px wide (the date has no year).
     let (w, h) = match (idle, d.sessions.is_empty()) {
-        (true, _) => (104.0, 50.0),
-        (_, true) => (128.0, 51.0),
-        _ => (128.0, 69.0),
+        (true, _) => (124.0, 50.0),
+        (_, true) => (136.0, 51.0),
+        _ => (136.0, 69.0),
     };
     let right = 15.0 * HEAT_PITCH - (HEAT_PITCH - HEAT_CELL) + 8.0;
     let left = (week as f32 * HEAT_PITCH + HEAT_CELL / 2.0 - w / 2.0).clamp(-26.0, right - w) + HEAT.0;
@@ -2503,9 +2513,9 @@ fn hover_details() {
         ("left edge", 0.0f32, 50.0f32),
         ("peak", 10.0 / 63.0, 50.0),
         ("middle, top edge", 0.40, 0.5),
-        // Day 25: x 137.2 + 12 + 140 <= 290; day 26 is past it.
-        ("last day that fits on the right", 25.0 / 63.0, 50.0),
-        ("first day on the left", 26.0 / 63.0, 50.0),
+        // Day 23: x 125.3 + 12 + 140 <= 280; day 24 is past it.
+        ("last day that fits on the right", 23.0 / 63.0, 50.0),
+        ("first day on the left", 24.0 / 63.0, 50.0),
         ("three quarters, bottom edge", 0.75, 95.5),
         ("right edge", 0.999, 50.0),
     ] {

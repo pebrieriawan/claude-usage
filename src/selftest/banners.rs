@@ -17,6 +17,10 @@ fn compact() -> bool {
 /// The banner's picture at 100 %: 36 px high, above the footer. The window
 /// had a banner when this step began, so it is high enough.
 fn keep() {
+    // One line, never cut short (±264 px of room in Standard).
+    let (need, room) = (ui().get_alert_need(), ui().get_alert_room());
+    note(format!("\"{}\": {need:.0} of {room:.0} px", alert().1));
+    check(need <= room, format!("\"{}\" does not fit one line: {need:.0} px, room {room:.0}", alert().1));
     let Some(p) = rgb(ui().window()) else { return };
     let (pad, footer) = if compact() { (14, 53) } else { (20, 65) };
     let bottom = ui().get_content_height().round() as u32 - footer;
@@ -106,7 +110,7 @@ pub fn run() {
                 "Coffee kicked in, session ends in ~25m",
                 "Prompts are flying, ~25m left at this pace",
                 "Speedrun mode, session ends in ~25m",
-                "Slow down, cowboy, session ends in ~25m",
+                "Easy, cowboy, session ends in ~25m",
             ],
             "At this pace the session runs out in ~25m",
         ),
@@ -115,7 +119,7 @@ pub fn run() {
                 "Coffee kicked in, ~25m left",
                 "Prompts are flying, ~25m left",
                 "Speedrun mode, ~25m left",
-                "Slow down, cowboy, ~25m left",
+                "Easy, cowboy, ~25m left",
             ],
             "Session runs out in ~25m",
         ),
@@ -150,7 +154,7 @@ pub fn run() {
         (
             &[
                 "The limit is in sight, 18% of the week left",
-                "Time to prompt wisely, 18% of the week left",
+                "Prompt wisely, 18% of the week left",
                 "Pick your battles, 18% of the week left",
             ],
             "Weekly usage is getting high, 18% left",

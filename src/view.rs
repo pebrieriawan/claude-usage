@@ -7,7 +7,7 @@ use crate::collector::limits::{Limits, Window};
 use crate::colors::{Palette, ThemeColor};
 use crate::format;
 use crate::settings::WidgetSize;
-use crate::store::{DayPoint, DayTotal, ModelRow, Snapshot, Tokens, HEATMAP_DAYS, HEATMAP_WEEKS};
+use crate::store::{DayPoint, DayTotal, ModelRow, Range, Snapshot, Tokens, HEATMAP_DAYS, HEATMAP_WEEKS};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 
 /// Colour level of a tank or bar.
@@ -256,11 +256,11 @@ pub const PLOT_MARGIN: f32 = 6.0;
 pub fn chart_size(size: WidgetSize, bar_view: bool, models: usize) -> (f32, f32) {
     match (size, bar_view) {
         // As wide as the panel.
-        (WidgetSize::Spacious, true) => (470.0, 120.0),
+        (WidgetSize::Spacious, true) => (430.0, 120.0),
         // Fills the card beside the limits.
-        (WidgetSize::Spacious, false) => (310.0, (318.0 - 46.0 * models as f32).max(96.0)),
+        (WidgetSize::Spacious, false) => (270.0, (318.0 - 46.0 * models as f32).max(96.0)),
         // Standard; Compact has none.
-        _ => (290.0, 96.0),
+        _ => (280.0, 96.0),
     }
 }
 
@@ -429,36 +429,160 @@ pub struct MonthLabel {
     pub week: usize,
 }
 
-/// The Activity heatmap: one cell per day, column = week, row =
-/// weekday (Sunday first).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeatmapView {
-    /// Index `week * 7 + weekday`. Level 0–4, `None` for days after today
-    /// (not drawn).
-    pub cells: Vec<Option<u8>>,
-    pub months: Vec<MonthLabel>,
+/// Activity heatmap of one size (`Metrics` in ui/theme.slint): a day's box
+/// and the distance from one column to the next, logical pixels.
+pub fn heat_cell(size: WidgetSize) -> (f32, f32) {
+    match size {
+        WidgetSize::Compact => (12.0, 14.0),
+        WidgetSize::Standard => (12.0, 16.0),
+        WidgetSize::Spacious => (23.0, 27.0),
+    }
 }
 
-/// `levels` and `start` as in `Snapshot::heatmap` / `heatmap_start`.
-pub fn heatmap(levels: &[u8; HEATMAP_DAYS], start: NaiveDate, today: NaiveDate) -> HeatmapView {
-    let cells = levels
-        .iter()
-        .enumerate()
-        .map(|(i, &l)| (start + Duration::days(i as i64) <= today).then_some(l))
-        .collect();
-    // A month is named over the week of its 1st, if that day has come.
-    let months = (0..HEATMAP_WEEKS)
+/// Width of a month label (11 px), about.
+fn label_width(label: &str) -> f32 {
+    label.chars().count() as f32 * 6.2
+}
+
+/// Month labels of 15 weeks from `start` (a Sunday), for columns `pitch`
+/// apart: over the column that holds the 1st
+/// of the month (if that day has come); over the first column too if its
+/// month goes on for at least 3 columns or began in that week. Never past
+/// the last column: the last one is pulled in (ui/stats.slint does that
+/// with its real width). Labels less than 14 px apart: the one in between
+/// goes, the first and the last stay.
+pub fn month_labels(start: NaiveDate, today: NaiveDate, pitch: f32, cell: f32) -> Vec<MonthLabel> {
+    let day = |i: i64| start + Duration::days(i);
+    let mut months: Vec<MonthLabel> = (0..HEATMAP_WEEKS)
         .filter_map(|week| {
-            (0..7)
-                .map(|d| start + Duration::days((week * 7 + d) as i64))
-                .find(|date| date.day() == 1 && *date <= today)
-                .map(|date| MonthLabel {
-                    label: date.format("%b").to_string(),
-                    week,
-                })
+            let saturday = day(week as i64 * 7 + 6);
+            let shown = if week == 0 {
+                day(20).month() == saturday.month() || saturday.day() <= 7
+            } else {
+                day(week as i64 * 7 - 1).month() != saturday.month()
+            };
+            let first = saturday.with_day(1)?;
+            (shown && (week == 0 || first <= today)).then(|| MonthLabel {
+                label: saturday.format("%b").to_string(),
+                week,
+            })
         })
         .collect();
-    HeatmapView { cells, months }
+    let grid = HEATMAP_WEEKS as f32 * pitch - (pitch - cell);
+    let x = |m: &MonthLabel| (m.week as f32 * pitch).min(grid - label_width(&m.label));
+    let mut i = 0;
+    while i + 1 < months.len() {
+        if x(&months[i + 1]) - x(&months[i]) >= label_width(&months[i].label) + 14.0 {
+            i += 1;
+        } else if i + 2 < months.len() {
+            months.remove(i + 1);
+        } else if i > 0 {
+            months.remove(i);
+            i -= 1;
+        } else {
+            i += 1;
+        }
+    }
+    months
+}
+
+/// `Aug 23 – Dec 2`.
+pub fn date_span(first: NaiveDate, last: NaiveDate) -> String {
+    format!("{} – {}", format::short_date(first), format::short_date(last))
+}
+
+/// `2026`, or `2025–2026` across New Year.
+pub fn years(first: NaiveDate, last: NaiveDate) -> String {
+    if first.year() == last.year() {
+        first.year().to_string()
+    } else {
+        format!("{}–{}", first.year(), last.year())
+    }
+}
+
+/// How the Activity card shows the Stats range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivityKind {
+    /// All time: 15 weeks, a page at a time.
+    Weeks,
+    /// Last 30 days: a month-style calendar.
+    Month,
+    /// Last 7 days: seven tiles.
+    Week,
+}
+
+/// One day of the Activity card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityDay {
+    pub date: NaiveDate,
+    /// 0–4; `None` for days after today (not drawn).
+    pub level: Option<u8>,
+    pub tip: DayTip,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityView {
+    pub kind: ActivityKind,
+    /// Weeks: 105, index `week * 7 + weekday`. Month: the 30 days. Week:
+    /// the 7 days. Oldest first.
+    pub days: Vec<ActivityDay>,
+    /// Month: empty cells before the first day, its weekday (Sunday 0).
+    pub lead: usize,
+    /// Weeks: the month names.
+    pub months: Vec<MonthLabel>,
+    /// Next to the title: `2026`, `2025–2026`.
+    pub year: String,
+    /// Bottom right: `Aug 23 – Dec 2`.
+    pub span: String,
+    /// Weeks: ‹ and › lead somewhere.
+    pub older: bool,
+    pub newer: bool,
+}
+
+/// The Activity card for the snapshot's Stats range. `size`: the month
+/// labels' spacing.
+pub fn activity(s: &Snapshot, today: NaiveDate, size: WidgetSize) -> ActivityView {
+    let day = |i: usize| {
+        let date = s.heatmap_start + Duration::days(i as i64);
+        let total = s.heatmap_days.get(i).copied().unwrap_or_default();
+        ActivityDay {
+            date,
+            level: (date <= today).then_some(s.heatmap[i]),
+            tip: day_tip(date, total),
+        }
+    };
+    let (kind, days) = match s.stats_range {
+        Range::AllTime => (ActivityKind::Weeks, 30usize),
+        Range::Last30Days => (ActivityKind::Month, 30),
+        Range::Last7Days => (ActivityKind::Week, 7),
+    };
+    if kind == ActivityKind::Weeks {
+        let (cell, pitch) = heat_cell(size);
+        let last = (s.heatmap_start + Duration::days(HEATMAP_DAYS as i64 - 1)).min(today);
+        return ActivityView {
+            kind,
+            days: (0..HEATMAP_DAYS).map(day).collect(),
+            lead: 0,
+            months: month_labels(s.heatmap_start, today, pitch, cell),
+            year: years(s.heatmap_start, last),
+            span: date_span(s.heatmap_start, last),
+            older: s.heatmap_page < s.heatmap_last_page,
+            newer: s.heatmap_page > 0,
+        };
+    }
+    // The newest page holds them, with its levels.
+    let first = today - Duration::days(days as i64 - 1);
+    let from = (first - s.heatmap_start).num_days().max(0) as usize;
+    ActivityView {
+        kind,
+        days: (from..from + days).filter(|&i| i < HEATMAP_DAYS).map(day).collect(),
+        lead: first.weekday().num_days_from_sunday() as usize,
+        months: Vec::new(),
+        year: years(first, today),
+        span: date_span(first, today),
+        older: false,
+        newer: false,
+    }
 }
 
 /// Card over a heatmap day while the pointer is on it.
@@ -860,32 +984,110 @@ mod tests {
         assert_eq!(elapsed(None, week, now), None);
     }
 
+    fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    fn labels(m: &[MonthLabel]) -> Vec<(&str, usize)> {
+        m.iter().map(|m| (m.label.as_str(), m.week)).collect()
+    }
+
+    /// A snapshot as the store makes it: 15 weeks from `start`, all at level
+    /// 1 but the first day.
+    fn snapshot(start: NaiveDate, range: Range, page: usize, last_page: usize) -> Snapshot {
+        let mut heatmap = [1u8; HEATMAP_DAYS];
+        heatmap[0] = 0;
+        Snapshot {
+            limits: None,
+            range,
+            stats_range: range,
+            models: Vec::new(),
+            model_count: 0,
+            daily: Vec::new(),
+            heatmap,
+            heatmap_days: vec![DayTotal { tokens: 5_000_000, sessions: 2 }; HEATMAP_DAYS],
+            heatmap_start: start,
+            heatmap_page: page,
+            heatmap_last_page: last_page,
+            stats: Default::default(),
+            last_event: None,
+        }
+    }
+
     #[test]
     fn heatmap_months_and_future_days() {
         // As in the design: opened Wed Dec 2, 2026; first column Sun Aug 23.
-        let start = NaiveDate::from_ymd_opt(2026, 8, 23).unwrap();
-        let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
-        let mut levels = [1u8; HEATMAP_DAYS];
-        levels[0] = 0;
-        let h = heatmap(&levels, start, today);
-        let months: Vec<(&str, usize)> = h
-            .months
-            .iter()
-            .map(|m| (m.label.as_str(), m.week))
-            .collect();
-        assert_eq!(months, [("Sep", 1), ("Oct", 5), ("Nov", 10), ("Dec", 14)]);
-        assert_eq!(h.cells[0], Some(0));
+        let (start, today) = (date(2026, 8, 23), date(2026, 12, 2));
+        let a = activity(&snapshot(start, Range::AllTime, 0, 4), today, WidgetSize::Standard);
+        assert_eq!(a.kind, ActivityKind::Weeks);
+        assert_eq!(labels(&a.months), [("Sep", 1), ("Oct", 5), ("Nov", 10), ("Dec", 14)]);
+        assert_eq!((a.year.as_str(), a.span.as_str()), ("2026", "Aug 23 – Dec 2"));
+        assert_eq!((a.older, a.newer), (true, false));
+        assert_eq!(a.days[0].level, Some(0));
         // Last column: Sun Nov 29 – Wed Dec 2 drawn, Thu – Sat not.
-        assert_eq!(h.cells[14 * 7 + 3], Some(1));
-        assert_eq!(h.cells[14 * 7 + 4], None);
-        assert_eq!(h.cells.iter().filter(|c| c.is_none()).count(), 3);
+        assert_eq!(a.days[14 * 7 + 3].level, Some(1));
+        assert_eq!(a.days[14 * 7 + 4].level, None);
+        assert_eq!(a.days.iter().filter(|d| d.level.is_none()).count(), 3);
+        assert_eq!(a.days[14 * 7 + 3].tip.date, "Wed, Dec 2");
 
         // Dec 1 not reached yet: no "Dec".
-        let h = heatmap(
-            &levels,
-            start - Duration::days(7),
-            today - Duration::days(7),
-        );
-        assert_eq!(h.months.last().map(|m| m.label.as_str()), Some("Nov"));
+        let m = month_labels(start - Duration::days(7), today - Duration::days(7), 16.0, 12.0);
+        assert_eq!(m.last().map(|m| m.label.as_str()), Some("Nov"));
+    }
+
+    #[test]
+    fn older_pages() {
+        // stats-page-2.png: Jan 25 – May 9, 2026, both buttons on.
+        let a = activity(&snapshot(date(2026, 1, 25), Range::AllTime, 2, 4), date(2026, 12, 2), WidgetSize::Standard);
+        assert_eq!(labels(&a.months), [("Feb", 1), ("Mar", 5), ("Apr", 9), ("May", 13)]);
+        assert_eq!((a.year.as_str(), a.span.as_str()), ("2026", "Jan 25 – May 9"));
+        assert_eq!((a.older, a.newer), (true, true));
+        assert!(a.days.iter().all(|d| d.level.is_some()));
+        // stats-page-cross-year.png: Oct 12, 2025 – Jan 24, 2026. October
+        // has only one more column: no label for it.
+        let a = activity(&snapshot(date(2025, 10, 12), Range::AllTime, 3, 4), date(2026, 12, 2), WidgetSize::Standard);
+        assert_eq!(labels(&a.months), [("Nov", 2), ("Dec", 7), ("Jan", 11)]);
+        assert_eq!((a.year.as_str(), a.span.as_str()), ("2025–2026", "Oct 12 – Jan 24"));
+        // stats-page-oldest.png: starts on the week of Mon Sep 8, 2025;
+        // September goes on for 3 columns, so it is named over the first.
+        let a = activity(&snapshot(date(2025, 9, 7), Range::AllTime, 4, 4), date(2026, 12, 2), WidgetSize::Compact);
+        assert_eq!(labels(&a.months), [("Sep", 0), ("Oct", 3), ("Nov", 7), ("Dec", 12)]);
+        assert_eq!((a.span.as_str(), a.older, a.newer), ("Sep 7 – Dec 20", false, true));
+        // A month that begins in the first week is named there too.
+        let m = month_labels(date(2026, 2, 1), date(2026, 12, 2), 16.0, 12.0);
+        assert_eq!(m.first().map(|m| (m.label.as_str(), m.week)), Some(("Feb", 0)));
+    }
+
+    #[test]
+    fn month_labels_never_touch() {
+        // Columns 6 px apart: every label would touch the next. The first
+        // and the last stay, the ones in between go.
+        let m = month_labels(date(2026, 8, 23), date(2026, 12, 2), 6.0, 4.0);
+        assert_eq!(labels(&m), [("Sep", 1), ("Dec", 14)]);
+        // Two left, too close: the first stays, the last too (pulled in).
+        let m = month_labels(date(2026, 8, 30), date(2026, 12, 2), 3.0, 2.0);
+        assert_eq!(m.len(), 2);
+    }
+
+    #[test]
+    fn month_and_week_views() {
+        let start = date(2026, 8, 23);
+        let today = date(2026, 12, 2);
+        // stats-range-30.png: Nov 3 (a Tuesday) – Dec 2.
+        let a = activity(&snapshot(start, Range::Last30Days, 0, 4), today, WidgetSize::Standard);
+        assert_eq!(a.kind, ActivityKind::Month);
+        assert_eq!((a.days.len(), a.lead), (30, 2));
+        assert_eq!((a.days[0].date, a.days[29].date), (date(2026, 11, 3), today));
+        assert_eq!((a.year.as_str(), a.span.as_str()), ("2026", "Nov 3 – Dec 2"));
+        assert!(a.months.is_empty() && !a.older && !a.newer);
+        // stats-range-7.png: Thu Nov 26 – Wed Dec 2.
+        let a = activity(&snapshot(start, Range::Last7Days, 0, 4), today, WidgetSize::Standard);
+        assert_eq!(a.kind, ActivityKind::Week);
+        assert_eq!(a.days.len(), 7);
+        assert_eq!(a.days[0].tip.date, "Thu, Nov 26");
+        assert_eq!(a.span, "Nov 26 – Dec 2");
+        // Across New Year.
+        let a = activity(&snapshot(date(2026, 9, 27), Range::Last30Days, 0, 0), date(2027, 1, 5), WidgetSize::Compact);
+        assert_eq!((a.year.as_str(), a.span.as_str()), ("2026–2027", "Dec 7 – Jan 5"));
     }
 }

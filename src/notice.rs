@@ -179,7 +179,7 @@ pub fn choose(f: &Facts, playful: bool, short: bool) -> Option<Notice> {
                     format!("Coffee kicked in, ~{m}m left"),
                     format!("Prompts are flying, ~{m}m left"),
                     format!("Speedrun mode, ~{m}m left"),
-                    format!("Slow down, cowboy, ~{m}m left"),
+                    format!("Easy, cowboy, ~{m}m left"),
                 ],
                 format!("Session runs out in ~{m}m"),
             )
@@ -189,7 +189,7 @@ pub fn choose(f: &Facts, playful: bool, short: bool) -> Option<Notice> {
                     format!("Coffee kicked in, session ends in ~{m}m"),
                     format!("Prompts are flying, ~{m}m left at this pace"),
                     format!("Speedrun mode, session ends in ~{m}m"),
-                    format!("Slow down, cowboy, session ends in ~{m}m"),
+                    format!("Easy, cowboy, session ends in ~{m}m"),
                 ],
                 format!("At this pace the session runs out in ~{m}m"),
             )
@@ -257,7 +257,7 @@ pub fn choose(f: &Facts, playful: bool, short: bool) -> Option<Notice> {
             (
                 vec![
                     format!("The limit is in sight, {rest}% of the {of} left"),
-                    format!("Time to prompt wisely, {rest}% of the {of} left"),
+                    format!("Prompt wisely, {rest}% of the {of} left"),
                     format!("Pick your battles, {rest}% of the {of} left"),
                 ],
                 format!("{name} usage is getting high, {rest}% left"),
@@ -505,7 +505,7 @@ mod tests {
         assert_eq!(kind_, Kind::FastSession);
         assert_eq!(fun[0], "Coffee kicked in, session ends in ~25m");
         assert_eq!((fun.len(), text.as_str()), (4, "At this pace the session runs out in ~25m"));
-        assert_eq!(lines(&f, true).unwrap().1[3], "Slow down, cowboy, ~25m left");
+        assert_eq!(lines(&f, true).unwrap().1[3], "Easy, cowboy, ~25m left");
         // Over an hour, after the reset, or hardly used: not shown.
         f.runs_out = Some(Duration::minutes(61));
         assert_eq!(kind(&f), None);
@@ -556,7 +556,7 @@ mod tests {
             fun,
             [
                 "The limit is in sight, 18% of the week left",
-                "Time to prompt wisely, 18% of the week left",
+                "Prompt wisely, 18% of the week left",
                 "Pick your battles, 18% of the week left"
             ]
         );

@@ -8,8 +8,8 @@
 //! end of the green "… has reset" line, or midnight.
 
 use crate::{
-    AppWindow, ChartData, ChartDayData, ChartLineData, ChartPointData, HeatCellData, LimitData,
-    ModelRowData, MonthData, NoticeIcon, StatsData, Tab, TickData,
+    ActivityData, AppWindow, ChartData, ChartDayData, ChartLineData, ChartPointData, HeatCellData,
+    LimitData, ModelRowData, MonthData, NoticeIcon, StatsData, Tab, TickData,
 };
 use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
 use claude_usage::cache;
@@ -18,8 +18,8 @@ use claude_usage::collector::{jsonl::JsonlReader, stats_cache};
 use claude_usage::colors::{Palette, ThemeColor};
 use claude_usage::notice::{self, Facts, Kind, Pace, Tone};
 use claude_usage::settings::WidgetSize;
-use claude_usage::store::{Range, UsageStore};
-use claude_usage::view::{self, Level, ResetTracker, Resets};
+use claude_usage::store::{Choice, Range, UsageStore};
+use claude_usage::view::{self, ActivityKind, Level, ResetTracker, Resets};
 use claude_usage::watcher::Change;
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -109,7 +109,11 @@ pub struct App {
     store: Option<UsageStore>,
     palette: Palette,
     limits: Option<Limits>,
-    range: Range,
+    /// The Models card's range, the Stats tab's, and the page of the All time
+    /// calendar (0 = newest).
+    choice: Choice,
+    /// The oldest page of the All time calendar, as last shown.
+    last_page: usize,
     /// Focused model, as an index into the current snapshot's models.
     focus: Option<usize>,
     /// Newest line of the history, for the footer.
@@ -134,14 +138,17 @@ pub struct App {
 
 impl App {
     /// Sets up the window's callbacks. Data arrives with `set_store` or
-    /// `apply`. `save_cache`: keep `cache.json` up to date (not for demos).
+    /// `apply`. `ranges`: Models and Stats. `save_cache`: keep `cache.json`
+    /// up to date (not for demos).
     pub fn new(
         ui: &AppWindow,
         limits: Option<Limits>,
-        range: Range,
+        ranges: (Range, Range),
         save_cache: bool,
     ) -> Rc<RefCell<App>> {
-        ui.set_range_label(range.label().into());
+        let choice = Choice { models: ranges.0, stats: ranges.1, page: 0 };
+        ui.set_range_label(choice.models.label().into());
+        ui.set_stats_range_label(choice.stats.label().into());
         let now = now();
         let cache = save_cache
             .then(claude_usage::app_dir)
@@ -157,7 +164,8 @@ impl App {
             store: None,
             palette: Palette::default(),
             limits,
-            range,
+            choice,
+            last_page: 0,
             focus: None,
             last_event: None,
             day: now.date_naive(),
@@ -174,12 +182,27 @@ impl App {
         let a = app.clone();
         ui.on_cycle_range(move || {
             let mut app = a.borrow_mut();
-            app.range = app.range.next();
+            app.choice.models = app.choice.models.next();
             app.focus = None;
-            let range = app.range;
+            let range = app.choice.models;
             crate::prefs::update(|s| s.range = range);
             app.refresh(true);
         });
+        // The Stats range on its own; a new one opens on the newest page.
+        let a = app.clone();
+        ui.on_cycle_stats_range(move || {
+            let mut app = a.borrow_mut();
+            app.choice.stats = app.choice.stats.next();
+            app.choice.page = 0;
+            let range = app.choice.stats;
+            crate::prefs::update(|s| s.stats_range = range);
+            app.refresh(true);
+        });
+        // Each page plays the calendar's coming in again.
+        let a = app.clone();
+        ui.on_older_page(move || a.borrow_mut().turn_page(1));
+        let a = app.clone();
+        ui.on_newer_page(move || a.borrow_mut().turn_page(-1));
         let a = app.clone();
         ui.on_toggle_focus(move |i| {
             let mut app = a.borrow_mut();
@@ -341,6 +364,37 @@ impl App {
         }
     }
 
+    /// ‹ (`1`, older) or › (`-1`) in the All time calendar.
+    pub fn turn_page(&mut self, by: isize) {
+        let Some(page) = self.choice.page.checked_add_signed(by) else { return };
+        if self.choice.stats == Range::AllTime && page <= self.last_page && page != self.choice.page {
+            self.choice.page = page;
+            self.refresh(true);
+        }
+    }
+
+    /// Back to the newest page (the Stats tab was opened).
+    pub fn newest_page(&mut self) {
+        if self.choice.page != 0 {
+            self.choice.page = 0;
+            self.refresh(false);
+        }
+    }
+
+    /// The Stats range and page, as the self-test wants them.
+    #[cfg(feature = "selftest")]
+    pub fn set_stats(&mut self, range: Range, page: usize) {
+        self.choice.stats = range;
+        self.choice.page = page;
+        self.refresh(true);
+    }
+
+    /// The page of the All time calendar shown.
+    #[cfg(feature = "selftest")]
+    pub fn page(&self) -> usize {
+        self.choice.page
+    }
+
     /// Focuses one model of the top 3 (`None`: all).
     pub fn set_focus(&mut self, focus: Option<usize>) {
         self.focus = focus;
@@ -353,7 +407,9 @@ impl App {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(store) = &self.store else { return };
         let now = now();
-        let snapshot = store.snapshot(self.shown_limits(), self.range, now);
+        let snapshot = store.snapshot_for(self.shown_limits(), self.choice, now);
+        self.choice.page = snapshot.heatmap_page;
+        self.last_page = snapshot.heatmap_last_page;
         self.day = now.date_naive();
         self.last_event = snapshot.last_event;
         if self.focus.is_some_and(|f| f >= snapshot.models.len()) {
@@ -362,7 +418,8 @@ impl App {
 
         let rows = view::model_rows(&snapshot.models, &self.palette);
         let models = snapshot.models.len();
-        let size = view::chart_size(crate::prefs::get().size, ui.get_bar_view(), models);
+        let widget_size = crate::prefs::get().size;
+        let size = view::chart_size(widget_size, ui.get_bar_view(), models);
         let chart = view::chart(&snapshot.daily, models, self.focus, size);
         let color_of = |m: usize| {
             rows.get(m).map(|r| r.color).unwrap_or(ThemeColor {
@@ -371,7 +428,8 @@ impl App {
             })
         };
 
-        ui.set_range_label(self.range.label().into());
+        ui.set_range_label(self.choice.models.label().into());
+        ui.set_stats_range_label(self.choice.stats.label().into());
         ui.set_models(model(
             rows.iter()
                 .map(|r| ModelRowData {
@@ -439,23 +497,22 @@ impl App {
         });
         ui.set_focused_model(self.focus.map_or(-1, |f| f as i32));
 
-        let heat = view::heatmap(&snapshot.heatmap, snapshot.heatmap_start, now.date_naive());
+        let act = view::activity(&snapshot, now.date_naive(), widget_size);
         ui.set_heat_cells(model(
-            (heat.cells.iter().zip(&snapshot.heatmap_days).enumerate())
-                .map(|(i, (cell, day))| {
-                    let date = snapshot.heatmap_start + Duration::days(i as i64);
-                    let tip = view::day_tip(date, *day);
-                    HeatCellData {
-                        level: cell.map_or(-1, i32::from),
-                        date: tip.date.into(),
-                        tokens: tip.tokens.into(),
-                        sessions: tip.sessions.into(),
-                    }
+            act.days
+                .iter()
+                .map(|d| HeatCellData {
+                    level: d.level.map_or(-1, i32::from),
+                    date: d.tip.date.as_str().into(),
+                    tokens: d.tip.tokens.as_str().into(),
+                    sessions: d.tip.sessions.as_str().into(),
+                    day: d.date.format("%-d").to_string().into(),
+                    weekday: d.date.format("%a").to_string().into(),
                 })
                 .collect(),
         ));
         ui.set_heat_months(model(
-            heat.months
+            act.months
                 .iter()
                 .map(|m| MonthData {
                     label: m.label.as_str().into(),
@@ -463,6 +520,18 @@ impl App {
                 })
                 .collect(),
         ));
+        ui.set_activity(ActivityData {
+            kind: match act.kind {
+                ActivityKind::Weeks => 0,
+                ActivityKind::Month => 1,
+                ActivityKind::Week => 2,
+            },
+            lead: act.lead as i32,
+            year: act.year.into(),
+            span: act.span.into(),
+            older: act.older,
+            newer: act.newer,
+        });
         let st = view::stats(&snapshot);
         let favorite = view::favorite_color(&snapshot, &rows, &self.palette);
         let fav = favorite.unwrap_or(ThemeColor {

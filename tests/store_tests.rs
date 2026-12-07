@@ -10,7 +10,7 @@ use claude_usage::colors::Palette;
 use claude_usage::format;
 use claude_usage::settings::{self, Settings};
 use claude_usage::statusline;
-use claude_usage::store::{Days, Range, Snapshot, Tokens, UsageStore, HEATMAP_DAYS};
+use claude_usage::store::{Choice, Days, Range, Snapshot, Tokens, UsageStore, HEATMAP_DAYS};
 use claude_usage::view;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -285,6 +285,89 @@ fn streaks_and_heatmap_levels() {
         [4, 1, 2, 3, 4]
     );
     assert_eq!(s.heatmap.len(), HEATMAP_DAYS);
+}
+
+/// Models and Stats each have their own range.
+#[test]
+fn models_and_stats_ranges_apart() {
+    let today = date(2026, 12, 3);
+    let at = |days_ago: i64, model: &str, total: u64| {
+        let d = today - Duration::days(days_ago);
+        let ts = Local.from_local_datetime(&d.and_hms_opt(9, 0, 0).unwrap()).single().unwrap();
+        ev(ts, &format!("s{days_ago}"), model, total)
+    };
+    let mut store = UsageStore::new();
+    store.add([at(40, "claude-opus-5-5", 900), at(2, "claude-sonnet-5", 100)]);
+    let now = local(2026, 12, 3, 18, 0);
+    let choice = Choice { models: Range::Last7Days, stats: Range::AllTime, page: 0 };
+    let s = store.snapshot_for(None, choice, now);
+    // Models: the last 7 days only.
+    assert_eq!(s.models.iter().map(|m| m.model.as_str()).collect::<Vec<_>>(), ["claude-sonnet-5"]);
+    assert_eq!(s.daily.len(), 7);
+    // Stats: everything.
+    assert_eq!((s.range, s.stats_range), (Range::Last7Days, Range::AllTime));
+    assert_eq!(s.stats.tokens.total(), 1000);
+    assert_eq!((s.stats.active_days, s.stats.span_days), (2, 41));
+    assert_eq!(s.stats.favorite_model.as_deref(), Some("claude-opus-5-5"));
+    // And the other way round.
+    let s = store.snapshot_for(None, Choice { models: Range::AllTime, stats: Range::Last30Days, page: 0 }, now);
+    assert_eq!(s.models.len(), 2);
+    assert_eq!((s.stats.tokens.total(), s.stats.active_days, s.stats.span_days), (100, 1, 30));
+    assert_eq!(s.stats.favorite_model.as_deref(), Some("claude-sonnet-5"));
+}
+
+/// The All time calendar a page of 15 weeks at a time; the oldest page
+/// starts on the week of the first data.
+#[test]
+fn calendar_pages() {
+    // Wed Dec 2, 2026, first data Mon Sep 8, 2025 (as in the design).
+    let today = date(2026, 12, 2);
+    let at = |d: NaiveDate, total: u64| {
+        let ts = Local.from_local_datetime(&d.and_hms_opt(9, 0, 0).unwrap()).single().unwrap();
+        ev(ts, "s", "claude-opus-5-5", total)
+    };
+    let mut store = UsageStore::new();
+    store.add([at(date(2025, 9, 8), 400), at(date(2026, 3, 4), 100), at(date(2026, 3, 5), 50), at(today, 10)]);
+    let now = local(2026, 12, 2, 18, 0);
+    let page = |page: usize| store.snapshot_for(None, Choice { models: Range::AllTime, stats: Range::AllTime, page }, now);
+    let s = page(0);
+    assert_eq!((s.heatmap_start, s.heatmap_page, s.heatmap_last_page), (date(2026, 8, 23), 0, 4));
+    // stats-page-2.png and stats-page-cross-year.png.
+    assert_eq!(page(2).heatmap_start, date(2026, 1, 25));
+    assert_eq!(page(3).heatmap_start, date(2025, 10, 12));
+    // The oldest: the Sunday before the first day, not 15 weeks further.
+    let oldest = page(4);
+    assert_eq!((oldest.heatmap_start, oldest.heatmap_page), (date(2025, 9, 7), 4));
+    assert_eq!(oldest.heatmap[0], 0);
+    assert_eq!(oldest.heatmap[1], 4);
+    // Past the oldest: the oldest.
+    assert_eq!(page(9).heatmap_page, 4);
+    // Levels of each page from its own busiest day.
+    let p = page(2);
+    let level = |d: NaiveDate| p.heatmap[(d - p.heatmap_start).num_days() as usize];
+    assert_eq!((level(date(2026, 3, 4)), level(date(2026, 3, 5))), (4, 3));
+    assert_eq!(p.heatmap_days[(date(2026, 3, 4) - p.heatmap_start).num_days() as usize].tokens, 100);
+    // Paging never changes the overview.
+    assert_eq!(p.stats, s.stats);
+    // Only All time has pages.
+    let s = store.snapshot_for(None, Choice { models: Range::AllTime, stats: Range::Last30Days, page: 3 }, now);
+    assert_eq!((s.heatmap_start, s.heatmap_page), (date(2026, 8, 23), 0));
+}
+
+#[test]
+fn short_history_has_one_page() {
+    let today = date(2026, 12, 2);
+    let ts = Local.from_local_datetime(&date(2026, 11, 20).and_hms_opt(9, 0, 0).unwrap()).single().unwrap();
+    let mut store = UsageStore::new();
+    store.add([ev(ts, "s", "claude-opus-5-5", 10)]);
+    let s = store.snapshot_for(None, Choice { page: 2, ..Choice::default() }, local(2026, 12, 2, 18, 0));
+    assert_eq!((s.heatmap_page, s.heatmap_last_page), (0, 0));
+    assert_eq!(s.heatmap_start, today - Duration::days(101));
+    let a = view::activity(&s, today, settings::WidgetSize::Standard);
+    assert!(!a.older && !a.newer);
+    // Exactly 15 weeks: still one page.
+    let s = UsageStore::new().snapshot_for(None, Choice::default(), local(2026, 12, 2, 18, 0));
+    assert_eq!(s.heatmap_last_page, 0);
 }
 
 #[test]

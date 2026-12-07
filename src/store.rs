@@ -19,7 +19,8 @@ pub const HEATMAP_DAYS: usize = HEATMAP_WEEKS * 7;
 /// Rows in the Models list.
 pub const TOP_MODELS: usize = 3;
 
-/// Time range shared by Models and Stats.
+/// Time range of the Models card or of the Stats tab: each has
+/// its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Range {
     #[default]
@@ -283,11 +284,30 @@ pub struct DayTotal {
     pub sessions: u64,
 }
 
+/// What a snapshot is for: the Models card's range, the Stats tab's, and
+/// the page of the All time calendar (0 = the newest 15 weeks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Choice {
+    pub models: Range,
+    pub stats: Range,
+    pub page: usize,
+}
+
+impl Choice {
+    /// The same range for both, newest page.
+    pub fn both(range: Range) -> Choice {
+        Choice { models: range, stats: range, page: 0 }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     /// `None` until the status line bridge has written limits ("Waiting for Claude Code…").
     pub limits: Option<Limits>,
+    /// The Models card's range.
     pub range: Range,
+    /// The Stats tab's range: the Activity card and the overview.
+    pub stats_range: Range,
     /// Top 3 models by share in the range. Like `model_count` and `daily`,
     /// only from tokens with a full split; `heatmap` and `stats` use
     /// everything.
@@ -297,13 +317,20 @@ pub struct Snapshot {
     /// One point per day of the range, oldest first, for the line chart. All
     /// time starts at the oldest day with a full split.
     pub daily: Vec<DayPoint>,
-    /// 15 weeks × 7 days, index `week * 7 + weekday` (week 0 = oldest,
-    /// weekday 0 = Sunday). Level 0–4. Days after today are 0.
+    /// 15 weeks × 7 days of the page `heatmap_page`, index `week * 7 +
+    /// weekday` (week 0 = oldest, weekday 0 = Sunday). Level 0–4, a quarter
+    /// of the busiest day of these 15 weeks. Days after today are 0. Last 30
+    /// and Last 7 days show the end of the newest page, with its levels.
     pub heatmap: [u8; HEATMAP_DAYS],
     /// The days behind `heatmap`, same index.
     pub heatmap_days: Vec<DayTotal>,
     /// Date of `heatmap[0]` (a Sunday).
     pub heatmap_start: NaiveDate,
+    /// Page shown (0 = newest; the one asked for, at most the oldest) and the
+    /// oldest page. The oldest page starts on the week of the first data.
+    pub heatmap_page: usize,
+    pub heatmap_last_page: usize,
+    /// The overview, over `stats_range`.
     pub stats: Stats,
     /// Time of the newest line (with a `sessionId`) in the history, if any.
     pub last_event: Option<DateTime<Local>>,
@@ -413,15 +440,27 @@ impl UsageStore {
         v
     }
 
-    /// Builds everything the UI needs for `range`, as of `now`.
+    /// Builds everything the UI needs for `range` (Models and Stats alike,
+    /// newest page), as of `now`.
     pub fn snapshot(&self, limits: Option<Limits>, range: Range, now: DateTime<Local>) -> Snapshot {
+        self.snapshot_for(limits, Choice::both(range), now)
+    }
+
+    /// Builds everything the UI needs for `choice`, as of `now`.
+    pub fn snapshot_for(&self, limits: Option<Limits>, choice: Choice, now: DateTime<Local>) -> Snapshot {
         let today = now.date_naive();
+        let range = choice.models;
         let in_range = self.in_range(range, today);
 
         let (models, model_count) = model_rows(&in_range);
         let daily = daily_points(&in_range, &models, range.start(today), today);
-        let (heatmap, heatmap_days, heatmap_start) = heatmap(&self.days, today);
-        let stats = stats(&in_range, range.start(today), today);
+        // Pages only in All time; the other two show the newest weeks.
+        let page = if choice.stats == Range::AllTime { choice.page } else { 0 };
+        let last_page = last_page(&self.days, today);
+        let page = page.min(last_page);
+        let (heatmap, heatmap_days, heatmap_start) = heatmap(&self.days, page_start(&self.days, today, page), today);
+        let stats_days = self.in_range(choice.stats, today);
+        let stats = stats(&stats_days, choice.stats.start(today), today);
         let last_event = self
             .days
             .values()
@@ -433,12 +472,15 @@ impl UsageStore {
         Snapshot {
             limits,
             range,
+            stats_range: choice.stats,
             models,
             model_count,
             daily,
             heatmap,
             heatmap_days,
             heatmap_start,
+            heatmap_page: page,
+            heatmap_last_page: last_page,
             stats,
             last_event,
         }
@@ -533,11 +575,36 @@ fn daily_points(
         .collect()
 }
 
-/// Level 0 = no tokens; 1–4 = quarter of the busiest day in the 15 weeks.
-fn heatmap(days: &Days, today: NaiveDate) -> ([u8; HEATMAP_DAYS], Vec<DayTotal>, NaiveDate) {
-    let this_sunday = today - Duration::days(today.weekday().num_days_from_sunday() as i64);
-    let start = this_sunday - Duration::weeks(HEATMAP_WEEKS as i64 - 1);
+/// The Sunday on or before `d`.
+fn sunday_of(d: NaiveDate) -> NaiveDate {
+    d - Duration::days(d.weekday().num_days_from_sunday() as i64)
+}
 
+/// Days from the oldest page's first Sunday (the week of the first data) to
+/// the newest page's; 0 when the history fits on one page.
+fn oldest_offset(days: &Days, today: NaiveDate) -> i64 {
+    let newest = sunday_of(today) - Duration::weeks(HEATMAP_WEEKS as i64 - 1);
+    days.keys()
+        .next()
+        .map_or(0, |first| (newest - sunday_of(*first)).num_days().max(0))
+}
+
+/// The oldest page of the All time calendar (0: only one).
+fn last_page(days: &Days, today: NaiveDate) -> usize {
+    (oldest_offset(days, today) as usize).div_ceil(HEATMAP_DAYS)
+}
+
+/// First Sunday of `page`: 15 weeks back per page, the oldest page starting
+/// on the week of the first data (it may show again a few weeks of the page
+/// after it).
+fn page_start(days: &Days, today: NaiveDate, page: usize) -> NaiveDate {
+    let newest = sunday_of(today) - Duration::weeks(HEATMAP_WEEKS as i64 - 1);
+    newest - Duration::days((page as i64 * HEATMAP_DAYS as i64).min(oldest_offset(days, today)))
+}
+
+/// Level 0 = no tokens; 1–4 = quarter of the busiest day in the 15 weeks
+/// from `start`.
+fn heatmap(days: &Days, start: NaiveDate, today: NaiveDate) -> ([u8; HEATMAP_DAYS], Vec<DayTotal>, NaiveDate) {
     let mut totals = vec![DayTotal::default(); HEATMAP_DAYS];
     for (d, day) in days.range(start..=today) {
         let idx = (*d - start).num_days() as usize;

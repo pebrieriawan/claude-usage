@@ -167,7 +167,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
             if d.off {
                 ui.set_connected(false);
             }
-            let state = app::App::new(&ui, d.limits, settings.range, false);
+            let state = app::App::new(&ui, d.limits, (settings.range, settings.stats_range), false);
             state.borrow_mut().set_store(d.store);
             if d.focus.is_some() {
                 state.borrow_mut().set_focus(d.focus);
@@ -178,7 +178,7 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
             state
         }
         None => {
-            let state = app::App::new(&ui, app::load_limits(), settings.range, true);
+            let state = app::App::new(&ui, app::load_limits(), (settings.range, settings.stats_range), true);
             // The watcher thread reads the history (it can be large: off
             // the UI thread), then brings every new line and every
             // new limits.json.
@@ -237,6 +237,10 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
             Tab::Stats => TabChoice::Stats,
         };
         prefs::update(|s| s.tab = tab);
+        // The Stats tab opens on the newest weeks.
+        if tab == TabChoice::Stats {
+            app::with_app(app::App::newest_page);
+        }
     });
     let weak = ui.as_weak();
     ui.on_menu_action(move |action| {

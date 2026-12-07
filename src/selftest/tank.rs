@@ -120,7 +120,8 @@ pub fn run() {
         c1.set((cpu_ms(), Instant::now()));
     })
     .then(HOVER_SECS * 1000, move || {
-        check(wave::running() && moved(&b2.borrow()) == [true, false], "not only this card");
+        let m = moved(&b2.borrow());
+        check(wave::running() && m == [true, false], format!("not only this card: moved {m:?}, running {}", wave::running()));
         let (from, at) = c2.get();
         let (used, secs) = (cpu_ms() - from, at.elapsed().as_secs_f64());
         note(format!("pointer over a card for {secs:.0} s: {used:.0} ms CPU, {:.2}% of one core", used / secs / 10.0));

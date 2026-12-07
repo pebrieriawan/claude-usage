@@ -1,7 +1,7 @@
 //! `settings.json`: the user's choices, kept between runs.
 //!
 //! ```json
-//! {"theme":"light","view":"tank","tab":"usage","range":"all",
+//! {"theme":"light","view":"tank","tab":"usage","range":"all","stats_range":"all",
 //!  "show_models":true,"always_on_top":true,"launch_at_startup":true,
 //!  "size":"standard","playful":true,"locked":false,
 //!  "window":{"x":1520,"y":20},"collapsed":false,"pill":{"x":1690,"y":8},
@@ -64,12 +64,14 @@ pub enum WidgetSize {
 }
 
 impl WidgetSize {
-    /// The highest panel of this size, logical pixels.
+    /// The highest panel of this size, logical pixels. Compact and Spacious:
+    /// Stats, Last 30 days over six weeks (695 and 685 px).
+    /// Standard: bar view with a banner (759 px).
     pub fn tallest(self) -> f32 {
         match self {
-            WidgetSize::Compact => 640.0,
+            WidgetSize::Compact => 700.0,
             WidgetSize::Standard => 760.0,
-            WidgetSize::Spacious => 680.0,
+            WidgetSize::Spacious => 690.0,
         }
     }
 
@@ -107,8 +109,13 @@ pub struct Settings {
     pub view: LimitView,
     #[serde(deserialize_with = "or_default")]
     pub tab: TabChoice,
+    /// The Models card's range. Older versions had one range for
+    /// both tabs, under this name.
     #[serde(serialize_with = "range_out", deserialize_with = "range_in")]
     pub range: Range,
+    /// The Stats tab's range, kept on its own.
+    #[serde(serialize_with = "range_out", deserialize_with = "range_in")]
+    pub stats_range: Range,
     #[serde(deserialize_with = "or_true")]
     pub show_models: bool,
     #[serde(deserialize_with = "or_true")]
@@ -156,6 +163,7 @@ impl Default for Settings {
             view: LimitView::Tank,
             tab: TabChoice::Usage,
             range: Range::AllTime,
+            stats_range: Range::AllTime,
             show_models: true,
             always_on_top: true,
             launch_at_startup: true,
@@ -243,6 +251,7 @@ mod tests {
             view: LimitView::Bar,
             tab: TabChoice::Stats,
             range: Range::Last7Days,
+            stats_range: Range::Last30Days,
             show_models: false,
             always_on_top: false,
             launch_at_startup: false,
@@ -261,6 +270,7 @@ mod tests {
         assert_eq!(Settings::load(&path), Some(s));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"range\": \"7d\""), "{text}");
+        assert!(text.contains("\"stats_range\": \"30d\""), "{text}");
         assert!(text.contains("\"view\": \"bar\""), "{text}");
     }
 
@@ -270,7 +280,7 @@ mod tests {
         let path = dir.path().join(FILE_NAME);
         std::fs::write(
             &path,
-            r#"{"theme":"purple","view":3,"range":"90d","show_models":"no",
+            r#"{"theme":"purple","view":3,"range":"90d","stats_range":7,"show_models":"no",
                 "always_on_top":false,"window":{"x":"a"},"plan":"Pro plan",
                 "collapsed":"yes","pill":"top right","setup_done":"yes",
                 "size":"huge","playful":1,"locked":"no","late_night":"today",
@@ -280,7 +290,7 @@ mod tests {
         let s = Settings::load(&path).unwrap();
         assert_eq!(s.theme, ThemeMode::Light);
         assert_eq!(s.view, LimitView::Tank);
-        assert_eq!(s.range, Range::AllTime);
+        assert_eq!((s.range, s.stats_range), (Range::AllTime, Range::AllTime));
         assert!(s.show_models);
         assert!(!s.always_on_top);
         assert_eq!(s.window, None);
@@ -317,6 +327,9 @@ mod tests {
             let s: Settings = serde_json::from_value(serde_json::json!({ "view": name })).unwrap();
             assert_eq!(s.view, view, "{name}");
         }
+        // One range for both tabs: it stays the Models card's; Stats starts at All time.
+        let s: Settings = serde_json::from_value(serde_json::json!({ "range": "30d" })).unwrap();
+        assert_eq!((s.range, s.stats_range), (Range::Last30Days, Range::AllTime));
         let json = serde_json::to_value(Settings { size: WidgetSize::Compact, ..Default::default() }).unwrap();
         assert_eq!(json["size"], "compact");
     }

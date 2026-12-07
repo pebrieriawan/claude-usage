@@ -15,6 +15,7 @@ use claude_usage::collector::jsonl::UsageEvent;
 use claude_usage::collector::limits::{Limits, Window};
 use claude_usage::notice;
 use claude_usage::settings::WidgetSize::{self, Compact, Spacious, Standard};
+use claude_usage::store::Range;
 use claude_usage::watcher::Change;
 
 /// 100 %, with room for every size.
@@ -240,8 +241,18 @@ pub fn week_reset() {
     pass(41);
 }
 
-fn red() {
+pub fn red() {
     give(10.0, 4, 98.0, 11 * 60 + 44);
+}
+
+/// The design's Stats pictures are of a Wednesday (Dec 2): the same weekday,
+/// so Last 30 days starts on a Tuesday (5 rows) and Last 7 days on a
+/// Thursday. The days after it hold data that is not shown yet.
+fn on_wednesday() {
+    use chrono::Datelike;
+    let back = (Local::now().weekday().num_days_from_sunday() as i64 - 3).rem_euclid(7);
+    set_clock(-back, (13, 48, 0));
+    red();
 }
 
 fn disconnect() {
@@ -263,7 +274,7 @@ fn late() {
     HISTORY.with(|h| h.set(""));
 }
 
-fn choose_size(size: WidgetSize) {
+pub fn choose_size(size: WidgetSize) {
     prefs::update(|s| s.size = size);
     crate::show_size(&ui(), size);
     app::with_app(app::App::relayout);
@@ -286,6 +297,12 @@ struct Scene {
     focus: Option<usize>,
     /// The pointer is on this day of the chart.
     day: Option<u32>,
+    /// The Stats range, and the page of All time (past the oldest: the oldest).
+    range: Range,
+    page: usize,
+    /// The pointer is on this day of the Activity card: row and column of
+    /// the month view, the tile of the week view.
+    cell: Option<(usize, usize)>,
     /// The limits (and the time).
     make: fn(),
 }
@@ -302,12 +319,20 @@ const fn scene(png: &'static str) -> Scene {
         history: "main",
         focus: None,
         day: None,
+        range: Range::AllTime,
+        page: 0,
+        cell: None,
         make: calm,
     }
 }
 
 const fn red_scene(png: &'static str) -> Scene {
     Scene { make: red, ..scene(png) }
+}
+
+/// A Stats picture, on a Wednesday.
+fn wednesday(s: Scene) -> Scene {
+    Scene { stats: true, make: on_wednesday, ..s }
 }
 
 /// Every picture that shows one panel.
@@ -349,6 +374,17 @@ fn scenes() -> Vec<Scene> {
         Scene { day: Some(49), history: "many", ..scene("chart-hover-many") },
         Scene { stats: true, ..red_scene("stats-light") },
         Scene { stats: true, dark: true, ..red_scene("stats-dark") },
+        Scene { range: Range::Last30Days, ..wednesday(scene("stats-range-30")) },
+        Scene { range: Range::Last30Days, dark: true, ..wednesday(scene("stats-range-30-dark")) },
+        Scene { range: Range::Last7Days, ..wednesday(scene("stats-range-7")) },
+        Scene { range: Range::Last7Days, dark: true, ..wednesday(scene("stats-range-7-dark")) },
+        // Nov 23: row 3, column 1; Mon Nov 30: tile 4.
+        Scene { range: Range::Last30Days, cell: Some((3, 1)), ..wednesday(scene("stats-range-hover")) },
+        Scene { range: Range::Last7Days, cell: Some((0, 4)), dark: true, ..wednesday(scene("stats-range-hover-dark")) },
+        Scene { page: 2, history: "long", ..wednesday(scene("stats-page-2")) },
+        Scene { page: 3, history: "long", ..wednesday(scene("stats-page-cross-year")) },
+        Scene { page: 99, history: "long", ..wednesday(scene("stats-page-oldest")) },
+        Scene { page: 99, history: "long", dark: true, ..wednesday(scene("stats-page-oldest-dark")) },
         Scene { make: rush, ..scene("notice-pace") },
         Scene { make: first_run, ..scene("notice-tip") },
         Scene { make: late, dark: true, ..scene("notice-late-night") },
@@ -358,11 +394,16 @@ fn scenes() -> Vec<Scene> {
         Scene { menu: 1, ..compact("size-compact-menu") },
         Scene { menu: 1, bar: true, hidden: true, ..compact("size-compact-menu-grow") },
         Scene { stats: true, ..compact("size-compact-stats") },
+        Scene { range: Range::Last30Days, ..wednesday(compact("size-compact-stats-30")) },
+        Scene { range: Range::Last7Days, ..wednesday(compact("size-compact-stats-7")) },
+        Scene { page: 99, history: "long", ..wednesday(compact("size-compact-stats-oldest")) },
         scene("size-standard"),
         spacious("size-spacious"),
         Scene { make: red, dark: true, ..spacious("size-spacious-dark") },
         Scene { bar: true, ..spacious("size-spacious-bar") },
         Scene { stats: true, ..spacious("size-spacious-stats") },
+        Scene { range: Range::Last30Days, ..wednesday(spacious("size-spacious-stats-30")) },
+        Scene { range: Range::Last7Days, ..wednesday(spacious("size-spacious-stats-7")) },
         Scene { history: "two", ..spacious("size-spacious-2-models") },
         Scene { history: "one", ..spacious("size-spacious-1-model") },
     ]
@@ -396,6 +437,11 @@ fn set_look(s: Scene) {
     app::with_app(|a| a.set_focus(s.focus));
     choose_size(s.size);
     (s.make)();
+    app::with_app(|a| a.set_stats(s.range, s.page));
+    // `choose_size` sized the window for the height before the clock and
+    // the range of this scene; if that height is the one before it, no
+    // change of the content's height is seen afterwards.
+    place::fit_main(&ui);
 }
 
 fn add_scene(script: Script, s: Scene) -> Script {
@@ -415,6 +461,8 @@ fn add_scene(script: Script, s: Scene) -> Script {
             }
             if let Some(day) = s.day {
                 point_chart(day as f32 / 62.0, 50.0);
+            } else if let Some((row, col)) = s.cell {
+                super::ranges::point_at(row, col);
             } else {
                 leave(ui().window());
             }
@@ -679,11 +727,11 @@ fn pick(s: Script, name: &'static str, open: i32, i: i32, done: fn() -> bool) ->
             let content = place::main_size(&w, w.window().scale_factor());
             let s = w.window().size();
             check((s.width as i32, s.height as i32) == content, format!("{name}: window {s:?}, content {content:?}"));
-            // Each size's own width: Standard 360.
+            // Each size's own width: Standard 350, Spacious 500.
             let want = match saved().size {
                 Compact => 300.0,
-                Standard => 360.0,
-                Spacious => 540.0,
+                Standard => 350.0,
+                Spacious => 500.0,
             };
             let physical = (want * w.window().scale_factor()).round() as u32;
             check(
@@ -893,7 +941,7 @@ fn screens(s: Script) -> Script {
         s = s
             .then(50, || ui().set_setup(true))
             .then(300, move || {
-                check(ui().get_content_width() == 360.0, "Connect screen is not 360 px wide");
+                check(ui().get_content_width() == 350.0, "Connect screen is not 350 px wide");
                 check_screen(name, screen, Standard, "Connect");
                 ui().set_setup(false);
             })

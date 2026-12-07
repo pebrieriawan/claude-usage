@@ -5,6 +5,7 @@
 //! Scenarios: `main` (weekly 98 %), `normal` (no warning), `near` (weekly
 //! 82 %), `session` (session 92 %), `both` (both near the limit), `many`
 //! (7 models, top 3 shown), `one` and `two` (that many models), `focus` (7 models, Sonnet 5 focused),
+//! `long` (the main data and older days back to 450 days ago),
 //! `waiting` (no limit data yet). `stats` opens on the Stats tab, `hidden`
 //! hides Models, `menu` opens the ⋮ menu, `pill` starts collapsed, `setup`
 //! opens on the Connect screen (its Connect writes nothing), `off` shows the
@@ -100,6 +101,7 @@ pub fn parse(arg: &str) -> Option<Demo> {
         "many" => (10.0, 45.0, true, None),
         "focus" => (10.0, 45.0, true, Some(1)),
         "one" | "two" => (10.0, 45.0, false, None),
+        "long" => (10.0, 98.0, false, None),
         "waiting" => (0.0, 0.0, false, None),
         _ => return None,
     };
@@ -158,6 +160,35 @@ pub fn parse(arg: &str) -> Option<Demo> {
                 message: true,
                 usage: Some(Usage {
                     model: model.to_string(),
+                    input: (total * 0.000_009_2) as u64,
+                    output: (total * 0.004_5) as u64,
+                    cache_read: (total * 0.982_3) as u64,
+                    cache_write: (total * 0.013) as u64,
+                }),
+            });
+        }
+    }
+    // Older days, as the design's older pages: levels 0-4 at random (its
+    // `rnd`), the first day 450 days back (Mon Sep 8, 2025 from Wed Dec 2,
+    // 2026).
+    if scenario == "long" {
+        const LEVELS: [f64; 8] = [0., 0., 1., 1., 2., 2., 3., 4.];
+        for ago in OPUS_DAILY.len() + 1..=450 {
+            let level = if ago == 450 { 3.0 } else { LEVELS[(noise(ago, 11) * 8.0) as usize % 8] };
+            if level == 0.0 {
+                continue;
+            }
+            let date = now.date_naive() - Duration::days(ago as i64);
+            let Some(ts) = Local.from_local_datetime(&date.and_hms_opt(12, 0, 0)?).single() else {
+                continue;
+            };
+            let total = level * 221e6;
+            events.push(UsageEvent {
+                ts,
+                session_id: format!("demo-old-{ago}"),
+                message: true,
+                usage: Some(Usage {
+                    model: "claude-opus-5-5".into(),
                     input: (total * 0.000_009_2) as u64,
                     output: (total * 0.004_5) as u64,
                     cache_read: (total * 0.982_3) as u64,
