@@ -94,30 +94,45 @@ export component Header inherits Rectangle {
     in property <bool> show-menu: true;
     // "Lock position": no drag.
     in property <bool> locked;
-    // Pointer position in window coordinates.
+    // Pointer position in window coordinates. Then, while the button is
+    // held, `drag-move` for each move and `drag-end` when it comes up: Rust
+    // moves the window (src/drag.rs).
     callback start-drag(length, length);
+    callback drag-move();
+    callback drag-end();
     callback toggle-theme();
     callback open-menu();
 
     height: 40px;
 
-    // Behind the buttons, so they still get their own clicks. The native move
+    // Behind the buttons, so they still get their own clicks. The drag
     // starts only once the pointer has moved more than 4px with the button
-    // held: started on press, a quick click would release the button before
-    // Windows begins the move, leaving the window stuck to the cursor.
+    // held, so a click or a double-click never moves the window.
     drag-area := TouchArea {
+        // No drag on this press (a double-click), or it has started.
         property <bool> dragging;
+        // The drag runs.
+        property <bool> moving;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down) {
+                self.moving = false;
                 // A double-click collapses the window: no drag.
                 self.dragging = event.button == PointerEventButton.left
                     && Hover.pressed(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if (event.kind == PointerEventKind.up && self.moving) {
+                // Not on `cancel`: the button is still held, and the drag
+                // ends once it is up (src/drag.rs follows it).
+                self.moving = false;
+                root.drag-end();
             }
         }
         moved => {
-            if (self.pressed && !self.dragging && !root.locked
+            if (self.moving) {
+                root.drag-move();
+            } else if (self.pressed && !self.dragging && !root.locked
                 && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px)) {
                 self.dragging = true;
+                self.moving = true;
                 root.start-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }

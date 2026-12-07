@@ -22,7 +22,7 @@
 //! windows: the pill's shadow may go past the screen's edge.
 
 use crate::place::{Area, Corner};
-use crate::{app, fold, motion, place, prefs, scale, window, AppWindow, Clock, Hover, PillWindow, Theme};
+use crate::{app, drag, fold, motion, place, prefs, scale, window, AppWindow, Clock, Hover, PillWindow, Theme};
 use claude_usage::settings::{Position, Settings};
 use slint::{ComponentHandle, PhysicalPosition};
 use std::cell::{Cell, RefCell};
@@ -66,17 +66,9 @@ pub fn create(ui: &AppWindow) -> Result<(), slint::PlatformError> {
     let pill = PillWindow::new()?;
     motion::wire!(&pill);
 
-    let weak = pill.as_weak();
-    pill.on_start_drag(move |x, y| {
-        // Leave Slint's event handling first: the drag sends it an event.
-        let weak = weak.clone();
-        slint::Timer::single_shot(Duration::ZERO, move || {
-            if let Some(p) = weak.upgrade() {
-                window::start_drag(p.window(), slint::LogicalPosition::new(x, y));
-                place::after_drag(save_pill_position);
-            }
-        });
-    });
+    pill.on_start_drag(|_, _| drag::begin(drag::Which::Pill, save_pill_position));
+    pill.on_drag_move(drag::track);
+    pill.on_drag_end(drag::finish);
     let weak = ui.as_weak();
     pill.on_expand(move || {
         if let Some(ui) = weak.upgrade() {
@@ -264,6 +256,11 @@ fn saved_corner(pill: &PillWindow, s: &Settings) -> Option<((i32, i32), Corner)>
 fn keep_place(s: &mut Settings, at: PhysicalPosition) {
     s.pill = Some(Position { x: at.x, y: at.y });
     s.pill_left = CORNER.with(|c| c.get()).left;
+}
+
+/// The pill itself for its window at `pos`, as a drag moves it.
+pub(crate) fn visible_at(pos: PhysicalPosition) -> Option<Area> {
+    Some(body(&pill()?, pos))
 }
 
 /// Self-test: the pill itself (left, top, right, bottom), its corner and

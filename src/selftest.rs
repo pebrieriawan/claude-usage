@@ -5,8 +5,8 @@
 //! Each step drives the widget through the same handlers as a real user:
 //! pointer events go to the widget's own windows with
 //! `Window::dispatch_event` (Slint's input path, not OS input; no other
-//! window gets any). Only the native window move of a pill drag, which
-//! Windows runs, is stood in for. Each step saves PNGs of the widget's
+//! window gets any). Only the cursor's place and the button's state during a
+//! drag (`drag::FAKE_POINTER`) are stood in for. Each step saves PNGs of the widget's
 //! windows, rendered by Slint's software renderer itself
 //! (`take_snapshot`, no screen capture), and the frame times of its
 //! animations, to `target/selftest/`.
@@ -56,6 +56,11 @@
 //! - `ranges` (steps 79-82): the Models and Stats ranges apart,
 //!   the Activity card in every size and range, the pages of All time, and
 //!   the details under the pointer in each view.
+//! - `drag` (steps 95-96): the widget's own drag (src/drag.rs) of the
+//!   panel and the pill, with a stand-in cursor (`drag::FAKE_POINTER`) and
+//!   Slint's pointer events, as a real drag: past each edge of the screen,
+//!   Esc, a lost capture, the 4 px threshold, Lock position, a click and a
+//!   double-click.
 //! - `tray` (steps 83-92): no taskbar button and not in Alt+Tab,
 //!   the tray's click and "Show widget", a second start, and `--quit`,
 //!   `--disconnect`, `--forget-startup` on a second widget in its own
@@ -73,6 +78,7 @@
 
 mod anchor;
 mod banners;
+mod dragging;
 mod latency;
 mod look;
 mod ranges;
@@ -116,6 +122,8 @@ pub enum Mode {
     Ranges,
     /// Tray only, and the installer's command line modes.
     Tray,
+    /// The widget's own drag, at the screen's edges.
+    Drag,
 }
 
 impl Mode {
@@ -139,7 +147,7 @@ const EMPTY: (f32, f32) = (32.0, 200.0);
 const OUTSIDE_MENU: (f32, f32) = (40.0, 600.0);
 /// Middle of the pill (pill window, ui/pill.slint).
 const PILL: (f32, f32) = (115.0, 33.0);
-/// How far the stand-in native move takes the pill, physical pixels.
+/// How far the stand-in cursor drags the pill (step 6), physical pixels.
 const DRAG_BY: (i32, i32) = (-160, 140);
 
 struct Step {
@@ -200,6 +208,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         Some("save") => Mode::Save,
         Some("ranges") => Mode::Ranges,
         Some("tray") => Mode::Tray,
+        Some("drag") => Mode::Drag,
         _ => return None,
     };
     // The Run entry goes to the test key only, empty at the start.
@@ -420,6 +429,7 @@ fn finish() {
         Mode::Save => "save",
         Mode::Ranges => "ranges",
         Mode::Tray => "tray",
+        Mode::Drag => "drag",
     };
     // Never leave a test Run entry behind.
     let _ = startup::delete_test_key(startup::TEST_KEY);
@@ -549,27 +559,37 @@ pub fn start() {
         Mode::Save => save::run(),
         Mode::Ranges => ranges::run(),
         Mode::Tray => tray_only::run(),
+        Mode::Drag => dragging::run(),
     }
 }
 
-/// Stand-in for the native window move of a pill drag: moves the pill
-/// window by `DRAG_BY` once, as Windows would, and notes that it happened.
-fn stand_in_drag(dragged: Rc<Cell<bool>>) {
-    pill_window().on_start_drag(move |_, _| {
-        dragged.set(true);
-        let p = pill_window();
-        let at = p.window().position();
-        p.window()
-            .set_position(PhysicalPosition::new(at.x + DRAG_BY.0, at.y + DRAG_BY.1));
+/// Puts the stand-in cursor (`drag::FAKE_POINTER`) on the point `at`
+/// (logical pixels) of `win`, with the left button held or not. Nothing in
+/// Windows changes.
+fn pointer_on(win: &slint::Window, at: (f32, f32), down: bool) {
+    let p = win.position();
+    let s = win.scale_factor();
+    let screen = (p.x + (at.0 * s).round() as i32, p.y + (at.1 * s).round() as i32);
+    crate::drag::FAKE_POINTER.with(|f| f.set(Some((screen, down))));
+}
+
+/// Moves the stand-in cursor by `by` physical pixels.
+fn pointer_by(by: (i32, i32), down: bool) {
+    crate::drag::FAKE_POINTER.with(|f| {
+        let (at, _) = f.get().unwrap_or_default();
+        f.set(Some(((at.0 + by.0, at.1 + by.1), down)));
     });
+}
+
+/// The real cursor again.
+fn pointer_off() {
+    crate::drag::FAKE_POINTER.with(|f| f.set(None));
 }
 
 fn steps() {
     let main_pos = Rc::new(Cell::new(PhysicalPosition::new(0, 0)));
     let pill_before = Rc::new(Cell::new(PhysicalPosition::new(0, 0)));
     let anchor = Rc::new(Cell::new(((0, 0), place::Corner::TOP_RIGHT)));
-    let dragged = Rc::new(Cell::new(false));
-    stand_in_drag(dragged.clone());
 
     let s = Script::new()
         // Let the start-up animation end.
@@ -711,24 +731,32 @@ fn steps() {
                 begin(6, "Pill drag and click");
                 let p = pill_window();
                 pill_before.set(p.window().position());
+                // The drag's own path (src/drag.rs), with a stand-in cursor.
+                let moved = (PILL.0 + 12.0, PILL.1);
+                pointer_on(p.window(), PILL, true);
                 press(p.window(), PILL);
-                hover(p.window(), (PILL.0 + 12.0, PILL.1));
+                pointer_on(p.window(), moved, true);
+                hover(p.window(), moved);
+                check(crate::drag::active(), "drag not started");
+                pointer_by(DRAG_BY, true);
+                hover(p.window(), moved);
             }
         })
         .then(100, || {
             let p = pill_window();
+            pointer_by((0, 0), false);
+            pointer_on(p.window(), (PILL.0 + 12.0, PILL.1), false);
             release(p.window(), (PILL.0 + 12.0, PILL.1));
-            // What `after_drag` does once the button is up.
-            pill::save_pill_position();
         })
         .then(300, {
             let pill_before = pill_before.clone();
             let anchor = anchor.clone();
             move || {
+                check(!crate::drag::active(), "drag not ended");
+                pointer_off();
                 let p = pill_window();
                 let before = pill_before.get();
                 let now = p.window().position();
-                check(dragged.get(), "drag not recognised");
                 check(pill::folded() && p.window().is_visible(), "drag opened the window");
                 check(
                     now == PhysicalPosition::new(before.x + DRAG_BY.0, before.y + DRAG_BY.1),
@@ -2083,7 +2111,7 @@ fn polish() {
         s = s
             .then(100, move || {
                 put(x, y);
-                place::after_drag(|| {});
+                place::dropped(|| {});
             })
             .then(400, move || check_inside(&format!("panel dropped {name}")));
     }
@@ -2125,7 +2153,7 @@ fn polish() {
         s = s
             .then(100, move || {
                 put(x, y);
-                place::after_drag(pill::save_pill_position);
+                place::dropped(pill::save_pill_position);
             })
             .then(400, move || {
                 check_inside(&format!("pill dropped {name}"));

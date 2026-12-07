@@ -858,7 +858,7 @@ fn short_panel_choice(s: Script) -> Script {
 }
 
 /// 65, 66. Lock position and Collapse to pill. Nothing is really dragged:
-/// that is Windows' part.
+/// `--selftest drag` does that (src/selftest/dragging.rs).
 fn lock(s: Script) -> Script {
     let dragged = Rc::new(Cell::new(0));
     let (d1, d2, d3) = (dragged.clone(), dragged.clone(), dragged);

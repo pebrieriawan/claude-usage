@@ -1,5 +1,5 @@
-//! Win32 pieces Slint does not offer: dragging a frameless window,
-//! placing it in the top-right corner or where it was left,
+//! Win32 pieces Slint does not offer: Esc and a lost mouse capture during a
+//! drag (src/drag.rs), placing it in the top-right corner or where it was left,
 //! bringing it to the front, saving when Windows ends the session,
 //! keeping the windows off the taskbar and out of Alt+Tab, and the
 //! console for the command line modes.
@@ -14,13 +14,13 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, VK_LBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateWindowExW, DefWindowProcW, GetWindowLongPtrW, PostMessageW, RegisterClassW,
+    CallWindowProcW, CreateWindowExW, DefWindowProcW, GetWindowLongPtrW, RegisterClassW,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW, GWLP_WNDPROC, GWL_EXSTYLE,
-    HTCAPTION, HWND_TOP, SPI_GETWORKAREA, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_ENDSESSION, WM_NCLBUTTONDOWN,
+    HWND_TOP, SPI_GETWORKAREA, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_CAPTURECHANGED, WM_ENDSESSION, WM_KEYDOWN,
     WM_QUERYENDSESSION, WM_STYLECHANGING, WNDCLASSW, WNDPROC, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
@@ -35,25 +35,14 @@ pub(crate) fn hwnd(window: &slint::Window) -> Option<HWND> {
     }
 }
 
-/// Starts a native window move, as if the user pressed on a title bar.
-/// Call it while the left button is held; Windows ends the move on release.
-/// `at` is the pointer position in the window.
-pub fn start_drag(window: &slint::Window, at: slint::LogicalPosition) {
-    let Some(hwnd) = hwnd(window) else { return };
-    // Windows' move loop swallows the button release, so Slint would still
-    // see the button held and spend the next click on releasing it.
-    window.dispatch_event(slint::platform::WindowEvent::PointerReleased {
-        position: at,
-        button: slint::platform::PointerEventButton::Left,
-    });
-    unsafe {
-        let _ = ReleaseCapture();
-        let _ = PostMessageW(
-            Some(hwnd),
-            WM_NCLBUTTONDOWN,
-            WPARAM(HTCAPTION as usize),
-            LPARAM(0),
-        );
+/// Self-test: a message to one of the widget's own windows, through its
+/// window procedure (Esc, a lost capture during a drag).
+#[cfg(feature = "selftest")]
+pub fn send(window: &slint::Window, msg: u32, wparam: usize, lparam: isize) {
+    if let Some(h) = hwnd(window) {
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::SendMessageW(h, msg, Some(WPARAM(wparam)), Some(LPARAM(lparam)));
+        }
     }
 }
 
@@ -319,9 +308,16 @@ fn wrap(hwnd: HWND) {
     }
 }
 
-/// The widget's windows: saving at the session's end, and the tool window
-/// style kept (`tray_only`).
+/// The widget's windows: saving at the session's end, the tool window style
+/// kept (`tray_only`), and Esc or a lost capture during a drag.
 unsafe extern "system" fn own_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_KEYDOWN && wparam.0 == VK_ESCAPE.0 as usize {
+        crate::drag::on_message(true);
+    }
+    // To another window: lparam is the one that gets it.
+    if msg == WM_CAPTURECHANGED && lparam.0 != hwnd.0 as isize {
+        crate::drag::on_message(false);
+    }
     if msg == WM_QUERYENDSESSION || (msg == WM_ENDSESSION && wparam.0 != 0) {
         if let Some(save) = ON_END.with(|f| f.get()) {
             save();

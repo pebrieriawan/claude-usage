@@ -221,7 +221,8 @@ fn edges(s: Script) -> Script {
         })
         .then(300, || pill::collapse(&ui()))
         .then(800, || check(pill::folded(), "not collapsed"));
-    // The pill dropped past each edge, through what the end of a drag does.
+    // The pill dropped past each edge, through what the end of a drag does
+    // (src/selftest/dragging.rs drags it).
     let pill_at: [(&'static str, fn(Area) -> (i32, i32), fn(Area) -> bool, fn(Area) -> bool); 4] = [
         ("left", |_| (AREA.0 - 30, 500), |r| r.0 == AREA.0, |w| w.0 < AREA.0),
         ("top", |_| (900, AREA.1 - 30), |r| r.1 == AREA.1, |w| w.1 < AREA.1),
@@ -232,7 +233,7 @@ fn edges(s: Script) -> Script {
         s = s
             .then(200, move || {
                 pill::put(to(pill::rect().unwrap_or_default()));
-                place::after_drag(pill::save_pill_position);
+                place::dropped(pill::save_pill_position);
             })
             .then(400, move || {
                 let (r, w) = (pill::rect().unwrap_or_default(), pill_window_rect());
@@ -251,7 +252,7 @@ fn edges(s: Script) -> Script {
     let (b1, b2) = (before.clone(), before);
     s.then(200, || {
         pill::put(LOW);
-        place::after_drag(pill::save_pill_position);
+        place::dropped(pill::save_pill_position);
     })
     .then(400, move || {
         let r = pill::rect().unwrap_or_default();

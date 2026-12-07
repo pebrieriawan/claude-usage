@@ -6,6 +6,7 @@
 mod app;
 mod connect;
 mod demo;
+mod drag;
 mod fold;
 mod instance;
 mod motion;
@@ -288,18 +289,12 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     };
     app::install(state);
 
-    let weak = ui.as_weak();
-    ui.on_start_drag(move |x, y| {
+    ui.on_start_drag(|_, _| {
         press::forget();
-        // Leave Slint's event handling first: the drag sends it an event.
-        let weak = weak.clone();
-        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-            if let Some(ui) = weak.upgrade() {
-                window::start_drag(ui.window(), slint::LogicalPosition::new(x, y));
-                place::after_drag(save_main_position);
-            }
-        });
+        drag::begin(drag::Which::Panel, save_main_position);
     });
+    ui.on_drag_move(drag::track);
+    ui.on_drag_end(drag::finish);
     ui.on_theme_changed(|dark| {
         prefs::update(|s| {
             s.theme = if dark {

@@ -242,28 +242,18 @@ pub fn fit_shown() {
     }
 }
 
-/// Windows moves a window while the button is held. Once it is released,
-/// the window goes back inside the screen and `save` keeps its place.
-pub fn after_drag(save: fn()) {
-    DRAGGING.with(|d| d.set(true));
-    let timer = std::rc::Rc::new(slint::Timer::default());
-    let keep = timer.clone();
-    let released = Cell::new(false);
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(50), move || {
-        if window::left_button_down() {
-            released.set(false);
-            return;
-        }
-        // One more round, so Windows' own move has really ended.
-        if !released.replace(true) {
-            return;
-        }
-        DRAGGING.with(|d| d.set(false));
-        forget_menu();
-        fit_shown();
-        save();
-        keep.stop();
-    });
+/// A drag (src/drag.rs) runs: the window is the drag's to move.
+pub fn set_dragging(on: bool) {
+    DRAGGING.with(|d| d.set(on));
+}
+
+/// A drag ended with the window where it is now: that is its place, kept
+/// inside the screen, and `save` keeps it.
+pub fn dropped(save: fn()) {
+    DRAGGING.with(|d| d.set(false));
+    forget_menu();
+    fit_shown();
+    save();
 }
 
 /// Monitors, resolution, scale or taskbar changed. Windows moves windows

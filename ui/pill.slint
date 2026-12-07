@@ -57,8 +57,11 @@ export component PillWindow inherits Window {
     // Shown (true) or going away (false); see `appear`.
     out property <bool> open;
 
-    // Pointer position in window coordinates.
+    // Pointer position in window coordinates. Then `drag-move` for each move
+    // while the button is held, and `drag-end` when it comes up (src/drag.rs).
     callback start-drag(length, length);
+    callback drag-move();
+    callback drag-end();
     // A click (not a drag) on the pill.
     callback expand();
     // The button is down on the pill (the panel gets ready), and up again.
@@ -184,12 +187,18 @@ export component PillWindow inherits Window {
                     self.dragging = false;
                     root.pressed();
                 } else if (event.kind != PointerEventKind.move) {
-                    // After `clicked`.
+                    // After `clicked`. Not on `cancel`: the button is still
+                    // held, and the drag ends once it is up (src/drag.rs).
+                    if (self.dragging && event.kind == PointerEventKind.up) {
+                        root.drag-end();
+                    }
                     root.released();
                 }
             }
             moved => {
-                if (self.pressed && !self.dragging && !root.locked
+                if (self.dragging) {
+                    root.drag-move();
+                } else if (self.pressed && !self.dragging && !root.locked
                     && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px)) {
                     self.dragging = true;
                     root.start-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
