@@ -14,13 +14,15 @@
 ;   entry goes only if it starts this folder (--forget-startup). The app
 ;   folder %LOCALAPPDATA%\ClaudeUsage (settings, cache, backups) stays.
 ;
-; Pages and texts: Ready to install (a white box of labels in place of the grey
-; ReadyMemo), Installing, Finish ("You're all set", the Finish button where
-; Cancel was), and a Cancel dialog of our own whose default is "Keep
+; Pages and texts: Ready to install (a white two-column table in place of the
+; grey ReadyMemo, then "After installing"), Installing (status, bar and a
+; grey note), Finish ("You're all set", three paragraphs, the Finish button
+; where Cancel was), and a Cancel dialog of our own whose default is "Keep
 ; installing" (TaskDialogMsgBox cannot pick its default button in Inno
 ; Setup 6.7). Inno's own wizard pictures stay. Every size goes through
 ; ScaleX / ScaleY, and text heights are measured, not fixed, so the spacing
-; is the same at every DPI.
+; is the same at every DPI. Setup's /LOG says whether the Ready page fits
+; and where the Finish page's lines are.
 
 #define AppName "Claude Usage"
 #ifndef AppVersion
@@ -31,6 +33,16 @@
 #endif
 #define AppExe "claude-usage.exe"
 #define BridgeExe "claude-usage-bridge.exe"
+
+; Ready page, "Disk space": what lands in {app} (the two exes and the
+; uninstaller, which is Inno's Setup.e32), rounded up to whole MB, taken
+; when the installer is built.
+#define BuiltSize(str Name) FileSize(AddBackslash(SourcePath) + BuildDir + "\" + Name)
+#if BuiltSize(AppExe) < 0 || BuiltSize(BridgeExe) < 0
+  #error The release exes are missing: build them first (scripts\build-installer.ps1).
+#endif
+#define InstalledBytes BuiltSize(AppExe) + BuiltSize(BridgeExe) + FileSize(CompilerPath + "Setup.e32")
+#define DiskMB (InstalledBytes + 1048575) / 1048576
 
 [Setup]
 ; Never change: Windows finds the installed app by it (updates, uninstall).
@@ -70,8 +82,8 @@ ReadyLabel2a=Click Install to continue.
 ReadyLabel2b=Click Install to continue.
 InstallingLabel=Please wait while [name] is installed.
 FinishedHeadingLabel=You're all set
-FinishedLabelNoIcons=[name] is ready and lives in the system tray, next to the clock.%n%nClick the tray icon to show or hide the widget. Don't see it? Check the hidden icons (^) on the taskbar.
-FinishedLabel=[name] is ready and lives in the system tray, next to the clock.%n%nClick the tray icon to show or hide the widget. Don't see it? Check the hidden icons (^) on the taskbar.
+FinishedLabelNoIcons=[name] is ready and lives in the system tray, next to the clock.%n%nClick the tray icon to show or hide the widget. Don't see it? Check the hidden icons (^) on the taskbar.%n%nYou can open [name] anytime from the Start menu.
+FinishedLabel=[name] is ready and lives in the system tray, next to the clock.%n%nClick the tray icon to show or hide the widget. Don't see it? Check the hidden icons (^) on the taskbar.%n%nYou can open [name] anytime from the Start menu.
 
 [Files]
 Source: "{#BuildDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
@@ -88,12 +100,21 @@ var
   // Where the Ready page's label was: the box goes there, the label below
   // it.
   ReadyTop: Integer;
-  // Ready: a 1 px #D0D0D0 frame (the outer panel) around a white panel of
-  // labels.
-  ReadyFrame, ReadyBox: TPanel;
-  LocationLabel, LocationText, ShortcutLabel, ShortcutText, KeptText: TNewStaticText;
-  // Finish: the second paragraph, below the first (FinishedLabel).
-  FinishedLabel2: TNewStaticText;
+  // Ready: a 1 px #D0D0D0 frame (the outer panel) around a white panel
+  // holding the table, a 1 px #E5E5E5 rule (a panel too) and a last line.
+  ReadyFrame, ReadyBox, ReadyRule: TPanel;
+  LocationLabel, LocationText, ShortcutLabel, ShortcutText, VersionLabel, VersionText,
+    DiskLabel, DiskText, KeptText: TNewStaticText;
+  // Ready, below the box: "After installing" and its three points, each a
+  // bullet in its own column and the text beside it.
+  AfterLabel: TNewStaticText;
+  AfterBullets, AfterTexts: array[0..2] of TNewStaticText;
+  // Installing: the grey note below the bar.
+  InstallingNote: TNewStaticText;
+  // Finish: the three paragraphs, in place of FinishedLabel.
+  FinishedTexts: array[0..2] of TNewStaticText;
+  // The Cancel dialog's client size, kept when it is shown.
+  CancelWidth, CancelHeight: Integer;
 
 function CreateRoundRectRgn(X1, Y1, X2, Y2, W, H: Integer): THandle;
   external 'CreateRoundRectRgn@gdi32.dll stdcall';
@@ -150,6 +171,27 @@ begin
   end;
 end;
 
+// How high `Caption` is in `Font`, wrapped at `Width`.
+function TextHeight(const Caption: String; Font: TFont; Width: Integer): Integer;
+var
+  Text: TNewStaticText;
+begin
+  Text := TNewStaticText.Create(WizardForm);
+  try
+    Text.Visible := False;
+    Text.Parent := WizardForm;
+    Text.Font.Assign(Font);
+    Text.AutoSize := False;
+    Text.WordWrap := True;
+    Text.Caption := Caption;
+    Text.SetBounds(0, 0, Width, ScaleY(8));
+    Text.AdjustHeight();
+    Result := Text.Height;
+  finally
+    Text.Free();
+  end;
+end;
+
 // A folder whole, on as many lines as `Width` needs: broken after a
 // backslash, never cut short with "...".
 function WrapPath(const Path: String; Width: Integer; Font: TFont): String;
@@ -191,9 +233,17 @@ begin
     CreateRoundRectRgn(0, 0, Panel.Width + 1, Panel.Height + 1, 2 * Radius, 2 * Radius), True);
 end;
 
+// A dark grey label of the Ready table's first column.
+function NewRowLabel(const Caption: String): TNewStaticText;
+begin
+  Result := NewLabel(WizardForm, ReadyBox, Caption);
+  Result.Font.Color := $5F5F5F;
+end;
+
 procedure CreateReadyBox();
 var
   Page: TWinControl;
+  I: Integer;
 begin
   Page := WizardForm.ReadyMemo.Parent;
   ReadyFrame := TPanel.Create(WizardForm);
@@ -206,85 +256,178 @@ begin
   ReadyBox.BevelOuter := bvNone;
   ReadyBox.ParentBackground := False;
   ReadyBox.Color := clWindow;
-  LocationLabel := NewLabel(WizardForm, ReadyBox, 'Install location:');
-  LocationLabel.Font.Color := $5F5F5F;
+  LocationLabel := NewRowLabel('Install location');
   LocationText := NewLabel(WizardForm, ReadyBox, '');
-  ShortcutLabel := NewLabel(WizardForm, ReadyBox, 'Start Menu shortcut:');
-  ShortcutLabel.Font.Color := $5F5F5F;
+  ShortcutLabel := NewRowLabel('Start Menu shortcut');
   ShortcutText := NewLabel(WizardForm, ReadyBox, '{#AppName}');
+  VersionLabel := NewRowLabel('Version');
+  VersionText := NewLabel(WizardForm, ReadyBox, '{#AppVersion}');
+  DiskLabel := NewRowLabel('Disk space');
+  DiskText := NewLabel(WizardForm, ReadyBox, 'About {#DiskMB} MB');
+  ReadyRule := TPanel.Create(WizardForm);
+  ReadyRule.Parent := ReadyBox;
+  ReadyRule.BevelOuter := bvNone;
+  ReadyRule.ParentBackground := False;
+  ReadyRule.Color := $E5E5E5;
   KeptText := NewLabel(WizardForm, ReadyBox, 'Your settings and usage history are kept.');
+
+  AfterLabel := NewLabel(WizardForm, Page, 'After installing');
+  AfterLabel.Font.Style := [fsBold];
+  for I := 0 to 2 do
+    AfterBullets[I] := NewLabel(WizardForm, Page, #$2022);
+  AfterTexts[0] := NewLabel(WizardForm, Page,
+    '{#AppName} runs in the system tray, next to the clock. Click its icon to show or hide the widget.');
+  AfterTexts[1] := NewLabel(WizardForm, Page, 'You can open it anytime from the Start menu.');
+  AfterTexts[2] := NewLabel(WizardForm, Page,
+    'If Claude Code isn''t connected yet, the widget walks you through it.');
 end;
 
 procedure InitializeWizard();
+var
+  I: Integer;
 begin
   AlignWithTitle();
   ReadyTop := WizardForm.ReadyLabel.Top;
   CreateReadyBox();
-  FinishedLabel2 := NewLabel(WizardForm, WizardForm.FinishedLabel.Parent, '');
+  InstallingNote := NewLabel(WizardForm, WizardForm.ProgressGauge.Parent,
+    'This only takes a few seconds. Your settings and usage history are kept.');
+  InstallingNote.Font.Color := $5F5F5F;
+  FinishedTexts[0] := NewLabel(WizardForm, WizardForm.FinishedLabel.Parent,
+    '{#AppName} is ready and lives in the system tray, next to the clock.');
+  FinishedTexts[1] := NewLabel(WizardForm, WizardForm.FinishedLabel.Parent,
+    'Click the tray icon to show or hide the widget. Don''t see it? Check the hidden icons (^) on the taskbar.');
+  FinishedTexts[2] := NewLabel(WizardForm, WizardForm.FinishedLabel.Parent,
+    'You can open {#AppName} anytime from the Start menu.');
+  for I := 0 to 2 do
+    FinishedTexts[I].Font.Assign(WizardForm.FinishedLabel.Font);
   // Installing: the status and the bar, not each file's path.
   WizardForm.FilenameLabel.Visible := False;
 end;
 
-// Ready: the box of labels where the memo was, as high as its lines (white,
-// a 1 px #D0D0D0 frame, 4 px corners, padding 10 × 12 px; labels dark grey,
-// their values 16 px in; 8 px between the groups), "Click Install to
-// continue." 12 px below it.
+// A row of the Ready table: the label in the first column (`Left` to
+// `ValueLeft`), the value from `ValueLeft` to `Right`, both from `Top`.
+// Returns the row's height, its higher cell's.
+function PlaceRow(Name, Value: TNewStaticText; Left, ValueLeft, Right, Top: Integer): Integer;
+begin
+  PlaceText(Name, Left, Top, ValueLeft - Left);
+  PlaceText(Value, ValueLeft, Top, Right - ValueLeft);
+  Result := Name.Height;
+  if Value.Height > Result then
+    Result := Value.Height;
+end;
+
+// Ready: the box where the memo was, as high as its lines:
+// white, a 1 px #D0D0D0 frame, 4 px corners, padding 12 x 14 px; a table of
+// two columns, the labels dark grey in a column 132 px wide, 6 px between
+// the rows; 10 px below it a 1 px #E5E5E5 rule, 10 px below that "Your
+// settings and usage history are kept.". 20 px below the box "After
+// installing" (bold), its points 4 px apart, each bullet in a column 14 px
+// wide so a second line starts under the text; "Click Install to
+// continue." 18 px below the last one. All of it within the page, which the
+// log says (it is not made to fit: no smaller font).
 procedure LayOutReadyPage();
 var
-  PadX, PadY, Indent, Gap, Inner, Y: Integer;
+  PadX, PadY, RowGap, Left, ValueLeft, Right, Y, I, Bullet: Integer;
 begin
   WizardForm.ReadyMemo.Visible := False;
-  PadX := ScaleX(12);
-  PadY := ScaleY(10);
-  Indent := ScaleX(16);
-  Gap := ScaleY(8);
+  PadX := ScaleX(14);
+  PadY := ScaleY(12);
+  RowGap := ScaleY(6);
   ReadyFrame.SetBounds(WizardForm.ReadyMemo.Left, ReadyTop, WizardForm.ReadyMemo.Width, ScaleY(40));
   ReadyBox.SetBounds(1, 1, ReadyFrame.Width - 2, ScaleY(38));
-  Inner := ReadyBox.Width - 2 * PadX;
+  Left := PadX;
+  ValueLeft := PadX + ScaleX(132);
+  Right := ReadyBox.Width - PadX;
 
   Y := PadY;
-  PlaceText(LocationLabel, PadX, Y, Inner);
-  Y := Y + LocationLabel.Height;
-  LocationText.Caption := WrapPath(ExpandConstant('{app}'), Inner - Indent, LocationText.Font);
-  PlaceText(LocationText, PadX + Indent, Y, Inner - Indent);
-  Y := Y + LocationText.Height + Gap;
-  PlaceText(ShortcutLabel, PadX, Y, Inner);
-  Y := Y + ShortcutLabel.Height;
-  PlaceText(ShortcutText, PadX + Indent, Y, Inner - Indent);
-  Y := Y + ShortcutText.Height + Gap;
-  PlaceText(KeptText, PadX, Y, Inner);
+  LocationText.Caption := WrapPath(ExpandConstant('{app}'), Right - ValueLeft, LocationText.Font);
+  Y := Y + PlaceRow(LocationLabel, LocationText, Left, ValueLeft, Right, Y) + RowGap;
+  Y := Y + PlaceRow(ShortcutLabel, ShortcutText, Left, ValueLeft, Right, Y) + RowGap;
+  Y := Y + PlaceRow(VersionLabel, VersionText, Left, ValueLeft, Right, Y) + RowGap;
+  Y := Y + PlaceRow(DiskLabel, DiskText, Left, ValueLeft, Right, Y) + ScaleY(10);
+  ReadyRule.SetBounds(Left, Y, Right - Left, 1);
+  Y := Y + 1 + ScaleY(10);
+  PlaceText(KeptText, Left, Y, Right - Left);
   Y := Y + KeptText.Height + PadY;
 
   ReadyBox.Height := Y;
   ReadyFrame.Height := Y + 2;
   RoundCorners(ReadyFrame, ScaleX(4));
   RoundCorners(ReadyBox, ScaleX(3));
-  WizardForm.ReadyLabel.Top := ReadyFrame.Top + ReadyFrame.Height + ScaleY(12);
+
+  Left := ReadyFrame.Left;
+  Right := ReadyFrame.Left + ReadyFrame.Width;
+  Bullet := ScaleX(14);
+  Y := ReadyFrame.Top + ReadyFrame.Height + ScaleY(20);
+  PlaceText(AfterLabel, Left, Y, Right - Left);
+  Y := Y + AfterLabel.Height + ScaleY(4);
+  for I := 0 to 2 do
+  begin
+    if I > 0 then
+      Y := Y + ScaleY(4);
+    PlaceText(AfterBullets[I], Left, Y, Bullet);
+    PlaceText(AfterTexts[I], Left + Bullet, Y, Right - Left - Bullet);
+    Y := Y + AfterTexts[I].Height;
+  end;
+  PlaceText(WizardForm.ReadyLabel, Left, Y + ScaleY(18), Right - Left);
+
+  Y := WizardForm.ReadyLabel.Top + WizardForm.ReadyLabel.Height;
+  if Y <= WizardForm.InnerNotebook.Height then
+    Log(Format('Ready page fits: content ends at %d of %d px.', [Y, WizardForm.InnerNotebook.Height]))
+  else
+    Log(Format('Ready page does NOT fit: content ends at %d, the page is %d px high.', [
+      Y, WizardForm.InnerNotebook.Height]));
 end;
 
-// Finish: the title, 14 px below it the first paragraph, 10 px below that
-// the second, 16 px below that "Launch Claude Usage"; each label as high as
-// its lines. The Finish button at the far right, where Cancel was.
+// Installing: the status 16 px below the header's line, the
+// bar 8 px below the status, the grey note 12 px below the bar.
+procedure LayOutInstallingPage();
+var
+  Status, Bar: TControl;
+  Top: Integer;
+begin
+  WizardForm.FilenameLabel.Visible := False;
+  Status := WizardForm.StatusLabel;
+  Bar := WizardForm.ProgressGauge;
+  // The page starts this far below the header's line already.
+  Top := ScaleY(16) - (WizardForm.InnerNotebook.Top - (WizardForm.Bevel1.Top + WizardForm.Bevel1.Height));
+  if Top < 0 then
+    Top := 0;
+  Status.Top := Top;
+  Bar.Top := Status.Top + Status.Height + ScaleY(8);
+  PlaceText(InstallingNote, Bar.Left, Bar.Top + Bar.Height + ScaleY(12), Bar.Width);
+end;
+
+// Finish: the title, 14 px below its text the first paragraph
+// (not Inno's gap of about 45 px), 10 px between the paragraphs, 16 px below
+// the third "Launch Claude Usage"; the title and each paragraph as high as
+// their lines. The paragraphs are labels of our own in place of
+// FinishedLabel, which is hidden. The Finish button at the far right, where
+// Cancel was.
 procedure LayOutFinishedPage();
 var
-  Left, Width: Integer;
+  Heading: TNewStaticText;
+  Left, Width, Y, I: Integer;
 begin
+  Heading := WizardForm.FinishedHeadingLabel;
   Left := WizardForm.FinishedLabel.Left;
   Width := WizardForm.FinishedLabel.Width;
-  PlaceText(WizardForm.FinishedHeadingLabel, WizardForm.FinishedHeadingLabel.Left,
-    WizardForm.FinishedHeadingLabel.Top, WizardForm.FinishedHeadingLabel.Width);
-  WizardForm.FinishedLabel.Caption :=
-    '{#AppName} is ready and lives in the system tray, next to the clock.';
-  PlaceText(WizardForm.FinishedLabel, Left,
-    WizardForm.FinishedHeadingLabel.Top + WizardForm.FinishedHeadingLabel.Height + ScaleY(14), Width);
-  FinishedLabel2.Font.Assign(WizardForm.FinishedLabel.Font);
-  FinishedLabel2.Caption :=
-    'Click the tray icon to show or hide the widget. Don''t see it? Check the hidden icons (^) on the taskbar.';
-  PlaceText(FinishedLabel2, Left,
-    WizardForm.FinishedLabel.Top + WizardForm.FinishedLabel.Height + ScaleY(10), Width);
-  WizardForm.RunList.Top := FinishedLabel2.Top + FinishedLabel2.Height + ScaleY(16);
+  WizardForm.FinishedLabel.Visible := False;
+  Heading.Height := TextHeight(Heading.Caption, Heading.Font, Heading.Width);
+  Y := Heading.Top + Heading.Height + ScaleY(14);
+  for I := 0 to 2 do
+  begin
+    if I > 0 then
+      Y := Y + ScaleY(10);
+    PlaceText(FinishedTexts[I], Left, Y, Width);
+    Y := Y + FinishedTexts[I].Height;
+  end;
+  WizardForm.RunList.Top := Y + ScaleY(16);
   WizardForm.NextButton.Left := WizardForm.CancelButton.Left + WizardForm.CancelButton.Width -
     WizardForm.NextButton.Width;
+  Log(Format('Finish page: title %d to %d, paragraphs at %d, %d, %d, launch box at %d.', [
+    Heading.Top, Heading.Top + Heading.Height, FinishedTexts[0].Top, FinishedTexts[1].Top,
+    FinishedTexts[2].Top, WizardForm.RunList.Top]));
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -292,7 +435,7 @@ begin
   if CurPageID = wpReady then
     LayOutReadyPage()
   else if CurPageID = wpInstalling then
-    WizardForm.FilenameLabel.Visible := False
+    LayOutInstallingPage()
   else if CurPageID = wpFinished then
     LayOutFinishedPage();
 end;
@@ -300,6 +443,22 @@ end;
 procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
 begin
   WizardForm.FilenameLabel.Visible := False;
+end;
+
+// Just before the Cancel dialog shows: if anything gave it another size
+// since it was laid out, back to its own, again in the middle of the
+// installer.
+procedure CancelFormShow(Sender: TObject);
+var
+  Form: TSetupForm;
+begin
+  Form := TSetupForm(Sender);
+  if (Form.ClientWidth <> CancelWidth) or (Form.ClientHeight <> CancelHeight) then
+  begin
+    Form.ClientWidth := CancelWidth;
+    Form.ClientHeight := CancelHeight;
+    Form.FlipAndCenterIfNeeded(True, WizardForm, False);
+  end;
 end;
 
 // "Cancel the installation?": in place of
@@ -310,6 +469,11 @@ end;
 // to the sentence, 20 px below it, then the grey footer with the buttons on
 // the right. The labels are measured in the dialog itself, so nothing is
 // left empty below the text.
+//
+// The client size is set after CreateCustomForm, width and height alike:
+// the size passed to CreateCustomForm is not kept as it is (the dialog came
+// out about 785 px wide at 125 % instead of 550, while the height, set
+// afterwards, was right), and is set again on show if it changed.
 function AskCancel(): Boolean;
 var
   Form: TSetupForm;
@@ -319,12 +483,15 @@ var
   CancelSetup, KeepInstalling: TNewButton;
   Pad, Width, FooterHeight, ButtonWidth, ButtonHeight: Integer;
 begin
-  Form := CreateCustomForm(ScaleX(440), ScaleY(140), True, True);
+  CancelWidth := ScaleX(440);
+  // Neither size may grow with WizardSizePercent.
+  Form := CreateCustomForm(CancelWidth, ScaleY(140), True, True);
   try
+    Form.ClientWidth := CancelWidth;
     Form.Caption := 'Setup - {#AppName}';
     Form.Color := clWindow;
     Pad := ScaleX(22);
-    Width := Form.ClientWidth - 2 * Pad;
+    Width := CancelWidth - 2 * Pad;
 
     // As the main instruction of a Windows task dialog: Segoe UI 12 pt,
     // blue #003E92.
@@ -338,18 +505,19 @@ begin
 
     ButtonHeight := WizardForm.CancelButton.Height;
     FooterHeight := ButtonHeight + ScaleY(24);
-    Form.ClientHeight := Text.Top + Text.Height + ScaleY(20) + FooterHeight;
+    CancelHeight := Text.Top + Text.Height + ScaleY(20) + FooterHeight;
+    Form.ClientHeight := CancelHeight;
 
     Footer := TPanel.Create(Form);
     Footer.Parent := Form;
     Footer.BevelOuter := bvNone;
     Footer.ParentBackground := False;
     Footer.Color := clBtnFace;
-    Footer.SetBounds(0, Form.ClientHeight - FooterHeight, Form.ClientWidth, FooterHeight);
+    Footer.SetBounds(0, CancelHeight - FooterHeight, CancelWidth, FooterHeight);
     Line := TBevel.Create(Form);
     Line.Parent := Footer;
     Line.Shape := bsTopLine;
-    Line.SetBounds(0, 0, Form.ClientWidth, ScaleY(2));
+    Line.SetBounds(0, 0, CancelWidth, ScaleY(2));
 
     CancelSetup := TNewButton.Create(Form);
     CancelSetup.Parent := Footer;
@@ -364,7 +532,7 @@ begin
     KeepInstalling.Cancel := True;
 
     ButtonWidth := Form.CalculateButtonWidth([CancelSetup.Caption, KeepInstalling.Caption]);
-    KeepInstalling.SetBounds(Form.ClientWidth - ScaleX(14) - ButtonWidth,
+    KeepInstalling.SetBounds(CancelWidth - ScaleX(14) - ButtonWidth,
       (FooterHeight - ButtonHeight) div 2, ButtonWidth, ButtonHeight);
     CancelSetup.SetBounds(KeepInstalling.Left - ScaleX(10) - ButtonWidth, KeepInstalling.Top,
       ButtonWidth, ButtonHeight);
@@ -372,6 +540,7 @@ begin
 
     // In the middle of the installer's window.
     Form.FlipAndCenterIfNeeded(True, WizardForm, False);
+    Form.OnShow := @CancelFormShow;
     // The close button gives mrCancel too.
     Result := Form.ShowModal() = mrAbort;
   finally
