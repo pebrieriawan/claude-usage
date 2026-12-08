@@ -14,9 +14,10 @@
 ;   entry goes only if it starts this folder (--forget-startup). The app
 ;   folder %LOCALAPPDATA%\ClaudeUsage (settings, cache, backups) stays.
 ;
-; Pages and texts: Ready to install (a white two-column table in place of the
-; grey ReadyMemo, then "After installing"), Installing (status, bar and a
-; grey note), Finish ("You're all set", three paragraphs, the Finish button
+; Pages and texts: a 1 px #D9D9D9 line the window's width below the header of
+; the pages that have one, each page starting 16 px below it; Ready to install
+; (a white two-column table in place of the grey ReadyMemo), Installing
+; (status, bar and a grey note), Finish ("You're all set", three paragraphs, the Finish button
 ; where Cancel was), and a Cancel dialog of our own whose default is "Keep
 ; installing" (TaskDialogMsgBox cannot pick its default button in Inno
 ; Setup 6.7). Inno's own wizard pictures stay. Every size goes through
@@ -35,14 +36,15 @@
 #define BridgeExe "claude-usage-bridge.exe"
 
 ; Ready page, "Disk space": what lands in {app} (the two exes and the
-; uninstaller, which is Inno's Setup.e32), rounded up to whole MB, taken
-; when the installer is built.
+; uninstaller, which is Inno's Setup.e32), in MB with one decimal ("16.8"),
+; taken when the installer is built.
 #define BuiltSize(str Name) FileSize(AddBackslash(SourcePath) + BuildDir + "\" + Name)
 #if BuiltSize(AppExe) < 0 || BuiltSize(BridgeExe) < 0
   #error The release exes are missing: build them first (scripts\build-installer.ps1).
 #endif
 #define InstalledBytes BuiltSize(AppExe) + BuiltSize(BridgeExe) + FileSize(CompilerPath + "Setup.e32")
-#define DiskMB (InstalledBytes + 1048575) / 1048576
+#define DiskTenths (InstalledBytes * 10 + 524288) / 1048576
+#define DiskMB Str(DiskTenths / 10) + "." + Str(DiskTenths % 10)
 
 [Setup]
 ; Never change: Windows finds the installed app by it (updates, uninstall).
@@ -97,18 +99,13 @@ Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: postinstal
 
 [Code]
 var
-  // Where the Ready page's label was: the box goes there, the label below
-  // it.
-  ReadyTop: Integer;
   // Ready: a 1 px #D0D0D0 frame (the outer panel) around a white panel
   // holding the table, a 1 px #E5E5E5 rule (a panel too) and a last line.
   ReadyFrame, ReadyBox, ReadyRule: TPanel;
   LocationLabel, LocationText, ShortcutLabel, ShortcutText, VersionLabel, VersionText,
     DiskLabel, DiskText, KeptText: TNewStaticText;
-  // Ready, below the box: "After installing" and its three points, each a
-  // bullet in its own column and the text beside it.
-  AfterLabel: TNewStaticText;
-  AfterBullets, AfterTexts: array[0..2] of TNewStaticText;
+  // The 1 px line below the header (Bevel1 does not show).
+  HeaderLine: TPanel;
   // Installing: the grey note below the bar.
   InstallingNote: TNewStaticText;
   // Finish: the three paragraphs, in place of FinishedLabel.
@@ -133,6 +130,34 @@ begin
   Indent := WizardForm.InnerNotebook.Left - WizardForm.PageNameLabel.Left;
   WizardForm.InnerNotebook.Left := WizardForm.PageNameLabel.Left;
   WizardForm.InnerNotebook.Width := WizardForm.InnerNotebook.Width + Indent;
+end;
+
+// The header's line: 1 px #D9D9D9, the window's width, right
+// below the header (title, text and the small picture on the right). It is on
+// the inner pages, the ones with a header, so not on Finish. The pages start
+// 16 px below it: the inner notebook is moved there, its bottom kept.
+procedure CreateHeaderLine();
+var
+  Header: TControl;
+  Top, Bottom: Integer;
+begin
+  Header := WizardForm.MainPanel;
+  WizardForm.Bevel1.Visible := False;
+  HeaderLine := TPanel.Create(WizardForm);
+  HeaderLine.Parent := WizardForm.InnerPage;
+  HeaderLine.BevelOuter := bvNone;
+  HeaderLine.ParentBackground := False;
+  HeaderLine.Color := $D9D9D9;
+  HeaderLine.SetBounds(0, Header.Top + Header.Height, WizardForm.InnerPage.ClientWidth, 1);
+  HeaderLine.Anchors := [akLeft, akTop, akRight];
+  HeaderLine.BringToFront();
+
+  Bottom := WizardForm.InnerNotebook.Top + WizardForm.InnerNotebook.Height;
+  Top := HeaderLine.Top + HeaderLine.Height + ScaleY(16);
+  Log(Format('Header line at %d, the pages start at %d (Inno: %d).', [
+    HeaderLine.Top, Top, WizardForm.InnerNotebook.Top]));
+  WizardForm.InnerNotebook.Top := Top;
+  WizardForm.InnerNotebook.Height := Bottom - Top;
 end;
 
 // A wrapping label on `Parent`, in its font.
@@ -243,7 +268,6 @@ end;
 procedure CreateReadyBox();
 var
   Page: TWinControl;
-  I: Integer;
 begin
   Page := WizardForm.ReadyMemo.Parent;
   ReadyFrame := TPanel.Create(WizardForm);
@@ -263,23 +287,13 @@ begin
   VersionLabel := NewRowLabel('Version');
   VersionText := NewLabel(WizardForm, ReadyBox, '{#AppVersion}');
   DiskLabel := NewRowLabel('Disk space');
-  DiskText := NewLabel(WizardForm, ReadyBox, 'About {#DiskMB} MB');
+  DiskText := NewLabel(WizardForm, ReadyBox, '{#DiskMB} MB');
   ReadyRule := TPanel.Create(WizardForm);
   ReadyRule.Parent := ReadyBox;
   ReadyRule.BevelOuter := bvNone;
   ReadyRule.ParentBackground := False;
   ReadyRule.Color := $E5E5E5;
   KeptText := NewLabel(WizardForm, ReadyBox, 'Your settings and usage history are kept.');
-
-  AfterLabel := NewLabel(WizardForm, Page, 'After installing');
-  AfterLabel.Font.Style := [fsBold];
-  for I := 0 to 2 do
-    AfterBullets[I] := NewLabel(WizardForm, Page, #$2022);
-  AfterTexts[0] := NewLabel(WizardForm, Page,
-    '{#AppName} runs in the system tray, next to the clock. Click its icon to show or hide the widget.');
-  AfterTexts[1] := NewLabel(WizardForm, Page, 'You can open it anytime from the Start menu.');
-  AfterTexts[2] := NewLabel(WizardForm, Page,
-    'If Claude Code isn''t connected yet, the widget walks you through it.');
 end;
 
 procedure InitializeWizard();
@@ -287,7 +301,7 @@ var
   I: Integer;
 begin
   AlignWithTitle();
-  ReadyTop := WizardForm.ReadyLabel.Top;
+  CreateHeaderLine();
   CreateReadyBox();
   InstallingNote := NewLabel(WizardForm, WizardForm.ProgressGauge.Parent,
     'This only takes a few seconds. Your settings and usage history are kept.');
@@ -316,24 +330,23 @@ begin
     Result := Value.Height;
 end;
 
-// Ready: the box where the memo was, as high as its lines:
+// Ready: the box at the page's top, 16 px below the header's
+// line, as high as its lines:
 // white, a 1 px #D0D0D0 frame, 4 px corners, padding 12 x 14 px; a table of
 // two columns, the labels dark grey in a column 132 px wide, 6 px between
 // the rows; 10 px below it a 1 px #E5E5E5 rule, 10 px below that "Your
-// settings and usage history are kept.". 20 px below the box "After
-// installing" (bold), its points 4 px apart, each bullet in a column 14 px
-// wide so a second line starts under the text; "Click Install to
-// continue." 18 px below the last one. All of it within the page, which the
-// log says (it is not made to fit: no smaller font).
+// settings and usage history are kept.". "Click Install to continue." 18 px
+// below the box. All of it within the page, which the log says (it is not
+// made to fit: no smaller font).
 procedure LayOutReadyPage();
 var
-  PadX, PadY, RowGap, Left, ValueLeft, Right, Y, I, Bullet: Integer;
+  PadX, PadY, RowGap, Left, ValueLeft, Right, Y: Integer;
 begin
   WizardForm.ReadyMemo.Visible := False;
   PadX := ScaleX(14);
   PadY := ScaleY(12);
   RowGap := ScaleY(6);
-  ReadyFrame.SetBounds(WizardForm.ReadyMemo.Left, ReadyTop, WizardForm.ReadyMemo.Width, ScaleY(40));
+  ReadyFrame.SetBounds(WizardForm.ReadyMemo.Left, 0, WizardForm.ReadyMemo.Width, ScaleY(40));
   ReadyBox.SetBounds(1, 1, ReadyFrame.Width - 2, ScaleY(38));
   Left := PadX;
   ValueLeft := PadX + ScaleX(132);
@@ -355,21 +368,8 @@ begin
   RoundCorners(ReadyFrame, ScaleX(4));
   RoundCorners(ReadyBox, ScaleX(3));
 
-  Left := ReadyFrame.Left;
-  Right := ReadyFrame.Left + ReadyFrame.Width;
-  Bullet := ScaleX(14);
-  Y := ReadyFrame.Top + ReadyFrame.Height + ScaleY(20);
-  PlaceText(AfterLabel, Left, Y, Right - Left);
-  Y := Y + AfterLabel.Height + ScaleY(4);
-  for I := 0 to 2 do
-  begin
-    if I > 0 then
-      Y := Y + ScaleY(4);
-    PlaceText(AfterBullets[I], Left, Y, Bullet);
-    PlaceText(AfterTexts[I], Left + Bullet, Y, Right - Left - Bullet);
-    Y := Y + AfterTexts[I].Height;
-  end;
-  PlaceText(WizardForm.ReadyLabel, Left, Y + ScaleY(18), Right - Left);
+  PlaceText(WizardForm.ReadyLabel, ReadyFrame.Left, ReadyFrame.Top + ReadyFrame.Height + ScaleY(18),
+    ReadyFrame.Width);
 
   Y := WizardForm.ReadyLabel.Top + WizardForm.ReadyLabel.Height;
   if Y <= WizardForm.InnerNotebook.Height then
@@ -379,21 +379,17 @@ begin
       Y, WizardForm.InnerNotebook.Height]));
 end;
 
-// Installing: the status 16 px below the header's line, the
-// bar 8 px below the status, the grey note 12 px below the bar.
+// Installing: the status at the page's top, 16 px below the
+// header's line, the bar 8 px below the status, the grey note 12 px below
+// the bar.
 procedure LayOutInstallingPage();
 var
   Status, Bar: TControl;
-  Top: Integer;
 begin
   WizardForm.FilenameLabel.Visible := False;
   Status := WizardForm.StatusLabel;
   Bar := WizardForm.ProgressGauge;
-  // The page starts this far below the header's line already.
-  Top := ScaleY(16) - (WizardForm.InnerNotebook.Top - (WizardForm.Bevel1.Top + WizardForm.Bevel1.Height));
-  if Top < 0 then
-    Top := 0;
-  Status.Top := Top;
+  Status.Top := 0;
   Bar.Top := Status.Top + Status.Height + ScaleY(8);
   PlaceText(InstallingNote, Bar.Left, Bar.Top + Bar.Height + ScaleY(12), Bar.Width);
 end;
