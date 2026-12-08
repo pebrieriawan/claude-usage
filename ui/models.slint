@@ -130,13 +130,17 @@ export component RangeButton inherits Rectangle {
     }
 }
 
-// Dotted grid line across the plot.
+// Grid line across the plot: close round dots, 1 px, as the design's
+// `stroke-dasharray: 0.1 3` with round caps (a dot every 3.1 px). Each dot
+// sits on whole pixels, so all are alike.
 component DottedLine inherits Rectangle {
     height: 1px;
-    for i in floor(root.width / 5px): Rectangle {
-        x: i * 5px;
-        width: 2px;
-        height: 1px;
+    property <length> dot: max(1phx, round(1px / 1phx) * 1phx);
+    for i in floor(root.width / 3.1px) + 1: Rectangle {
+        x: round(i * 3.1px / 1phx) * 1phx;
+        width: root.dot;
+        height: root.dot;
+        border-radius: root.dot / 2;
         background: Theme.chart-grid;
     }
 }

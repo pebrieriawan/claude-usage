@@ -251,6 +251,57 @@ pub fn favorite_color(snapshot: &Snapshot, rows: &[ModelRowView], palette: &Pale
 /// Left of it are the y labels.
 pub const PLOT_X: f32 = 34.0;
 pub const PLOT_MARGIN: f32 = 6.0;
+/// The least height of a value above 0 on the chart.
+pub const MIN_HEIGHT: f32 = 3.0;
+
+/// SVG path commands of a monotone cubic curve through `points`, ordered by
+/// x (Fritsch–Carlson):
+/// it passes through every point, and between two points it stays between
+/// their heights, so it never dips below 0 or overshoots a peak.
+pub fn monotone(points: &[(f32, f32)]) -> String {
+    let Some(&(x0, y0)) = points.first() else {
+        return String::new();
+    };
+    let mut out = format!("M{x0:.1} {y0:.1}");
+    let k = points.len();
+    if k < 2 {
+        return out;
+    }
+    let dx: Vec<f32> = points.windows(2).map(|w| w[1].0 - w[0].0).collect();
+    let slope: Vec<f32> = points
+        .windows(2)
+        .zip(&dx)
+        .map(|(w, dx)| (w[1].1 - w[0].1) / dx)
+        .collect();
+    let tangent: Vec<f32> = (0..k)
+        .map(|i| {
+            if i == 0 {
+                slope[0]
+            } else if i == k - 1 {
+                slope[k - 2]
+            } else {
+                let (m0, m1, h0, h1) = (slope[i - 1], slope[i], dx[i - 1], dx[i]);
+                if m0 * m1 <= 0.0 {
+                    0.0
+                } else {
+                    3.0 * (h0 + h1) / ((2.0 * h1 + h0) / m0 + (h1 + 2.0 * h0) / m1)
+                }
+            }
+        })
+        .collect();
+    for i in 0..k - 1 {
+        let ((xa, ya), (xb, yb)) = (points[i], points[i + 1]);
+        let h = dx[i] / 3.0;
+        out.push_str(&format!(
+            " C{:.1} {:.1} {:.1} {:.1} {xb:.1} {yb:.1}",
+            xa + h,
+            ya + tangent[i] * h,
+            xb - h,
+            yb - tangent[i + 1] * h
+        ));
+    }
+    out
+}
 
 /// Width and height of the chart. Compact has none.
 pub fn chart_size(size: WidgetSize, bar_view: bool, models: usize) -> (f32, f32) {
@@ -598,27 +649,23 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>, size:
             PLOT_X + plot_w * i as f32 / (nb - 1) as f32
         }
     };
+    // Any value above 0 stands at least `MIN_HEIGHT` above the zero line, so
+    // a model with tiny usage shows small bumps, not a flat line.
     let y = |v: u64| {
         if max == 0 {
-            bottom
-        } else {
-            bottom - (bottom - PLOT_MARGIN) * (v as f64 / max as f64) as f32
+            return bottom;
         }
+        let h = (bottom - PLOT_MARGIN) * (v as f64 / max as f64) as f32;
+        bottom - if v > 0 { h.max(MIN_HEIGHT) } else { h }
     };
     let path = |m: usize| {
-        let mut s = String::new();
-        let mut point = |i: usize, v: u64| {
-            let cmd = if s.is_empty() { 'M' } else { 'L' };
-            s.push_str(&format!("{cmd}{:.1} {:.1} ", x(i), y(v)));
-        };
-        for i in 0..nb {
-            point(i, value(i, m));
-        }
         // A single point still gets a visible line across the plot.
         if nb == 1 {
-            point(1, value(0, m));
+            let v = y(value(0, m));
+            return format!("M{:.1} {v:.1} L{:.1} {v:.1}", x(0), x(1));
         }
-        s.trim_end().to_string()
+        let points: Vec<(f32, f32)> = (0..nb).map(|i| (x(i), y(value(i, m)))).collect();
+        monotone(&points)
     };
 
     let lines: Vec<ChartLine> = shown
@@ -1148,9 +1195,9 @@ mod tests {
         );
         assert_eq!(c.area_model, 0);
         assert_eq!((c.y_max.as_str(), c.y_mid.as_str()), ("400", "200"));
-        assert!(c.lines[1]
-            .commands
-            .starts_with("M34.0 69.0 L73.4 6.0 L112.9 90.0"));
+        let big = &c.lines[1].commands;
+        assert!(big.starts_with("M34.0 69.0 C"), "{big}");
+        assert!(big.contains(" 73.4 6.0 C") && big.contains(" 112.9 90.0 C"), "{big}");
         assert!(c.area.ends_with("L310.0 90.0 L34.0 90.0 Z"));
         // 8 days: per day, ticks at days 0, ⅓, ⅔ and the last.
         assert_eq!(c.unit, Unit::Day);
@@ -1175,7 +1222,7 @@ mod tests {
         assert_eq!(c.lines.len(), 1);
         assert_eq!((c.lines[0].model, c.area_model), (1, 1));
         assert_eq!(c.y_max, "40");
-        assert!(c.lines[0].commands.contains("L112.9 6.0"));
+        assert!(c.lines[0].commands.contains(" 112.9 6.0 C"));
     }
 
     #[test]
@@ -1188,6 +1235,102 @@ mod tests {
         let zero = chart(&points(&[[0, 0], [0, 0]]), 2, None, SIZE, Range::AllTime);
         assert_eq!(zero.y_max, "");
         assert!(zero.lines[0].commands.contains("90.0"));
+    }
+
+    /// The points of `commands` (an M and cubic Cs, as `monotone` writes
+    /// them): every segment sampled at 64 steps, with its two end points.
+    fn sample(commands: &str) -> Vec<((f32, f32), (f32, f32), Vec<(f32, f32)>)> {
+        let mut parts = commands.split_whitespace();
+        let mut num = |s: Option<&str>| s.unwrap().trim_start_matches(['M', 'C']).parse::<f32>().unwrap();
+        let mut at = (num(parts.next()), num(parts.next()));
+        let mut out = Vec::new();
+        while let Some(first) = parts.next() {
+            assert!(first.starts_with('C'), "{commands}");
+            let c1 = (num(Some(first)), num(parts.next()));
+            let c2 = (num(parts.next()), num(parts.next()));
+            let end = (num(parts.next()), num(parts.next()));
+            let curve = (0..=64)
+                .map(|i| {
+                    let t = i as f32 / 64.0;
+                    let u = 1.0 - t;
+                    let f = |a: f32, b: f32, c: f32, d: f32| {
+                        u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+                    };
+                    (f(at.0, c1.0, c2.0, end.0), f(at.1, c1.1, c2.1, end.1))
+                })
+                .collect();
+            out.push((at, end, curve));
+            at = end;
+        }
+        out
+    }
+
+    #[test]
+    fn chart_curve_stays_between_its_points() {
+        // Spikes, plateaus, a lone day and long runs of 0, as real usage.
+        let values = [
+            0, 0, 900, 0, 0, 50, 0, 800, 790, 795, 0, 3, 0, 400, 1000, 20, 0, 0, 0, 600, 0,
+        ];
+        let daily: Vec<DayPoint> = values
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| DayPoint {
+                date: NaiveDate::from_ymd_opt(2026, 10, 1).unwrap() + Duration::days(i as i64),
+                tokens: vec![v],
+            })
+            .collect();
+        let bottom = SIZE.1 - PLOT_MARGIN;
+        let c = chart(&daily, 1, None, SIZE, Range::AllTime);
+        let segments = sample(&c.lines[0].commands);
+        assert_eq!(segments.len(), values.len() - 1);
+        for (i, (a, b, curve)) in segments.iter().enumerate() {
+            // Through every point, exactly where the hover's dot is.
+            assert!((a.1 - c.days[i].points[0].0).abs() <= 0.051, "point {i}");
+            assert!((b.1 - c.days[i + 1].points[0].0).abs() <= 0.051, "point {}", i + 1);
+            let (low, high) = (a.1.min(b.1), a.1.max(b.1));
+            for &(px, py) in curve {
+                // Never under the zero line, never over the peak (y grows down).
+                assert!(py <= bottom + 0.06, "segment {i} dips to {py}");
+                assert!(py >= PLOT_MARGIN - 0.06, "segment {i} overshoots to {py}");
+                // Between the heights of its two points: no bump of its own.
+                assert!((low - 0.06..=high + 0.06).contains(&py), "segment {i}: {py} not in {low}..{high}");
+                assert!((a.0 - 0.06..=b.0 + 0.06).contains(&px));
+            }
+        }
+        // The area under the line is the same curve.
+        assert!(c.area.starts_with(&c.lines[0].commands));
+    }
+
+    #[test]
+    fn monotone_curve_shapes() {
+        assert_eq!(monotone(&[]), "");
+        assert_eq!(monotone(&[(1.0, 2.0)]), "M1.0 2.0");
+        // Two points: a straight line.
+        assert_eq!(monotone(&[(0.0, 10.0), (30.0, 40.0)]), "M0.0 10.0 C10.0 20.0 20.0 30.0 30.0 40.0");
+        // A peak and a flat run are level at the turn.
+        assert_eq!(
+            monotone(&[(0.0, 90.0), (30.0, 6.0), (60.0, 90.0), (90.0, 90.0)]),
+            "M0.0 90.0 C10.0 62.0 20.0 6.0 30.0 6.0 C40.0 6.0 50.0 90.0 60.0 90.0 C70.0 90.0 80.0 90.0 90.0 90.0"
+        );
+    }
+
+    #[test]
+    fn chart_tiny_values_stand_3px_high() {
+        // 0.0001 % of the biggest day: still 3 px; 0 stays on the zero line.
+        let daily = points(&[[1_000_000, 1], [0, 0], [500_000, 0], [2, 0]]);
+        let bottom = SIZE.1 - PLOT_MARGIN;
+        let c = chart(&daily, 2, None, SIZE, Range::AllTime);
+        let small: Vec<f32> = c.days.iter().map(|d| d.points[0].0).collect();
+        assert_eq!(small, [bottom - MIN_HEIGHT, bottom, bottom, bottom]);
+        let big: Vec<f32> = c.days.iter().map(|d| d.points[1].0).collect();
+        assert_eq!(big, [PLOT_MARGIN, bottom, bottom - 42.0, bottom - MIN_HEIGHT]);
+        // The hover keeps the real numbers.
+        assert_eq!(c.days[0].points[0].1, "1");
+        assert_eq!(c.days[3].points[1].1, "2");
+        assert!(c.lines[0].commands.starts_with(&format!("M34.0 {:.1} C", bottom - MIN_HEIGHT)));
+        // A value bigger than 3 px keeps its own height.
+        let c = chart(&points(&[[100, 0], [10, 0]]), 1, None, SIZE, Range::AllTime);
+        assert!((c.days[1].points[0].0 - (bottom - 8.4)).abs() < 1e-4);
     }
 
     /// `days` days up to `today`, one model, `per_day` tokens each day.
