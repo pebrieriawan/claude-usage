@@ -78,6 +78,13 @@ OutputBaseFilename=ClaudeUsage-Setup-{#AppVersion}
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
+; Window titles: "Claude Usage Setup", no version, for Setup and
+; its message boxes; "Uninstall Claude Usage" for the uninstaller's window
+; and its message boxes (the confirmation, Disconnect).
+SetupAppTitle={#AppName} Setup
+SetupWindowTitle={#AppName} Setup
+UninstallAppTitle=Uninstall {#AppName}
+UninstallAppFullTitle=Uninstall {#AppName}
 WizardReady=Ready to install
 ReadyLabel1=[name] will be installed with these settings.
 ReadyLabel2a=Click Install to continue.
@@ -484,7 +491,7 @@ begin
   Form := CreateCustomForm(CancelWidth, ScaleY(140), True, True);
   try
     Form.ClientWidth := CancelWidth;
-    Form.Caption := 'Setup - {#AppName}';
+    Form.Caption := '{#AppName} Setup';
     Form.Color := clWindow;
     Pad := ScaleX(22);
     Width := CancelWidth - 2 * Pad;
