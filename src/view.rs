@@ -471,6 +471,26 @@ pub struct ChartDay {
     pub x: f32,
     /// Height (chart pixels) and tokens (`884M`) per line, as `Chart::lines`.
     pub points: Vec<(f32, String)>,
+    /// Top of the hover card, chart pixels: see `card_top`.
+    pub card_top: f32,
+}
+
+/// Height of the hover card: its date, then a row per line.
+pub fn card_height(rows: usize) -> f32 {
+    34.0 + 19.0 * rows as f32
+}
+
+/// Top of the hover card for points at heights `ys`:
+/// its middle level with the highest point, kept inside the
+/// chart, no higher than −2 px and its bottom no lower than the zero line
+/// `bottom`. Whole pixels, as the design.
+pub fn card_top(ys: &[f32], bottom: f32) -> f32 {
+    let height = card_height(ys.len());
+    let highest = ys.iter().copied().fold(f32::INFINITY, f32::min);
+    if !highest.is_finite() {
+        return -2.0;
+    }
+    (highest - height / 2.0).min(bottom - height).max(-2.0).round()
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -686,13 +706,18 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>, size:
     let days = buckets
         .iter()
         .enumerate()
-        .map(|(i, b)| ChartDay {
-            date: bucket_label(b, unit, i == nb - 1),
-            x: x(i),
-            points: shown
+        .map(|(i, b)| {
+            let points: Vec<(f32, String)> = shown
                 .iter()
                 .map(|&m| (y(value(i, m)), format::short(value(i, m))))
-                .collect(),
+                .collect();
+            let ys: Vec<f32> = points.iter().map(|p| p.0).collect();
+            ChartDay {
+                date: bucket_label(b, unit, i == nb - 1),
+                x: x(i),
+                card_top: card_top(&ys, bottom),
+                points,
+            }
         })
         .collect();
 
@@ -1312,6 +1337,66 @@ mod tests {
             monotone(&[(0.0, 90.0), (30.0, 6.0), (60.0, 90.0), (90.0, 90.0)]),
             "M0.0 90.0 C10.0 62.0 20.0 6.0 30.0 6.0 C40.0 6.0 50.0 90.0 60.0 90.0 C70.0 90.0 80.0 90.0 90.0 90.0"
         );
+    }
+
+    #[test]
+    fn card_top_follows_the_highest_point() {
+        // Spacious with 3 models: 180 px high, zero line at 174, card 91.
+        let bottom = 174.0;
+        assert_eq!(card_height(3), 91.0);
+        // A high point: the card would start above the chart, so at -2.
+        assert_eq!(card_top(&[6.0, 170.0, 174.0], bottom), -2.0);
+        // In the middle: its middle level with the point (100 - 45.5).
+        assert_eq!(card_top(&[100.0, 171.0, 174.0], bottom), 55.0);
+        // A low point: its bottom on the zero line (174 - 91).
+        assert_eq!(card_top(&[171.0, 174.0, 174.0], bottom), 83.0);
+        assert_eq!(card_top(&[174.0, 174.0, 174.0], bottom), 83.0);
+        // Several models: the highest point counts, wherever it is listed.
+        assert_eq!(card_top(&[174.0, 120.0, 150.0], bottom), 75.0);
+        assert_eq!(card_top(&[150.0, 174.0, 120.0], bottom), 75.0);
+        // One model: a smaller card (53 px), centred on 120.
+        assert_eq!(card_top(&[120.0], bottom), 94.0);
+        // Standard: 96 px high, zero line at 90, 3 rows: the card is
+        // nearly as high as the chart, so it stays at the top.
+        assert_eq!(card_top(&[6.0, 90.0, 90.0], 90.0), -2.0);
+        assert_eq!(card_top(&[90.0, 90.0, 90.0], 90.0), -1.0);
+        // Whole pixels; no points at all: the top.
+        assert_eq!(card_top(&[60.3], 174.0), 34.0);
+        assert_eq!(card_top(&[], 174.0), -2.0);
+    }
+
+    #[test]
+    fn chart_days_carry_the_card_top() {
+        // Spacious tank, 3 models (`chart_size`): 270 x 180.
+        let size = chart_size(WidgetSize::Spacious, false, 3);
+        assert_eq!(size, (270.0, 180.0));
+        let daily: Vec<DayPoint> = [[1000, 10, 0], [0, 0, 0], [400, 300, 5], [20, 1, 0]]
+            .iter()
+            .enumerate()
+            .map(|(i, v)| DayPoint {
+                date: NaiveDate::from_ymd_opt(2026, 10, 1).unwrap() + Duration::days(i as i64),
+                tokens: v.to_vec(),
+            })
+            .collect();
+        let c = chart(&daily, 3, None, size, Range::AllTime);
+        let tops: Vec<f32> = c.days.iter().map(|d| d.card_top).collect();
+        // Peak: top. Nothing: on the zero line. 400 of 1000: y 106.8, so
+        // 61.3 rounds to 61. 20 of 1000: y 170.6, low: on the zero line.
+        assert_eq!(tops, [-2.0, 83.0, 61.0, 83.0]);
+        // Each is `card_top` of that day's points.
+        for d in &c.days {
+            let ys: Vec<f32> = d.points.iter().map(|p| p.0).collect();
+            assert_eq!(d.card_top, card_top(&ys, 174.0));
+        }
+        // Focus on one model: a one-row card (53 px) follows that line.
+        let c = chart(&daily, 3, Some(1), size, Range::AllTime);
+        // 10 of 300: y 168.4, its middle would put the bottom past the zero
+        // line, so 174 - 53 = 121.
+        assert_eq!(c.days[0].card_top, 121.0);
+        assert_eq!(c.days[2].card_top, -2.0);
+        // Standard keeps the card at the top.
+        let c = chart(&daily, 3, None, chart_size(WidgetSize::Standard, false, 3), Range::AllTime);
+        assert!(c.days.iter().all(|d| d.card_top <= -1.0), "{:?}", c.days.iter().map(|d| d.card_top).collect::<Vec<_>>());
     }
 
     #[test]

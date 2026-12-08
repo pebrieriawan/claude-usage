@@ -492,6 +492,7 @@ impl App {
                     .map(|d| ChartDayData {
                         date: d.date.as_str().into(),
                         x: d.x,
+                        card_top: d.card_top,
                         points: model(
                             d.points
                                 .iter()

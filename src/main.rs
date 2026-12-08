@@ -406,7 +406,7 @@ pub(crate) fn show_size(ui: &AppWindow, size: WidgetSize) {
 
 /// Size › in the menu: that size, with its own layout. The panel's top-right
 /// corner stays where it is.
-fn choose_size(ui: &AppWindow, size: WidgetSize) {
+pub(crate) fn choose_size(ui: &AppWindow, size: WidgetSize) {
     if prefs::get().size == size {
         return;
     }

@@ -40,9 +40,11 @@
 //! - `polish` (steps 30-36): the widget stays on the
 //!   screen, the menu, the Connect screen, Not connected, the models' share,
 //!   the collapse/expand frames and "Last updated".
-//! - `hover` (steps 40-45): details under the pointer in the
+//! - `hover` (steps 40-46): details under the pointer in the
 //!   models' chart and the heatmap. The cards are found in the window's own
-//!   pixels, so their place is what was really drawn.
+//!   pixels, so their place is what was really drawn. Step 46: the chart's
+//!   card level with the hovered point in Standard and Spacious, light and
+//!   dark.
 //! - `latency` (steps 49-51): from the input to the first frame of collapse
 //!   and expand; `latency-pill`: the same, started as the pill.
 //!
@@ -2473,14 +2475,172 @@ fn check_chart(what: &str, x: f32) {
         .collect();
     let right = day.x + 12.0 + 140.0 <= ui().get_chart().width;
     let left = CHART.0 + if right { day.x + 12.0 } else { (day.x - 152.0).max(0.0) };
-    let top = CHART.1 - 2.0;
+    let (top, height, _) = card_level(&data, &day);
     let what = format!(
         "{what}: {} ({}), card on the {}",
         day.date,
         values.join(", "),
         if right { "right" } else { "left" }
     );
-    check_details(&what, MODELS_CARD, (left, top, left + 140.0, top + 34.0 + 19.0 * lines as f32));
+    check_details(&what, MODELS_CARD, (left, CHART.1 + top, left + 140.0, CHART.1 + top + height));
+}
+
+/// Where the hover card of `day` goes up and down,
+/// worked out here from the points: its top in the chart,
+/// its height, and whether it is level with the highest point, or held at
+/// the top or on the zero line. Also checks the app's `card_top` against it.
+fn card_level(data: &crate::ChartData, day: &crate::ChartDayData) -> (f32, f32, &'static str) {
+    let ys: Vec<f32> = (0..day.points.row_count()).filter_map(|l| day.points.row_data(l)).map(|p| p.y).collect();
+    let height = 34.0 + 19.0 * ys.len() as f32;
+    let highest = ys.iter().copied().fold(f32::INFINITY, f32::min);
+    // Its middle on the highest point, its bottom no lower than the zero
+    // line, its top no higher than 2 px above the chart.
+    let middle = highest - height / 2.0;
+    let floor = data.height - 6.0 - height;
+    let top = middle.min(floor).max(-2.0).round();
+    let how = if top <= -2.0 {
+        "at the top"
+    } else if top >= floor.round() {
+        "on the zero line"
+    } else {
+        "level with the highest point"
+    };
+    check(
+        near(day.card_top, top),
+        format!("{}: card_top {} instead of {top} (highest point {highest})", day.date, day.card_top),
+    );
+    (top, height, how)
+}
+
+/// The chart's top-left corner in the window, found by its grid.
+fn find_chart() -> Option<(f32, f32)> {
+    motion::record::skip_next();
+    let ui = ui();
+    let scale = ui.window().scale_factor();
+    let data = ui.get_chart();
+    let buf = ui.window().take_snapshot().ok()?;
+    let w = buf.width() as usize;
+    let pixel = |x: usize, y: usize| {
+        let p = buf.as_slice()[y * w + x];
+        [p.r, p.g, p.b]
+    };
+    let dark = ui.global::<Theme>().get_dark();
+    let size = (w, buf.height() as usize);
+    let (left, top) = repaint::find_chart(size, pixel, data.width - 34.0, data.height - 12.0, dark, scale)?;
+    Some((left as f32 / scale - 34.0, top as f32 / scale - 6.0))
+}
+
+/// 46: the card goes up and down with the hovered point, in Standard and
+/// Spacious, light and dark, with two sets of three models: a day whose
+/// highest point is high (the card at the top), low (on the zero line) and,
+/// where the chart is tall enough, between (level with it).
+fn card_levels(mut s: Script) -> Script {
+    s = s.then(0, || begin(46, "Chart: hover card level with the point"));
+    // The chart's place and the days to point at, for the case at hand.
+    let found: Rc<RefCell<Option<((f32, f32), Vec<(usize, &'static str)>)>>> = Rc::default();
+    for size in [settings::WidgetSize::Standard, settings::WidgetSize::Spacious] {
+        for dark in [false, true] {
+            for data in ["main", "many"] {
+                let case = format!("{} {} {data}", size.label(), if dark { "dark" } else { "light" });
+                let (f1, c1) = (found.clone(), case.clone());
+                s = s
+                    .then(60, move || {
+                        leave(ui().window());
+                        crate::choose_size(&ui(), size);
+                        if ui().global::<Theme>().get_dark() != dark {
+                            ui().global::<Theme>().invoke_toggle();
+                        }
+                        if let Some(d) = crate::demo::parse(data) {
+                            app::with_app(|a| a.set_store(d.store));
+                        }
+                    })
+                    // A new size may bring the pointer back: away again.
+                    .then(1800, || leave(ui().window()))
+                    .then(400, move || *f1.borrow_mut() = card_days(&c1, size));
+                for k in 0..3 {
+                    let (f2, f3, c2) = (found.clone(), found.clone(), case.clone());
+                    s = s
+                        .then(60, move || {
+                            let Some((origin, days)) = f2.borrow().clone() else { return };
+                            let data = ui().get_chart();
+                            if let Some(day) = days.get(k).and_then(|d| data.days.row_data(d.0)) {
+                                // A pixel inside the plot: the grid finds it within one.
+                                let x = day.x.clamp(35.0, data.width - 1.0);
+                                hover(ui().window(), (origin.0 + x, origin.1 + data.height / 2.0));
+                            }
+                        })
+                        .then(400, move || {
+                            let Some((origin, days)) = f3.borrow().clone() else { return };
+                            if let Some(&(i, how)) = days.get(k) {
+                                check_card_level(&c2, origin, i, how);
+                            }
+                        });
+                }
+            }
+        }
+    }
+    s.then(60, || {
+        leave(ui().window());
+        crate::choose_size(&ui(), settings::WidgetSize::Standard);
+        if ui().global::<Theme>().get_dark() {
+            ui().global::<Theme>().invoke_toggle();
+        }
+    })
+    .then(1800, || leave(ui().window()))
+}
+
+/// The chart's top-left corner and a day of each kind (the first found).
+fn card_days(case: &str, size: settings::WidgetSize) -> Option<((f32, f32), Vec<(usize, &'static str)>)> {
+    let Some(origin) = find_chart() else {
+        check(false, format!("{case}: the chart's grid was not found"));
+        snap(&format!("46-{}-no-chart", case.replace(' ', "-")), ui().window());
+        return None;
+    };
+    // The grid finds the plot within a pixel; the place in Standard is known.
+    let origin = if size == settings::WidgetSize::Standard {
+        let off = (origin.0 - CHART.0).abs().max((origin.1 - CHART.1).abs());
+        check(off <= 1.5, format!("{case}: chart at {origin:?}, not {CHART:?}"));
+        CHART
+    } else {
+        origin
+    };
+    let data = ui().get_chart();
+    let mut picked: Vec<(usize, &'static str)> = Vec::new();
+    for i in 0..data.days.row_count() {
+        let Some(day) = data.days.row_data(i) else { continue };
+        let (_, _, how) = card_level(&data, &day);
+        if !picked.iter().any(|p| p.1 == how) {
+            picked.push((i, how));
+        }
+    }
+    let kinds: Vec<&str> = picked.iter().map(|p| p.1).collect();
+    note(format!(
+        "{case}: chart at {:.0},{:.0}, {}x{}, days: {}",
+        origin.0,
+        origin.1,
+        data.width,
+        data.height,
+        kinds.join(", ")
+    ));
+    check(kinds.contains(&"at the top") && kinds.contains(&"on the zero line"), format!("{case}: not every kind of day"));
+    if size == settings::WidgetSize::Spacious {
+        check(kinds.contains(&"level with the highest point"), format!("{case}: no day with the card by its point"));
+    }
+    Some((origin, picked))
+}
+
+/// The card of day `i`, pointed at, is where `card_level` puts it, inside
+/// the chart box (2 px above it at most).
+fn check_card_level(case: &str, origin: (f32, f32), i: usize, how: &str) {
+    let data = ui().get_chart();
+    let Some(day) = data.days.row_data(i) else { return };
+    let area = (origin.0 - 2.0, origin.1 - 6.0, origin.0 + data.width + 2.0, origin.1 + data.height + 2.0);
+    let right = day.x + 12.0 + 140.0 <= data.width;
+    let left = origin.0 + if right { day.x + 12.0 } else { (day.x - 152.0).max(0.0) };
+    let (top, height, _) = card_level(&data, &day);
+    let top = origin.1 + top;
+    check_details(&format!("{case}, {}: {how}", day.date), area, (left, top, left + 140.0, top + height));
+    snap(&format!("46-{}-{}", case.replace(' ', "-"), how.replace(' ', "-")), ui().window());
 }
 
 fn point_day(week: usize, row: usize) {
@@ -2710,7 +2870,7 @@ fn hover_details() {
         })
         .then(600, || begin(44, "Idle on the heatmap"));
     s = idle_cpu(s, "pointer still on a day");
-    s.then(0, || {
+    s = s.then(0, || {
         // 45. A double-click on a chart still collapses, and the
         // card is gone when the window opens again.
         begin(45, "Collapse from a chart");
@@ -2737,10 +2897,13 @@ fn hover_details() {
     .then(60, || {
         check_chart("pointed at again", 0.3);
         leave(ui().window());
-        check_real_untouched();
-        finish();
-    })
-    .play();
+    });
+    card_levels(s)
+        .then(0, || {
+            check_real_untouched();
+            finish();
+        })
+        .play();
 }
 
 /// Tells the widget's own hidden window that the screens changed.

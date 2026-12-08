@@ -286,34 +286,54 @@ fn set_layout(ui: &AppWindow, state: &Rc<RefCell<app::App>>, case: Case) {
     ui.global::<crate::Waves>().invoke_stir(-1);
 }
 
-/// The chart's top grid line (its highest value): the left end of the
-/// plot and the line's row, in physical pixels. It is the topmost row of
-/// dots in the grid's colour that spans the plot. (The zero line is under
-/// the lines of models with little use, so it cannot be found by colour.)
 fn top_line(screen: &Screen, plot: f32, drop: f32, case: Case) -> Option<(usize, usize)> {
-    let grid: [i32; 3] = if case.dark { [0x55, 0x55, 0x5D] } else { [0xCF, 0xCF, 0xC9] };
-    let card: [i32; 3] = if case.dark { [0x23, 0x23, 0x26] } else { [0xF7, 0xF7, 0xF5] };
-    let span = plot * case.scale;
+    let pixel = |x: usize, y: usize| {
+        let p = screen.buffer[y * screen.width + x];
+        [p.red, p.green, p.blue]
+    };
+    find_chart((screen.width, screen.height), pixel, plot, drop, case.dark, case.scale)
+}
+
+/// The chart's top grid line (its highest value) in a picture of the
+/// window `size` big: the left end of the plot and the line's row, in
+/// physical pixels. It is the topmost row of dots in the grid's colour that
+/// spans the plot, with the middle line half the `drop` lower. (The zero
+/// line is under the lines of models with little use, so it cannot be found
+/// by colour.) Also used by `--selftest hover`.
+pub fn find_chart(
+    size: (usize, usize),
+    pixel: impl Fn(usize, usize) -> [u8; 3],
+    plot: f32,
+    drop: f32,
+    dark: bool,
+    scale: f32,
+) -> Option<(usize, usize)> {
+    let (width, height) = size;
+    let grid: [i32; 3] = if dark { [0x55, 0x55, 0x5D] } else { [0xCF, 0xCF, 0xC9] };
+    let card: [i32; 3] = if dark { [0x23, 0x23, 0x26] } else { [0xF7, 0xF7, 0xF5] };
+    let span = plot * scale;
     let dots = plot / 3.1;
     // A dot's pixels, also where a 2 px dot's round corners are lighter.
-    let dot = |p: &PremultipliedRgbaColor| {
-        let c = [p.red as i32, p.green as i32, p.blue as i32];
-        (0..3).all(|i| (c[i] - grid[i]).abs() <= (grid[i] - card[i]).abs() * 2 / 5 + 2)
+    let dot = |x: usize, y: usize| {
+        let c = pixel(x, y);
+        (0..3).all(|i| (c[i] as i32 - grid[i]).abs() <= (grid[i] - card[i]).abs() * 2 / 5 + 2)
     };
     // The right end of a dotted line in row `y` (nothing is right of the
     // line in its row; the lines of the models cross it, and a label may be
     // left of it) and whether it has the dots of one.
     let line = |y: usize| -> Option<usize> {
-        let row = screen.buffer.get(y * screen.width..(y + 1) * screen.width)?;
-        let last = (0..screen.width).rev().find(|&x| dot(&row[x]))?;
+        if y >= height {
+            return None;
+        }
+        let last = (0..width).rev().find(|&x| dot(x, y))?;
         let first = last as f32 - span - 1.0;
-        let n = (0..=last).filter(|&x| x as f32 >= first && dot(&row[x])).count() as f32;
-        (n >= 0.6 * dots && n <= 2.0 * dots * case.scale.max(1.0)).then_some(last)
+        let n = (0..=last).filter(|&x| x as f32 >= first && dot(x, y)).count() as f32;
+        (n >= 0.6 * dots && n <= 2.0 * dots * scale.max(1.0)).then_some(last)
     };
-    for y in 0..screen.height {
+    for y in 0..height {
         let Some(last) = line(y) else { continue };
         // The middle line, half the drop lower, ends at the same place.
-        let mid = y as f32 + drop / 2.0 * case.scale;
+        let mid = y as f32 + drop / 2.0 * scale;
         let found = [mid.floor() as usize, mid.ceil() as usize, mid.round() as usize + 1]
             .into_iter()
             .any(|m| line(m).is_some_and(|l| l.abs_diff(last) <= 2));
