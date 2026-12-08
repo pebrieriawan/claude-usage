@@ -252,7 +252,7 @@ pub fn favorite_color(snapshot: &Snapshot, rows: &[ModelRowView], palette: &Pale
 pub const PLOT_X: f32 = 34.0;
 pub const PLOT_MARGIN: f32 = 6.0;
 /// The least height of a value above 0 on the chart.
-pub const MIN_HEIGHT: f32 = 3.0;
+pub const MIN_HEIGHT: f32 = 6.0;
 
 /// SVG path commands of a monotone cubic curve through `points`, ordered by
 /// x (Fritsch–Carlson):
@@ -471,8 +471,36 @@ pub struct ChartDay {
     pub x: f32,
     /// Height (chart pixels) and tokens (`884M`) per line, as `Chart::lines`.
     pub points: Vec<(f32, String)>,
+    /// Left of the hover card, chart pixels: see `card_left`.
+    pub card_left: f32,
     /// Top of the hover card, chart pixels: see `card_top`.
     pub card_top: f32,
+}
+
+/// Width of the hover card, and the room between it and the guide.
+pub const CARD_WIDTH: f32 = 140.0;
+pub const CARD_GAP: f32 = 12.0;
+/// The least room between the hover card's bottom and the zero line.
+pub const CARD_FLOOR: f32 = 8.0;
+
+/// Left of the hover card for the guide at `x` in a chart `width` wide:
+/// `CARD_GAP` right of the guide while
+/// it fits inside the chart, else as far left of it. Where it fits on
+/// neither side (in a chart narrower than twice the gap and the card, the
+/// guide near the middle) it still keeps that room, on the side where it
+/// leaves the chart less, by 17 px at most (Spacious, tank): it never
+/// covers the guide or its dots. Whole pixels, as the design.
+pub fn card_left(x: f32, width: f32) -> f32 {
+    let right = x + CARD_GAP;
+    let left = x - CARD_GAP - CARD_WIDTH;
+    let left_over = -left;
+    let right_over = right + CARD_WIDTH - width;
+    let at = if right_over <= 0.0 || (left_over > 0.0 && right_over <= left_over) {
+        right
+    } else {
+        left
+    };
+    at.round()
 }
 
 /// Height of the hover card: its date, then a row per line.
@@ -482,15 +510,15 @@ pub fn card_height(rows: usize) -> f32 {
 
 /// Top of the hover card for points at heights `ys`:
 /// its middle level with the highest point, kept inside the
-/// chart, no higher than −2 px and its bottom no lower than the zero line
-/// `bottom`. Whole pixels, as the design.
+/// chart, no higher than −2 px and its bottom at least `CARD_FLOOR` above
+/// the zero line `bottom`. Whole pixels, as the design.
 pub fn card_top(ys: &[f32], bottom: f32) -> f32 {
     let height = card_height(ys.len());
     let highest = ys.iter().copied().fold(f32::INFINITY, f32::min);
     if !highest.is_finite() {
         return -2.0;
     }
-    (highest - height / 2.0).min(bottom - height).max(-2.0).round()
+    (highest - height / 2.0).min(bottom - CARD_FLOOR - height).max(-2.0).round()
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -715,6 +743,7 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>, size:
             ChartDay {
                 date: bucket_label(b, unit, i == nb - 1),
                 x: x(i),
+                card_left: card_left(x(i), width),
                 card_top: card_top(&ys, bottom),
                 points,
             }
@@ -1238,7 +1267,8 @@ mod tests {
         assert_eq!(c.days[7].x, 310.0);
         assert_eq!(
             c.days[1].points,
-            [(90.0 - 84.0 * 0.05, "20".to_string()), (6.0, "400".to_string())]
+            // 20 of 400 would be 4.2 px high: `MIN_HEIGHT`.
+            [(90.0 - MIN_HEIGHT, "20".to_string()), (6.0, "400".to_string())]
         );
 
         // Focus on the small model: the y axis fits it.
@@ -1348,9 +1378,14 @@ mod tests {
         assert_eq!(card_top(&[6.0, 170.0, 174.0], bottom), -2.0);
         // In the middle: its middle level with the point (100 - 45.5).
         assert_eq!(card_top(&[100.0, 171.0, 174.0], bottom), 55.0);
-        // A low point: its bottom on the zero line (174 - 91).
-        assert_eq!(card_top(&[171.0, 174.0, 174.0], bottom), 83.0);
-        assert_eq!(card_top(&[174.0, 174.0, 174.0], bottom), 83.0);
+        // A low point: its bottom 8 px above the zero line (174 - 8 - 91),
+        // also with every value 0.
+        assert_eq!(card_top(&[168.0, 174.0, 174.0], bottom), 75.0);
+        assert_eq!(card_top(&[174.0, 174.0, 174.0], bottom), 75.0);
+        // Just above that: level with the point (124 - 45.5 = 78.5 > 75 is
+        // too low; 110 - 45.5 = 64.5 is not).
+        assert_eq!(card_top(&[124.0, 174.0, 174.0], bottom), 75.0);
+        assert_eq!(card_top(&[110.0, 174.0, 174.0], bottom), 65.0);
         // Several models: the highest point counts, wherever it is listed.
         assert_eq!(card_top(&[174.0, 120.0, 150.0], bottom), 75.0);
         assert_eq!(card_top(&[150.0, 174.0, 120.0], bottom), 75.0);
@@ -1359,7 +1394,7 @@ mod tests {
         // Standard: 96 px high, zero line at 90, 3 rows: the card is
         // nearly as high as the chart, so it stays at the top.
         assert_eq!(card_top(&[6.0, 90.0, 90.0], 90.0), -2.0);
-        assert_eq!(card_top(&[90.0, 90.0, 90.0], 90.0), -1.0);
+        assert_eq!(card_top(&[90.0, 90.0, 90.0], 90.0), -2.0);
         // Whole pixels; no points at all: the top.
         assert_eq!(card_top(&[60.3], 174.0), 34.0);
         assert_eq!(card_top(&[], 174.0), -2.0);
@@ -1380,9 +1415,10 @@ mod tests {
             .collect();
         let c = chart(&daily, 3, None, size, Range::AllTime);
         let tops: Vec<f32> = c.days.iter().map(|d| d.card_top).collect();
-        // Peak: top. Nothing: on the zero line. 400 of 1000: y 106.8, so
-        // 61.3 rounds to 61. 20 of 1000: y 170.6, low: on the zero line.
-        assert_eq!(tops, [-2.0, 83.0, 61.0, 83.0]);
+        // Peak: top. Nothing: 8 px above the zero line. 400 of 1000: y
+        // 106.8, so 61.3 rounds to 61. 20 of 1000: 6 px high, low: 8 px
+        // above the zero line.
+        assert_eq!(tops, [-2.0, 75.0, 61.0, 75.0]);
         // Each is `card_top` of that day's points.
         for d in &c.days {
             let ys: Vec<f32> = d.points.iter().map(|p| p.0).collect();
@@ -1390,18 +1426,65 @@ mod tests {
         }
         // Focus on one model: a one-row card (53 px) follows that line.
         let c = chart(&daily, 3, Some(1), size, Range::AllTime);
-        // 10 of 300: y 168.4, its middle would put the bottom past the zero
-        // line, so 174 - 53 = 121.
-        assert_eq!(c.days[0].card_top, 121.0);
+        // 10 of 300: 6 px high, y 168; its middle would put the bottom too
+        // low, so 174 - 8 - 53 = 113.
+        assert_eq!(c.days[0].card_top, 113.0);
         assert_eq!(c.days[2].card_top, -2.0);
         // Standard keeps the card at the top.
         let c = chart(&daily, 3, None, chart_size(WidgetSize::Standard, false, 3), Range::AllTime);
-        assert!(c.days.iter().all(|d| d.card_top <= -1.0), "{:?}", c.days.iter().map(|d| d.card_top).collect::<Vec<_>>());
+        assert!(c.days.iter().all(|d| d.card_top == -2.0), "{:?}", c.days.iter().map(|d| d.card_top).collect::<Vec<_>>());
     }
 
     #[test]
-    fn chart_tiny_values_stand_3px_high() {
-        // 0.0001 % of the biggest day: still 3 px; 0 stays on the zero line.
+    fn card_left_keeps_beside_the_guide() {
+        // Standard, 280 wide: right of the guide while it fits.
+        assert_eq!(card_left(34.0, 280.0), 46.0);
+        assert_eq!(card_left(128.0, 280.0), 140.0);
+        // From 128 to 152 it fits on neither side: the side it leaves the
+        // chart less, still 12 px away (it was pushed to 0, over the guide:
+        // Last 30 days, Nov 22 at x 144).
+        assert_eq!(card_left(130.0, 280.0), 142.0);
+        assert_eq!(card_left(140.0, 280.0), 152.0);
+        assert_eq!(card_left(144.0, 280.0), -8.0);
+        // Then left of the guide.
+        assert_eq!(card_left(152.0, 280.0), 0.0);
+        assert_eq!(card_left(280.0, 280.0), 128.0);
+        // Spacious, tank, 270 wide: 17 px out at most, by the middle.
+        assert_eq!(card_left(135.0, 270.0), 147.0);
+        assert_eq!(card_left(136.0, 270.0), -16.0);
+        // Spacious, bar, 430 wide: always fits on one side.
+        assert_eq!(card_left(200.0, 430.0), 212.0);
+        assert_eq!(card_left(300.0, 430.0), 148.0);
+        // Anywhere: 12 px beside the guide (half a pixel for the rounding),
+        // never over it, and out of the chart only where it must be.
+        for width in [280.0f32, 270.0, 430.0] {
+            let most = (CARD_GAP + CARD_WIDTH - width / 2.0).max(0.0) + 0.5;
+            for k in 0..=((width - PLOT_X) * 10.0) as i32 {
+                let x = PLOT_X + k as f32 / 10.0;
+                let l = card_left(x, width);
+                let right = (l - (x + CARD_GAP)).abs() <= 0.5;
+                let left = (x - CARD_GAP - (l + CARD_WIDTH)).abs() <= 0.5;
+                assert!(right || left, "{width}: guide {x}, card at {l}");
+                assert!(-l <= most && l + CARD_WIDTH - width <= most, "{width}: guide {x}, card at {l}");
+            }
+        }
+    }
+
+    #[test]
+    fn chart_days_carry_the_card_left() {
+        let daily = points(&[[5, 1], [3, 0], [4, 2], [1, 1], [2, 0]]);
+        let c = chart(&daily, 2, None, (280.0, 96.0), Range::AllTime);
+        // x 34, 95.5, 157, 218.5, 280.
+        let lefts: Vec<f32> = c.days.iter().map(|d| d.card_left).collect();
+        assert_eq!(lefts, [46.0, 108.0, 5.0, 67.0, 128.0]);
+        for d in &c.days {
+            assert_eq!(d.card_left, card_left(d.x, 280.0));
+        }
+    }
+
+    #[test]
+    fn chart_tiny_values_stand_6px_high() {
+        // 0.0001 % of the biggest day: still 6 px; 0 stays on the zero line.
         let daily = points(&[[1_000_000, 1], [0, 0], [500_000, 0], [2, 0]]);
         let bottom = SIZE.1 - PLOT_MARGIN;
         let c = chart(&daily, 2, None, SIZE, Range::AllTime);
@@ -1413,7 +1496,7 @@ mod tests {
         assert_eq!(c.days[0].points[0].1, "1");
         assert_eq!(c.days[3].points[1].1, "2");
         assert!(c.lines[0].commands.starts_with(&format!("M34.0 {:.1} C", bottom - MIN_HEIGHT)));
-        // A value bigger than 3 px keeps its own height.
+        // A value bigger than 6 px keeps its own height.
         let c = chart(&points(&[[100, 0], [10, 0]]), 1, None, SIZE, Range::AllTime);
         assert!((c.days[1].points[0].0 - (bottom - 8.4)).abs() < 1e-4);
     }

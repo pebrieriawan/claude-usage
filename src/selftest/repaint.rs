@@ -338,7 +338,12 @@ pub fn find_chart(
             .into_iter()
             .any(|m| line(m).is_some_and(|l| l.abs_diff(last) <= 2));
         if found {
-            return Some(((last as f32 - span).round().max(0.0) as usize, y));
+            // The last dot (ui/models.slint, `DottedLine`) is the n-th,
+            // `round(n * 3.1 px)` from the plot's left, a pixel (or two) wide.
+            let n = (plot / 3.1).floor();
+            let dot = scale.round().max(1.0);
+            let left = last as f32 + 1.0 - dot - (n * 3.1 * scale).round();
+            return Some((left.max(0.0) as usize, y));
         }
     }
     None

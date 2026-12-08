@@ -418,7 +418,7 @@ pub(crate) fn choose_size(ui: &AppWindow, size: WidgetSize) {
 }
 
 /// Display › in the menu: tank or bar view.
-fn choose_view(ui: &AppWindow, bar: bool) {
+pub(crate) fn choose_view(ui: &AppWindow, bar: bool) {
     if ui.get_bar_view() == bar {
         return;
     }
