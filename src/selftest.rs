@@ -44,8 +44,8 @@
 //!   models' chart and the heatmap. The cards are found in the window's own
 //!   pixels, so their place is what was really drawn. Step 46: the chart's
 //!   card level with the hovered point in Standard and Spacious, light and
-//!   dark; step 47: beside the guide, never over it, every day, size, view,
-//!   theme and range.
+//!   dark; step 47: beside the guide, never over it, inside the Models card,
+//!   every day, size, view, theme and range.
 //! - `latency` (steps 49-51): from the input to the first frame of collapse
 //!   and expand; `latency-pill`: the same, started as the pill.
 //!
@@ -2481,27 +2481,39 @@ fn check_chart(what: &str, x: f32) {
     check_details(&what, MODELS_CARD, (left, CHART.1 + top, left + 140.0, CHART.1 + top + height));
 }
 
+/// From the chart's sides to the inside of the Models card's border (15 px
+/// padding, less the 1 px border); step 47 finds it in the pixels.
+const CARD_BOX: f32 = 14.0;
+
 /// Where the hover card of `day` goes across,
-/// worked out here: 12 px right of the guide while it fits inside
-/// the chart, else 12 px left of it; where neither fits, still 12 px away,
-/// on the side that leaves the chart less. Its left in the chart, and which
-/// side. Also checks the app's `card_left` against it.
+/// worked out here, inside the Models card (`CARD_BOX` past the
+/// chart's sides): 12 px right of the guide where it fits, else 12 px left
+/// of it where it fits; where neither fits, against the Models card's edge
+/// on the side with more room, closer to the guide but 8 px away at least.
+/// Its left in the chart, and which side. Also checks the app's `card_left`
+/// against it.
 fn card_side(data: &crate::ChartData, day: &crate::ChartDayData) -> (f32, &'static str) {
+    let (lo, hi) = (-CARD_BOX, data.width + CARD_BOX);
     let (right, left) = (day.x + 12.0, day.x - 12.0 - 140.0);
-    let over_right = (right + 140.0 - data.width).max(0.0);
-    let over_left = (-left).max(0.0);
-    let (at, side) = match (over_right, over_left) {
-        (r, _) if r == 0.0 => (right, "on the right"),
-        (_, l) if l == 0.0 => (left, "on the left"),
-        (r, l) if r <= l => (right, "on the right, out of the chart"),
-        _ => (left, "on the left, out of the chart"),
+    let (at, side) = if right + 140.0 <= hi {
+        (right.round(), "on the right")
+    } else if left >= lo {
+        (left.round(), "on the left")
+    } else if hi - day.x >= day.x - lo {
+        ((hi - 140.0).round().max((day.x + 8.0).ceil()), "on the right, closer")
+    } else {
+        (lo.round().min((day.x - 8.0 - 140.0).floor()), "on the left, closer")
     };
-    let at = at.round();
     check(
         near(day.card_left, at),
         format!("{}: card_left {} instead of {at} (guide at {})", day.date, day.card_left, day.x),
     );
     (at, side)
+}
+
+/// The room between the card at `left` and the guide at `x`.
+fn card_gap(left: f32, x: f32) -> f32 {
+    if left > x { left - x } else { x - (left + 140.0) }
 }
 
 /// Where the hover card of `day` goes up and down,
@@ -2609,12 +2621,13 @@ fn card_levels(mut s: Script) -> Script {
     .then(1800, || leave(ui().window()))
 }
 
-/// 47: the card never covers the guide or its dots: every day of the
-/// chart pointed at, in Standard and Spacious, tank and bar, light and
-/// dark, each range. Its edge by the guide is found in the pixels.
+/// 47: the card never covers the guide or its dots and stays inside the
+/// Models card: every day of the chart pointed at, in Standard and
+/// Spacious, tank and bar, light and dark, each range. The guide, the
+/// card's edges and the Models card's border are found in the pixels.
 fn beside_the_guide(mut s: Script) -> Script {
     use claude_usage::store::Range;
-    s = s.then(0, || begin(47, "Chart: hover card beside the guide, never over it"));
+    s = s.then(0, || begin(47, "Chart: hover card beside the guide, never over it, inside the Models card"));
     // The chart's place, and the window before the pointer came.
     type Found = Option<((f32, f32), (Vec<[u8; 3]>, usize))>;
     let origin: Rc<RefCell<Found>> = Rc::default();
@@ -2706,10 +2719,30 @@ fn pixels() -> Option<(Vec<[u8; 3]>, usize)> {
     Some((buf.as_slice().iter().map(|p| [p.r, p.g, p.b]).collect(), buf.width() as usize))
 }
 
+/// The inside of the Models card's border, left and right, logical
+/// pixels: from the chart at `origin` out along a row between the Y labels,
+/// the first pixel that is not the card's own colour, in the window's
+/// pixels before the pointer came. A border smoothed over two pixels
+/// counts from the first.
+fn models_box(origin: (f32, f32), height: f32, width: f32, pixels: &[[u8; 3]], w: usize) -> Option<(f32, f32)> {
+    let scale = ui().window().scale_factor();
+    let dark = ui().global::<Theme>().get_dark();
+    let card = if dark { [0x23, 0x23, 0x26] } else { [0xF7, 0xF7, 0xF5] };
+    let px = |v: f32| (v * scale).round() as usize;
+    // The labels: 12 px from 0 and from half the drop.
+    let row = px(origin.1 + 6.0 + (height - 12.0) / 4.0);
+    let at = |c: usize| pixels.get(row * w + c).copied();
+    let left = (0..px(origin.0)).rev().find(|&c| at(c) != Some(card))?;
+    // The lines' round ends reach 1 px past the chart.
+    let right = (px(origin.0 + width + 2.0)..w).find(|&c| at(c) != Some(card))?;
+    Some(((left + 1) as f32 / scale, right as f32 / scale))
+}
+
 /// Points at every day of the chart at `origin` in turn. In the pixels: the
 /// guide is still seen (a column of dashes that were not there before the
-/// pointer came), and the card's edge by it is 12 px away, on the side
-/// `card_side` says.
+/// pointer came), the card's edge by it is 12 px away (8 to 12 where 12
+/// fits on neither side), on the side `card_side` says, and its far edge
+/// stays inside the Models card's border.
 fn check_every_day(case: &str, origin: (f32, f32), before: (Vec<[u8; 3]>, usize)) {
     let data = ui().get_chart();
     let scale = ui().window().scale_factor();
@@ -2717,9 +2750,23 @@ fn check_every_day(case: &str, origin: (f32, f32), before: (Vec<[u8; 3]>, usize)
     let bg = if dark { [0x28, 0x28, 0x2C] } else { [0xFF, 0xFF, 0xFF] };
     let (before, w) = before;
     let px = |v: f32| (v * scale).round() as usize;
+    // The Models card's inside, measured, against `CARD_BOX`.
+    let Some(inside) = models_box(origin, data.height, data.width, &before, w) else {
+        check(false, format!("{case}: the Models card's border was not found"));
+        return;
+    };
+    let edges = (inside.0 - origin.0, inside.1 - origin.0 - data.width);
+    note(format!(
+        "{case}: Models card's inside {:.1}-{:.1}, {:.1} px left and {:.1} px right of the chart",
+        inside.0, inside.1, -edges.0, edges.1
+    ));
+    check(
+        (edges.0 + CARD_BOX).abs() <= 1.0 && (edges.1 - CARD_BOX).abs() <= 1.0,
+        format!("{case}: the Models card's inside is not {CARD_BOX} px past the chart: {edges:?}"),
+    );
     // The guide's dashes run from 4 px to 10 px above the chart's bottom.
     let rows = px(origin.1 + 8.0)..px(origin.1 + data.height - 12.0);
-    let (mut least, mut most, mut out, mut bad) = (f32::MAX, f32::MIN, 0, 0);
+    let (mut least, mut most, mut out, mut closer, mut outside, mut bad) = (f32::MAX, f32::MIN, 0, 0, 0.0f32, 0);
     let days = data.days.row_count();
     for i in 0..days {
         let Some(day) = data.days.row_data(i) else { continue };
@@ -2727,8 +2774,21 @@ fn check_every_day(case: &str, origin: (f32, f32), before: (Vec<[u8; 3]>, usize)
         let x = day.x.clamp(35.0, data.width - 1.0);
         hover(ui().window(), (origin.0 + x, origin.1 + data.height / 2.0));
         let (left, side) = card_side(&data, &day);
+        let want = card_gap(left, day.x);
         if left < 0.0 || left + 140.0 > data.width {
             out += 1;
+        }
+        if side.ends_with("closer") {
+            closer += 1;
+        }
+        // Worked out: inside the Models card, 8 px from the guide at least.
+        let (l, r) = (origin.0 + left, origin.0 + left + 140.0);
+        if want < 8.0 || l < inside.0 - 0.5 || r > inside.1 + 0.5 {
+            bad += 1;
+            check(
+                false,
+                format!("{case}, {}: card {side} at {l}-{r}, {want} px from the guide, inside is {inside:?}", day.date),
+            );
         }
         let Some((after, _)) = pixels() else { continue };
         let changed = |c: usize, y: usize| {
@@ -2753,15 +2813,19 @@ fn check_every_day(case: &str, origin: (f32, f32), before: (Vec<[u8; 3]>, usize)
         let is_bg = |c: usize| after[row * w + c] == bg && after[row * w + c + 1] == bg;
         let reach = px(30.0);
         let border = scale;
-        let gap = if left > day.x {
-            (guide + 1..guide + reach).find(|&c| is_bg(c)).map(|c| (c as f32 - border - (guide as f32 + 0.5)) / scale)
+        let first = if left > day.x {
+            (guide + 1..guide + reach).find(|&c| is_bg(c))
         } else {
-            (guide.saturating_sub(reach)..guide)
-                .rev()
-                .find(|&c| is_bg(c))
-                .map(|c| (guide as f32 + 0.5 - (c as f32 + 1.0 + border)) / scale)
+            (guide.saturating_sub(reach)..guide).rev().find(|&c| is_bg(c))
         };
-        let Some(gap) = gap else {
+        let gap = first.map(|c| {
+            if left > day.x {
+                (c as f32 - border - (guide as f32 + 0.5)) / scale
+            } else {
+                (guide as f32 + 0.5 - (c as f32 + 1.0 + border)) / scale
+            }
+        });
+        let (Some(first), Some(gap)) = (first, gap) else {
             bad += 1;
             check(false, format!("{case}, {}: no card {side} within 30 px of the guide", day.date));
             snap(&format!("47-{}-{i}", case.replace(' ', "-")), ui().window());
@@ -2769,19 +2833,44 @@ fn check_every_day(case: &str, origin: (f32, f32), before: (Vec<[u8; 3]>, usize)
         };
         least = least.min(gap);
         most = most.max(gap);
-        // 12 px, within 2: the card's place is rounded to a whole pixel,
-        // and at 125 % its edge falls on a fraction of one, smoothed. A card
-        // over the guide hides it, or comes 0 px or less from it.
-        if (gap - 12.0).abs() > 2.0 {
+        // As worked out, within 2: the card's place is rounded to a whole
+        // pixel, and at 125 % its edge falls on a fraction of one, smoothed.
+        // A card over the guide hides it, or comes 0 px or less from it.
+        if (gap - want).abs() > 2.0 {
             bad += 1;
-            check(false, format!("{case}, {}: card {side}, {gap:.1} px from the guide", day.date));
+            check(false, format!("{case}, {}: card {side}, {gap:.1} px from the guide, not {want}", day.date));
+            if bad == 1 {
+                snap(&format!("47-{}-{i}", case.replace(' ', "-")), ui().window());
+            }
+        }
+        // Its far edge: across the clear row under the date (26 px down),
+        // the last pixel of its own colour, then its border.
+        let clear = px(origin.1 + top + 26.0);
+        let own = |c: usize| after.get(clear * w + c) == Some(&bg);
+        let far = if left > day.x {
+            (first..w).take_while(|&c| own(c)).last().map(|c| (c + 1) as f32 / scale + 1.0)
+        } else {
+            (0..=first).rev().take_while(|&c| own(c)).last().map(|c| c as f32 / scale - 1.0)
+        };
+        let Some(far) = far else {
+            bad += 1;
+            check(false, format!("{case}, {}: the card's far edge is not found", day.date));
+            continue;
+        };
+        // Past the Models card's inside, in pixels (a smoothed edge: 1 px).
+        let past = if left > day.x { far - inside.1 } else { inside.0 - far };
+        outside = outside.max(past);
+        if past > 1.0 {
+            bad += 1;
+            check(false, format!("{case}, {}: card {side} leaves the Models card by {past:.1} px", day.date));
             if bad == 1 {
                 snap(&format!("47-{}-{i}", case.replace(' ', "-")), ui().window());
             }
         }
     }
     note(format!(
-        "{case}: {days} days, the card {least:.1}-{most:.1} px from the guide, out of the chart on {out}{}",
+        "{case}: {days} days, the card {least:.1}-{most:.1} px from the guide, out of the chart on {out}, \
+         closer to the guide on {closer}, past the Models card's inside {outside:.1} px at most{}",
         if bad > 0 { format!(", {bad} wrong") } else { String::new() }
     ));
 }
@@ -2933,10 +3022,11 @@ fn hover_details() {
         ("left edge", 0.0f32, 50.0f32),
         ("peak", 10.0 / 63.0, 50.0),
         ("middle, top edge", 0.40, 0.5),
-        // Around the middle of 280 px: from x 128 to 152 the card fits on
-        // neither side, so it leaves the chart on the side it leaves less,
-        // still 12 px from the guide. Which side each day takes is in the
-        // report (`card_side`); step 47 checks every day.
+        // Around the middle of 280 px: from x 128 to 152 the card fits in
+        // the chart on neither side, so it leaves it, up to the Models
+        // card's edge, still 12 px from the guide (right up to x 142, then
+        // left). Which side each day takes is in the report (`card_side`);
+        // step 47 checks every day.
         ("before the middle", 0.37, 50.0),
         ("just before the middle", 0.39, 50.0),
         ("just past the middle", 0.455, 50.0),

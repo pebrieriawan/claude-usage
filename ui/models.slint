@@ -44,8 +44,9 @@ export struct ChartDayData {
     x: length,
     // One per line, in the order of `ChartData.lines`.
     points: [ChartPointData],
-    // Left of the hover card: 12 px beside the guide, never over it
-    // (`view::card_left`).
+    // Left of the hover card: 12 px beside the guide (8 at least where 12
+    // fits on neither side), never over it, inside the Models card (design
+    // 3.4; `view::card_left`).
     card-left: length,
     // Top of the hover card: its middle on the highest point, inside the
     // chart, 8 px above the zero line at least (`view::card_top`).
@@ -181,9 +182,9 @@ component ChartDetails inherits Rectangle {
         stroke-width: 2px;
     }
 
-    // 12 px right of the guide while it fits in the chart, else left of
-    // it (`view::card_left`); level with the highest point
-    // (`view::card_top`).
+    // 12 px right of the guide while it fits in the Models card, else
+    // left of it, else closer on the side with more room
+    // (`view::card_left`); level with the highest point (`view::card_top`).
     HoverCard {
         x: root.day.card-left;
         y: root.day.card-top;

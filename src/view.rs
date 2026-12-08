@@ -480,27 +480,38 @@ pub struct ChartDay {
 /// Width of the hover card, and the room between it and the guide.
 pub const CARD_WIDTH: f32 = 140.0;
 pub const CARD_GAP: f32 = 12.0;
+/// The least room between the hover card and the guide, where `CARD_GAP`
+/// fits on neither side: the dots reach 4.5 px from the guide.
+pub const CARD_GAP_MIN: f32 = 8.0;
+/// From the chart's sides to the inside of the Models card's border, on
+/// either side (ui/models.slint: 9 px padding and 6 more, less the 1 px
+/// border). The hover card stays within.
+pub const CARD_BOX: f32 = 14.0;
 /// The least room between the hover card's bottom and the zero line.
 pub const CARD_FLOOR: f32 = 8.0;
 
-/// Left of the hover card for the guide at `x` in a chart `width` wide:
-/// `CARD_GAP` right of the guide while
-/// it fits inside the chart, else as far left of it. Where it fits on
-/// neither side (in a chart narrower than twice the gap and the card, the
-/// guide near the middle) it still keeps that room, on the side where it
-/// leaves the chart less, by 17 px at most (Spacious, tank): it never
-/// covers the guide or its dots. Whole pixels, as the design.
+/// Left of the hover card for the guide at `x` in a chart `width` wide,
+/// kept inside the Models card
+/// (`CARD_BOX` past the chart's sides): `CARD_GAP` right of the guide where
+/// that fits, else as far left of it where that fits. Where neither fits
+/// (Spacious tank, 270 wide, the guide between x 132 and 138), on the side
+/// with more room, against the Models card's edge: closer to the guide, but
+/// `CARD_GAP_MIN` away at least (9 px there). It never covers the guide or
+/// its dots. Whole pixels, as the design.
 pub fn card_left(x: f32, width: f32) -> f32 {
+    let (lo, hi) = (-CARD_BOX, width + CARD_BOX);
     let right = x + CARD_GAP;
     let left = x - CARD_GAP - CARD_WIDTH;
-    let left_over = -left;
-    let right_over = right + CARD_WIDTH - width;
-    let at = if right_over <= 0.0 || (left_over > 0.0 && right_over <= left_over) {
-        right
+    if right + CARD_WIDTH <= hi {
+        right.round()
+    } else if left >= lo {
+        left.round()
+    } else if hi - x >= x - lo {
+        // A chart too narrow for even that would leave the card, never cover the guide.
+        (hi - CARD_WIDTH).round().max((x + CARD_GAP_MIN).ceil())
     } else {
-        left
-    };
-    at.round()
+        lo.round().min((x - CARD_GAP_MIN - CARD_WIDTH).floor())
+    }
 }
 
 /// Height of the hover card: its date, then a row per line.
@@ -1435,37 +1446,101 @@ mod tests {
         assert!(c.days.iter().all(|d| d.card_top == -2.0), "{:?}", c.days.iter().map(|d| d.card_top).collect::<Vec<_>>());
     }
 
+    /// Which of the three cases of `card_left` the guide at `x` takes (by
+    /// the room on each side), and the room between the card and the guide.
+    fn card_case(x: f32, width: f32) -> (u8, f32) {
+        let l = card_left(x, width);
+        let gap = if l > x { l - x } else { x - (l + CARD_WIDTH) };
+        let case = if x + CARD_GAP + CARD_WIDTH <= width + CARD_BOX {
+            1
+        } else if x - CARD_GAP - CARD_WIDTH >= -CARD_BOX {
+            2
+        } else {
+            3
+        };
+        (case, gap)
+    }
+
     #[test]
-    fn card_left_keeps_beside_the_guide() {
-        // Standard, 280 wide: right of the guide while it fits.
+    fn card_left_standard() {
+        // 280 wide, the Models card's inside from -14 to 294.
+        // 1. Right of the guide where it fits, also out of the chart up to
+        // the Models card's edge (x 142: was left, at -10).
         assert_eq!(card_left(34.0, 280.0), 46.0);
         assert_eq!(card_left(128.0, 280.0), 140.0);
-        // From 128 to 152 it fits on neither side: the side it leaves the
-        // chart less, still 12 px away (it was pushed to 0, over the guide:
-        // Last 30 days, Nov 22 at x 144).
         assert_eq!(card_left(130.0, 280.0), 142.0);
-        assert_eq!(card_left(140.0, 280.0), 152.0);
+        assert_eq!(card_left(142.0, 280.0), 154.0);
+        assert_eq!(card_case(142.0, 280.0), (1, 12.0));
+        // 2. Then left of it (x 144: Last 30 days, Nov 22).
+        assert_eq!(card_left(142.5, 280.0), -10.0);
         assert_eq!(card_left(144.0, 280.0), -8.0);
-        // Then left of the guide.
         assert_eq!(card_left(152.0, 280.0), 0.0);
         assert_eq!(card_left(280.0, 280.0), 128.0);
-        // Spacious, tank, 270 wide: 17 px out at most, by the middle.
-        assert_eq!(card_left(135.0, 270.0), 147.0);
-        assert_eq!(card_left(136.0, 270.0), -16.0);
-        // Spacious, bar, 430 wide: always fits on one side.
+        assert_eq!(card_case(144.0, 280.0), (2, 12.0));
+        // 3. Never: one side always has room for 12 px.
+        for k in 0..=((280.0 - PLOT_X) * 10.0) as i32 {
+            let x = PLOT_X + k as f32 / 10.0;
+            assert_ne!(card_case(x, 280.0).0, 3, "guide {x}");
+        }
+    }
+
+    #[test]
+    fn card_left_spacious() {
+        // Tank, 270 wide, the Models card's inside from -14 to 284.
+        // 1. Right of the guide while it fits.
+        assert_eq!(card_left(34.0, 270.0), 46.0);
+        assert_eq!(card_left(132.0, 270.0), 144.0);
+        assert_eq!(card_case(132.0, 270.0), (1, 12.0));
+        // 2. Left of it once it fits there.
+        assert_eq!(card_left(138.0, 270.0), -14.0);
+        assert_eq!(card_left(270.0, 270.0), 118.0);
+        assert_eq!(card_case(138.0, 270.0), (2, 12.0));
+        // 3. Between: against the edge on the side with more room, closer
+        // to the guide. At 135 and 136 it left the Models card by 3 and
+        // 2 px (147 and -16).
+        assert_eq!(card_left(133.0, 270.0), 144.0);
+        assert_eq!(card_case(133.0, 270.0), (3, 11.0));
+        assert_eq!(card_left(135.0, 270.0), 144.0);
+        assert_eq!(card_case(135.0, 270.0), (3, 9.0));
+        assert_eq!(card_left(136.0, 270.0), -14.0);
+        assert_eq!(card_case(136.0, 270.0), (3, 10.0));
+        assert_eq!(card_left(137.5, 270.0), -14.0);
+        assert_eq!(card_case(137.5, 270.0), (3, 11.5));
+        // Bar, 430 wide, inside from -14 to 444: always 12 px on one side.
         assert_eq!(card_left(200.0, 430.0), 212.0);
+        assert_eq!(card_left(292.0, 430.0), 304.0);
+        assert_eq!(card_left(293.0, 430.0), 141.0);
         assert_eq!(card_left(300.0, 430.0), 148.0);
-        // Anywhere: 12 px beside the guide (half a pixel for the rounding),
-        // never over it, and out of the chart only where it must be.
+        for k in 0..=((430.0 - PLOT_X) * 10.0) as i32 {
+            let x = PLOT_X + k as f32 / 10.0;
+            assert_ne!(card_case(x, 430.0).0, 3, "guide {x}");
+        }
+    }
+
+    #[test]
+    fn card_left_inside_the_models_card() {
+        // Every guide of every chart: inside the Models card, never over
+        // the guide; 12 px (half a pixel for the rounding) where one side
+        // has room for it, else on the side with more room, 8 px at least.
         for width in [280.0f32, 270.0, 430.0] {
-            let most = (CARD_GAP + CARD_WIDTH - width / 2.0).max(0.0) + 0.5;
+            let (lo, hi) = (-CARD_BOX, width + CARD_BOX);
             for k in 0..=((width - PLOT_X) * 10.0) as i32 {
                 let x = PLOT_X + k as f32 / 10.0;
                 let l = card_left(x, width);
-                let right = (l - (x + CARD_GAP)).abs() <= 0.5;
-                let left = (x - CARD_GAP - (l + CARD_WIDTH)).abs() <= 0.5;
-                assert!(right || left, "{width}: guide {x}, card at {l}");
-                assert!(-l <= most && l + CARD_WIDTH - width <= most, "{width}: guide {x}, card at {l}");
+                assert_eq!(l, l.round(), "{width}: guide {x}");
+                assert!(l >= lo && l + CARD_WIDTH <= hi, "{width}: guide {x}, card at {l}");
+                let (case, gap) = card_case(x, width);
+                assert!(gap >= CARD_GAP_MIN, "{width}: guide {x}, card at {l}, {gap} px away");
+                let right = l > x;
+                match case {
+                    1 => assert!(right && (gap - CARD_GAP).abs() <= 0.5, "{width}: guide {x}, card at {l}"),
+                    2 => assert!(!right && (gap - CARD_GAP).abs() <= 0.5, "{width}: guide {x}, card at {l}"),
+                    _ => {
+                        // The side with more room, against the Models card's edge.
+                        assert_eq!(right, hi - x >= x - lo, "{width}: guide {x}");
+                        assert_eq!(if right { l + CARD_WIDTH } else { l }, if right { hi } else { lo });
+                    }
+                }
             }
         }
     }
