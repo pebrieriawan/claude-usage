@@ -61,6 +61,10 @@
 //!   Slint's pointer events, as a real drag: past each edge of the screen,
 //!   Esc, a lost capture, the 4 px threshold, Lock position, a click and a
 //!   double-click.
+//! - `repaint` (steps 97-98): what moving the pointer over the Models chart
+//!   leaves on the screen in partial frames, against a whole frame, in
+//!   Standard and Spacious, light and dark (src/selftest/repaint.rs). Runs
+//!   offscreen on its own platform; no real window opens.
 //! - `tray` (steps 83-92): no taskbar button and not in Alt+Tab,
 //!   the tray's click and "Show widget", a second start, and `--quit`,
 //!   `--disconnect`, `--forget-startup` on a second widget in its own
@@ -82,6 +86,7 @@ mod dragging;
 mod latency;
 mod look;
 mod ranges;
+pub mod repaint;
 mod save;
 mod tank;
 mod tray_only;
@@ -124,6 +129,9 @@ pub enum Mode {
     Tray,
     /// The widget's own drag, at the screen's edges.
     Drag,
+    /// What the pointer leaves on the Models chart, in partial frames
+    /// (offscreen, on its own platform: src/selftest/repaint.rs).
+    Repaint,
 }
 
 impl Mode {
@@ -209,6 +217,7 @@ pub fn prepare(arg: Option<&str>) -> Option<Mode> {
         Some("ranges") => Mode::Ranges,
         Some("tray") => Mode::Tray,
         Some("drag") => Mode::Drag,
+        Some("repaint") => Mode::Repaint,
         _ => return None,
     };
     // The Run entry goes to the test key only, empty at the start.
@@ -430,6 +439,7 @@ fn finish() {
         Mode::Ranges => "ranges",
         Mode::Tray => "tray",
         Mode::Drag => "drag",
+        Mode::Repaint => "repaint",
     };
     // Never leave a test Run entry behind.
     let _ = startup::delete_test_key(startup::TEST_KEY);
@@ -437,6 +447,12 @@ fn finish() {
         begin(99, "Clean-up");
         check(false, "the test registry key is still there");
     }
+    PASSED.with(|p| p.set(write_report(name)));
+    crate::exit();
+}
+
+/// Writes `report-<name>.md`. `true`: written, and every step passed.
+fn write_report(name: &str) -> bool {
     let mut out = format!("# Self-test: {name}\n\n");
     let mut all = true;
     STEPS.with(|s| {
@@ -460,8 +476,7 @@ fn finish() {
     });
     let _ = std::fs::create_dir_all(dir());
     let written = std::fs::write(dir().join(format!("report-{name}.md")), out).is_ok();
-    PASSED.with(|p| p.set(all && written));
-    crate::exit();
+    all && written
 }
 
 // --- Script -------------------------------------------------------------
@@ -560,6 +575,8 @@ pub fn start() {
         Mode::Ranges => ranges::run(),
         Mode::Tray => tray_only::run(),
         Mode::Drag => dragging::run(),
+        // Runs before any real window opens (main.rs), never here.
+        Mode::Repaint => {}
     }
 }
 

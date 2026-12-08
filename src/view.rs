@@ -1241,7 +1241,7 @@ mod tests {
     /// them): every segment sampled at 64 steps, with its two end points.
     fn sample(commands: &str) -> Vec<((f32, f32), (f32, f32), Vec<(f32, f32)>)> {
         let mut parts = commands.split_whitespace();
-        let mut num = |s: Option<&str>| s.unwrap().trim_start_matches(['M', 'C']).parse::<f32>().unwrap();
+        let num = |s: Option<&str>| s.unwrap().trim_start_matches(['M', 'C']).parse::<f32>().unwrap();
         let mut at = (num(parts.next()), num(parts.next()));
         let mut out = Vec::new();
         while let Some(first) = parts.next() {

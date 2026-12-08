@@ -56,3 +56,10 @@ slint-build = "1.19.1"
 # (src/selftest.rs). Not in normal builds. Build it with
 # `cargo build --profile release-selftest --features selftest`.
 selftest = ["dep:png"]
+
+# Slint's software renderer 1.19.1 with one fix (vendor/README.md): a path
+# is drawn into each rectangle of the dirty region, and those may overlap,
+# so a translucent path (the area under a Models line, a line's anti-aliased
+# edge, a hover dot) was blended twice there in partial frames.
+[patch.crates-io]
+i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }

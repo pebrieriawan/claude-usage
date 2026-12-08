@@ -97,6 +97,10 @@ fn main() {
             let Some(mode) = selftest::prepare(args.get(1).map(String::as_str)) else {
                 std::process::exit(2);
             };
+            // Offscreen on its own platform: no real window, no event loop.
+            if mode == selftest::Mode::Repaint {
+                std::process::exit(selftest::repaint::run());
+            }
             // Single instance, as a normal start.
             if instance::claim(show_requested, quit_requested) == instance::Start::Second {
                 std::process::exit(2);
