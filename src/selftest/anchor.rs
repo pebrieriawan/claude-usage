@@ -1,15 +1,11 @@
-//! Steps 93-94 of `--selftest look`:
-//! the corner that collapse
-//! and expand turn about, and the panel and the pill right against every edge
-//! of the screen.
+//! Steps 93-94 of `--selftest look`: the corner that collapse and expand turn about, and the panel
+//! and the pill right against every edge of the screen.
 //!
-//! On `look`'s made-up screen (`ROOMY`, 1920 × 1040), at the scale of the
-//! real monitor: Windows draws the pill at that scale whatever the made-up
-//! screen says (the panel takes the widget's own, src/scale.rs). No OS input:
-//! the windows are put where a drag could leave them, and collapse and
-//! expand are called as the double-click and the click call them. Frames
-//! are looked at with the animation clock stopped (`motion::freeze`), in the
-//! windows' own pixels (`take_snapshot`).
+//! On `look`'s made-up screen (`ROOMY`, 1920 × 1040), at the scale of the real monitor: Windows
+//! draws the pill at that scale whatever the made-up screen says (the panel takes the widget's own,
+//! src/scale.rs). No OS input: the windows are put where a drag could leave them, and collapse and
+//! expand are called as the double-click and the click call them. Frames are looked at with the
+//! animation clock stopped (`motion::freeze`), in the windows' own pixels (`take_snapshot`).
 
 use super::look::ROOMY;
 use super::*;
@@ -18,7 +14,7 @@ use crate::window::FAKE_SCREEN;
 
 const AREA: Area = ROOMY.0;
 
-/// The four corners, as pill-anchor.png shows two of them.
+/// The four corners.
 const CORNERS: [Corner; 4] = [
     Corner { left: false, bottom: false },
     Corner { left: false, bottom: true },
@@ -45,8 +41,8 @@ fn within(r: Area, of: Area) -> Area {
     (r.0 - of.0, r.1 - of.1, r.2 - of.0, r.3 - of.1)
 }
 
-/// The pixels of the window that are not see-through (the shadows are
-/// fainter than this): left, top, right, bottom in the window.
+/// The pixels of the window that are not see-through (the shadows are fainter than this): left,
+/// top, right, bottom in the window.
 fn drawn(win: &slint::Window) -> Option<Area> {
     motion::record::skip_next();
     let b = win.take_snapshot().ok()?;
@@ -65,8 +61,8 @@ fn drawn(win: &slint::Window) -> Option<Area> {
     r
 }
 
-/// Checks that what the window shows is smaller than `full` (in the
-/// window) and still at its corner `c`: it grows or shrinks about it.
+/// Checks that what the window shows is smaller than `full` (in the window) and still at its corner
+/// `c`: it grows or shrinks about it.
 fn about_corner(what: &str, win: &slint::Window, full: Area, c: Corner) {
     let Some(d) = drawn(win) else {
         check(false, format!("{what}: nothing drawn"));
@@ -95,8 +91,8 @@ pub fn run(s: Script) -> Script {
     edges(s)
 }
 
-/// 93. The panel right in corner `c`: it shrinks into that corner, the pill
-/// grows there, and the panel grows out of it again.
+/// 93. The panel right in corner `c`: it shrinks into that corner, the pill grows there, and the
+/// panel grows out of it again.
 fn corner(s: Script, c: Corner) -> Script {
     let name = c.name();
     let clock = Rc::new(Cell::new(0i64));
@@ -183,9 +179,8 @@ fn corner(s: Script, c: Corner) -> Script {
     })
 }
 
-/// 94. Right against each edge, the panel and the pill (not their windows'
-/// shadow room); the panel moved to fit on the screen, and the pill back at
-/// its own place after the next collapse.
+/// 94. Right against each edge, the panel and the pill (not their windows' shadow room); the panel
+/// moved to fit on the screen, and the pill back at its own place after the next collapse.
 fn edges(s: Script) -> Script {
     let mut s = s.then(300, || {
         begin(94, "Against every edge of the screen");
@@ -245,8 +240,8 @@ fn edges(s: Script) -> Script {
                 check_inside(&format!("pill, {name}"));
             });
     }
-    // Just below the middle of the left edge: the bottom-left corner, and
-    // not enough room above it for the panel, which moves down to the top.
+    // Just below the middle of the left edge: the bottom-left corner, and not enough room above it
+    // for the panel, which moves down to the top.
     const LOW: (i32, i32) = (AREA.0, (AREA.1 + AREA.3) / 2 + 10);
     let before = Rc::new(Cell::new((0, 0, 0, 0)));
     let (b1, b2) = (before.clone(), before);

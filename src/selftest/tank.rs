@@ -1,6 +1,5 @@
-//! `--selftest tank` (steps 68-72): the water rises when the panel opens, the
-//! waves stand still again, move while the pointer is over their card, and
-//! cost nothing when they don't.
+//! `--selftest tank` (steps 68-72): the water rises when the panel opens, the waves stand still
+//! again, move while the pointer is over their card, and cost nothing when they don't.
 
 use super::look::{calm, cut, give, rgb, save, DAY};
 use super::*;
@@ -21,7 +20,7 @@ fn moved(before: &[crate::Wave]) -> Vec<bool> {
     waves().iter().zip(before).map(|(a, b)| a != b).collect()
 }
 
-/// Cards at many levels, as tank-states.png, light above dark.
+/// Cards at many levels, light above dark.
 fn states() {
     let mut all: Vec<u8> = Vec::new();
     for dark in [false, true] {
@@ -50,8 +49,7 @@ fn states() {
     calm();
 }
 
-/// The pill in the states of pill-states.png, light above dark, and the
-/// widest one.
+/// The pill in several states, light above dark, and the widest one.
 fn pills() {
     let p = pill_window();
     let (mut all, mut size) = (Vec::new(), (0, 0));

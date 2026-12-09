@@ -1,7 +1,5 @@
-// Main window with the Usage tab, the Stats tab,
-// the ⋮ menu, the animations and
-// the Connect screen of the first run (connect.slint).
-// The collapsed pill is a window of its own: pill.slint.
+// Main window with the Usage tab, the Stats tab, the ⋮ menu, the animations and the Connect screen
+// of the first run (connect.slint). The collapsed pill is a window of its own: pill.slint.
 
 import { Theme, Anim, Motion, Clock, Channel, Curve, Metrics } from "theme.slint";
 import { Hover } from "hover.slint";
@@ -71,8 +69,8 @@ component Tabs inherits Rectangle {
     }
 }
 
-// Footer: plan left (empty if unknown), "Last updated …" right. The text says which
-// day unless it was today.
+// Footer: plan left (empty if unknown), "Last updated …" right. The text says which day unless it
+// was today.
 component Footer inherits VerticalLayout {
     in property <string> plan;
     in property <string> last-updated;
@@ -204,16 +202,15 @@ export component AppWindow inherits Window {
     in property <string> range-label: "All time";
     // Usage history is still being read.
     in property <bool> loading: true;
-    // Width the banner's text needs on one line and the room it has there
-    // (ui/limits.slint, AlertLine): the self-test checks every line fits.
+    // Width the banner's text needs on one line and the room it has there (ui/limits.slint,
+    // AlertLine): the self-test checks every line fits.
     out property <length> alert-need: alert-probe.preferred-width;
     out property <length> alert-room: Metrics.width - 2 * Metrics.pad - 12px - 14px - 8px - 12px;
 
     // Stats tab: its own range.
     in property <string> stats-range-label: "All time";
     in property <StatsData> stats;
-    // All time: 15 weeks × 7 days; Last 30 days: the 30 days; Last 7 days:
-    // the 7 days.
+    // All time: 15 weeks × 7 days; Last 30 days: the 30 days; Last 7 days: the 7 days.
     in property <[HeatCellData]> heat-cells;
     in property <[MonthData]> heat-months;
     in property <ActivityData> activity;
@@ -258,11 +255,10 @@ export component AppWindow inherits Window {
     callback newer-page();
     callback toggle-focus(int);
 
-    // Collapsed to the pill (`fold`): the panel shrinks to 0.3 of its size into its
-    // top-right corner (380 ms) and fades (240 ms). Expanding runs it back.
-    // The software renderer has no transforms, so while `folding` the panel
-    // itself is hidden and a picture of it, scaled in Rust (src/fold.rs), is
-    // drawn instead; the rest of the window is transparent.
+    // Collapsed to the pill (`fold`): the panel shrinks to 0.3 of its size into its top-right
+    // corner (380 ms) and fades (240 ms). Expanding runs it back. The software renderer has no
+    // transforms, so while `folding` the panel itself is hidden and a picture of it, scaled in Rust
+    // (src/fold.rs), is drawn instead; the rest of the window is transparent.
     in-out property <bool> folding;
     // The picture for `Clock.unfold` (0 small … 1 full size), window-sized.
     pure callback fold-frame(float) -> image;
@@ -272,8 +268,8 @@ export component AppWindow inherits Window {
         Clock.run(Channel.unfade, -1, folded ? 0 : 1, 240ms, 0ms, Curve.standard);
     }
 
-    // ⋮ menu: grows from 0.94 at its top-right corner and 6 px higher
-    // (200 ms), fades in (160 ms); closing is quicker and eases in.
+    // ⋮ menu: grows from 0.94 at its top-right corner and 6 px higher (200 ms), fades in (160 ms);
+    // closing is quicker and eases in.
     changed menu-open => {
         if (root.menu-open) {
             Clock.run(Channel.menu-grow, -1, 1, 200ms, 0ms, Curve.snappy);
@@ -285,9 +281,8 @@ export component AppWindow inherits Window {
         root.grow-for-menu();
     }
 
-    // A panel shorter than the short menu grows while that is open (200 ms),
-    // down to 10 px below it. The window gets its new size at once, and loses
-    // it again when the panel is back.
+    // A panel shorter than the short menu grows while that is open (200 ms), down to 10 px below
+    // it. The window gets its new size at once, and loses it again when the panel is back.
     property <bool> short-menu: !root.setup
         && (Metrics.compact || (root.tab == Tab.usage && !root.show-models));
     property <length> menu-room: Metrics.menu-top + 292px;
@@ -309,8 +304,7 @@ export component AppWindow inherits Window {
         Waves.stir(-1);
     }
 
-    // Charts at their end at once: the picture of an expanding panel shows
-    // the real numbers.
+    // Charts at their end at once: the picture of an expanding panel shows the real numbers.
     public function finish-charts() {
         Clock.run(Channel.chart, 1, 1, 0ms, 0ms, Curve.linear);
         Clock.run(Channel.chart-t, 1, 1, 0ms, 0ms, Curve.linear);
@@ -321,8 +315,8 @@ export component AppWindow inherits Window {
         root.tab-changed();
     }
 
-    // Height of the content. Rust gives the window this size and keeps it on
-    // the screen (src/scale.rs, src/place.rs).
+    // Height of the content. Rust gives the window this size and keeps it on the screen
+    // (src/scale.rs, src/place.rs).
     out property <length> content-height: max(layout.preferred-height, root.menu-grown ? root.menu-room : 0px);
     out property <length> content-width: Metrics.width;
     callback content-resized();
@@ -338,8 +332,8 @@ export component AppWindow inherits Window {
     // Transparent so the rounded corners of the panel below show through.
     background: transparent;
     default-font-family: Theme.font;
-    // No fixed size: Slint would ask for it at Windows' scale, without the
-    // widget's own (src/scale.rs). Rust sets it.
+    // No fixed size: Slint would ask for it at Windows' scale, without the widget's own
+    // (src/scale.rs). Rust sets it.
     min-width: 1px;
     min-height: 1px;
     max-width: 10000px;
@@ -360,8 +354,8 @@ export component AppWindow inherits Window {
         border-color: Theme.border;
         clip: true;
 
-        // Under everything: a double-click on any part without its own
-        // click (cards, text, empty space) collapses the window.
+        // Under everything: a double-click on any part without its own click (cards, text, empty
+        // space) collapses the window.
         TouchArea {
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
@@ -410,7 +404,7 @@ export component AppWindow inherits Window {
                 current <=> root.tab;
             }
 
-            // As in the design: 20 px above the limits, 16 px above Activity.
+            // 20 px above the limits, 16 px above Activity.
             if !root.setup: Rectangle { height: Metrics.compact ? 12px : root.tab == Tab.usage ? 20px : 16px; }
 
             if !root.setup && root.tab == Tab.usage: UsageTab {
@@ -483,8 +477,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Under the header, near the right edge, as in the design. Stays
-    // while it fades out, but its items no longer act.
+    // Under the header, near the right edge. Stays while it fades out, but its items no longer act.
     if !root.folding && (root.menu-open || Clock.menu-fade > 0): Menu {
         scale: 0.94 + 0.06 * Clock.menu-grow;
         x: panel.width - self.width - Metrics.menu-right;
@@ -500,8 +493,8 @@ export component AppWindow inherits Window {
         playful: root.playful;
         connected: root.connected;
         page <=> root.menu-page;
-        // Every choice, toggle and action closes the menu; it stays on its
-        // page while it fades out, and opens again on the main one.
+        // Every choice, toggle and action closes the menu; it stays on its page while it fades out,
+        // and opens again on the main one.
         activated(action) => {
             if (root.menu-open) {
                 root.menu-open = false;

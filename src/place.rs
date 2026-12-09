@@ -1,9 +1,8 @@
-//! Keeps the widget on the screen: the panel and the pill always stay inside
-//! the work area (taskbar excluded) of their monitor. Physical pixels; each
-//! monitor's own scale. Checked when the panel opens, at the end of a drag,
-//! when its height changes, and when the monitors or the taskbar change
-//! (then also against an edge less than 8 px away, as a drag let go:
-//! src/drag.rs). UI thread only.
+//! Keeps the widget on the screen: the panel and the pill always stay inside the work area (taskbar
+//! excluded) of their monitor. Physical pixels; each monitor's own scale. Checked when the panel
+//! opens, at the end of a drag, when its height changes, and when the monitors or the taskbar
+//! change (then also against an edge less than 8 px away, as a drag let go: src/drag.rs). UI thread
+//! only.
 
 use crate::{pill, scale, window, AppWindow};
 use slint::{ComponentHandle, PhysicalPosition};
@@ -17,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMECHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
-/// left, top, right, bottom.
+/// Left, top, right, bottom.
 pub type Area = (i32, i32, i32, i32);
 
 thread_local! {
@@ -29,9 +28,8 @@ thread_local! {
     static SCREENS: Cell<Option<HWND>> = const { Cell::new(None) };
 }
 
-/// Where a window of `size` goes so it stays inside `area`, as close to
-/// `pos` as possible. One that is too big keeps its top-left corner (the
-/// header) inside.
+/// Where a window of `size` goes so it stays inside `area`, as close to `pos` as possible. One that
+/// is too big keeps its top-left corner (the header) inside.
 pub fn fit(pos: (i32, i32), size: (i32, i32), area: Area) -> (i32, i32) {
     let (left, top, right, bottom) = area;
     (
@@ -40,8 +38,8 @@ pub fn fit(pos: (i32, i32), size: (i32, i32), area: Area) -> (i32, i32) {
     )
 }
 
-/// A corner of the screen, of the panel or of the pill: where the panel
-/// shrinks into the pill and grows out of it again.
+/// A corner of the screen, of the panel or of the pill: where the panel shrinks into the pill and
+/// grows out of it again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Corner {
     pub left: bool,
@@ -62,9 +60,9 @@ impl Corner {
     }
 }
 
-/// The corner of `area` nearest to the middle of `rect` (both left, top,
-/// right, bottom): left or right of the area's middle, above or below it.
-/// Right on the middle counts as right and top, the default place.
+/// The corner of `area` nearest to the middle of `rect` (both left, top, right, bottom): left or
+/// right of the area's middle, above or below it. Right on the middle counts as right and top, the
+/// default place.
 pub fn nearest(rect: Area, area: Area) -> Corner {
     Corner {
         left: rect.0 + rect.2 < area.0 + area.2,
@@ -94,8 +92,8 @@ pub fn top_left(at: (i32, i32), size: (i32, i32), c: Corner) -> (i32, i32) {
     )
 }
 
-/// A point one pixel inside a rectangle's corner `c` at `at`: on the
-/// rectangle's monitor even when the corner is on the edge to the next one.
+/// A point one pixel inside a rectangle's corner `c` at `at`: on the rectangle's monitor even when
+/// the corner is on the edge to the next one.
 pub fn inside(at: (i32, i32), c: Corner) -> (i32, i32) {
     (at.0 + if c.left { 1 } else { -1 }, at.1 + if c.bottom { -1 } else { 1 })
 }
@@ -108,8 +106,8 @@ pub fn fit_on_screen(pos: (i32, i32), size: (i32, i32)) -> (i32, i32) {
     }
 }
 
-/// `fit_on_screen`, or with `snap` (at `scale`) as a drag let go there
-/// (`drag::settle`): also against each edge closer than 8 px.
+/// `fit_on_screen`, or with `snap` (at `scale`) as a drag let go there (`drag::settle`): also
+/// against each edge closer than 8 px.
 pub fn keep_on_screen(pos: (i32, i32), size: (i32, i32), snap: bool, scale: f32) -> (i32, i32) {
     if !snap {
         return fit_on_screen(pos, size);
@@ -123,8 +121,8 @@ pub fn keep_on_screen(pos: (i32, i32), size: (i32, i32), snap: bool, scale: f32)
     }
 }
 
-/// Physical size of the main window at `scale` (src/scale.rs), from its
-/// content (known before the window is shown).
+/// Physical size of the main window at `scale` (src/scale.rs), from its content (known before the
+/// window is shown).
 pub fn main_size(ui: &AppWindow, scale: f32) -> (i32, i32) {
     (
         (ui.get_content_width() * scale).round() as i32,
@@ -132,16 +130,15 @@ pub fn main_size(ui: &AppWindow, scale: f32) -> (i32, i32) {
     )
 }
 
-/// Where the main window goes for a saved position (its own window may not
-/// exist yet).
+/// Where the main window goes for a saved position (its own window may not exist yet).
 pub fn main_start(ui: &AppWindow, x: i32, y: i32) -> PhysicalPosition {
     let (x, y) = fit_on_screen((x, y), main_size(ui, scale::at(x, y)));
     PhysicalPosition::new(x, y)
 }
 
-/// Where the main window goes when the pill opens: its corner `c` on the
-/// pill's corner `at`, so it grows away from the screen's edges; moved as
-/// far as needed to be whole inside the pill's monitor.
+/// Where the main window goes when the pill opens: its corner `c` on the pill's corner `at`, so it
+/// grows away from the screen's edges; moved as far as needed to be whole inside the pill's
+/// monitor.
 pub fn main_at_pill(ui: &AppWindow, at: (i32, i32), c: Corner) -> PhysicalPosition {
     let (x, y) = inside(at, c);
     let size = main_size(ui, scale::at(x, y));
@@ -159,8 +156,7 @@ pub fn main_default(ui: &AppWindow) -> Option<PhysicalPosition> {
     Some(PhysicalPosition::new(right - size.0, top))
 }
 
-/// Gives the main window its size and moves it back inside its monitor, if it
-/// is shown.
+/// Gives the main window its size and moves it back inside its monitor, if it is shown.
 pub fn fit_main(ui: &AppWindow) {
     fit_main_with(ui, false);
 }
@@ -174,9 +170,8 @@ fn fit_main_with(ui: &AppWindow, snap: bool) {
     scale::apply(ui);
     let p = win.position();
     let mut at = (p.x, p.y);
-    // The room for the menu makes the window higher than the panel. A move
-    // made only for that is undone once the room is gone; a move the panel
-    // itself needs is not.
+    // The room for the menu makes the window higher than the panel. A move made only for that is
+    // undone once the room is gone; a move the panel itself needs is not.
     let grown = ui.get_menu_grown() && ui.get_content_height() > ui.get_panel_height();
     if !grown {
         // The panel is no longer longer than its content: back to its place.
@@ -199,15 +194,15 @@ pub fn forget_menu() {
     BEFORE_MENU.with(|b| b.set(None));
 }
 
-/// The panel's own place: where it was before it moved up for its menu, if
-/// it is still where that move left it.
+/// The panel's own place: where it was before it moved up for its menu, if it is still where that
+/// move left it.
 fn home(at: (i32, i32)) -> (i32, i32) {
     BEFORE_MENU.with(|b| b.get()).filter(|b| b.1 == at).map_or(at, |b| b.0)
 }
 
-/// Where the panel goes when it changes from `width` to `new_width`: its
-/// top-right corner stays, then it is moved sideways inside `area`. Up or
-/// down is `fit_main`'s, once the new height is known.
+/// Where the panel goes when it changes from `width` to `new_width`: its top-right corner stays,
+/// then it is moved sideways inside `area`. Up or down is `fit_main`'s, once the new height is
+/// known.
 pub fn same_corner(at: (i32, i32), width: i32, new_width: i32, area: Option<Area>) -> (i32, i32) {
     let x = at.0 + width - new_width;
     match area {
@@ -216,15 +211,13 @@ pub fn same_corner(at: (i32, i32), width: i32, new_width: i32, area: Option<Area
     }
 }
 
-/// `change` gives the panel another size or layout (Size and Display in the
-/// menu): its top-right corner stays where it is, then the panel is kept
-/// inside the work area.
+/// `change` gives the panel another size or layout (Size and Display in the menu): its top-right
+/// corner stays where it is, then the panel is kept inside the work area.
 ///
-/// Only the width is used here. The height Slint gives right after the
-/// change is not always the final one (a new layout can still grow), and
-/// moving the panel up for a height it will not have would lose its place:
-/// the content's new height calls `fit_main` (`content-resized`), which
-/// moves it up as far as needed.
+/// Only the width is used here. The height Slint gives right after the change is not always the
+/// final one (a new layout can still grow), and moving the panel up for a height it will not have
+/// would lose its place: the content's new height calls `fit_main` (`content-resized`), which moves
+/// it up as far as needed.
 pub fn keep_corner(ui: &AppWindow, change: impl FnOnce()) {
     let win = ui.window();
     let p = win.position();
@@ -239,8 +232,8 @@ pub fn keep_corner(ui: &AppWindow, change: impl FnOnce()) {
     win.set_position(PhysicalPosition::new(x, y));
 }
 
-/// The panel's own place, as it should be saved: not where it moved up to
-/// for its menu. `None` while it is hidden, collapsed or dragged.
+/// The panel's own place, as it should be saved: not where it moved up to for its menu. `None`
+/// while it is hidden, collapsed or dragged.
 pub fn own_place(ui: &AppWindow) -> Option<PhysicalPosition> {
     let win = ui.window();
     if !win.is_visible() || pill::folded() || DRAGGING.with(|d| d.get()) {
@@ -273,8 +266,8 @@ pub fn set_dragging(on: bool) {
     DRAGGING.with(|d| d.set(on));
 }
 
-/// A drag ended with the window where it is now: that is its place, kept
-/// inside the screen, and `save` keeps it.
+/// A drag ended with the window where it is now: that is its place, kept inside the screen, and
+/// `save` keeps it.
 pub fn dropped(save: fn()) {
     DRAGGING.with(|d| d.set(false));
     forget_menu();
@@ -282,11 +275,10 @@ pub fn dropped(save: fn()) {
     save();
 }
 
-/// Monitors, resolution, scale or taskbar changed (auto-hide turned off or
-/// on): pulled into the new work area as a drag let go there, at once.
-/// Windows moves windows itself for a moment afterwards, so it is checked
-/// again. A taskbar that only shows for a moment (auto-hide) changes no
-/// work area: nothing moves.
+/// Monitors, resolution, scale or taskbar changed (auto-hide turned off or on): pulled into the new
+/// work area as a drag let go there, at once. Windows moves windows itself for a moment afterwards,
+/// so it is checked again. A taskbar that only shows for a moment (auto-hide) changes no work area:
+/// nothing moves.
 fn screens_changed() {
     let settle = || fit_shown_with(true);
     settle();
@@ -296,13 +288,11 @@ fn screens_changed() {
 }
 
 unsafe extern "system" fn messages(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    // Back to the event loop first: these can arrive in the middle of a
-    // call into Windows.
+    // Back to the event loop first: these can arrive in the middle of a call into Windows.
     if msg == WM_DISPLAYCHANGE || (msg == WM_SETTINGCHANGE && w.0 as u32 == SPI_SETWORKAREA.0) {
         let _ = slint::invoke_from_event_loop(screens_changed);
     }
-    // The clock was set, or the computer woke up: texts that depend on the
-    // time may be old.
+    // The clock was set, or the computer woke up: texts that depend on the time may be old.
     if msg == WM_TIMECHANGE || msg == WM_POWERBROADCAST {
         let _ = slint::invoke_from_event_loop(|| {
             crate::app::with_app(crate::app::App::wake);
@@ -311,8 +301,8 @@ unsafe extern "system" fn messages(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
     unsafe { DefWindowProcW(hwnd, msg, w, l) }
 }
 
-/// Creates a hidden window that Windows tells about changed screens. Not a
-/// message-only window: those get no broadcasts.
+/// Creates a hidden window that Windows tells about changed screens. Not a message-only window:
+/// those get no broadcasts.
 pub fn watch_screens() {
     let hwnd = screens_hwnd();
     SCREENS.with(|s| s.set(hwnd));
@@ -407,12 +397,12 @@ mod tests {
         assert_eq!(nearest(rect(0, 0), MAIN), c(true, false));
         assert_eq!(nearest(rect(1570, 265), MAIN), c(false, true));
         assert_eq!(nearest(rect(10, 265), MAIN), c(true, true));
-        // A pill (130 × 42) exactly in the middle: right and top, as the
-        // default place. One pixel off the middle: left and bottom.
+        // A pill (130 × 42) exactly in the middle: right and top, as the default place. One pixel
+        // off the middle: left and bottom.
         assert_eq!(nearest((895, 489, 1025, 531), MAIN), Corner::TOP_RIGHT);
         assert_eq!(nearest((894, 490, 1024, 532), MAIN), c(true, true));
-        // The pill (130 × 42) on a second monitor left of the first: its own
-        // work area, not the first one's.
+        // The pill (130 × 42) on a second monitor left of the first: its own work area, not the
+        // first one's.
         let left = (-2560, -200, 0, 1200);
         assert_eq!(nearest((-200, 1100, -70, 1142), left), c(false, true));
         assert_eq!(nearest((-2500, -150, -2370, -108), left), c(true, false));
@@ -437,8 +427,8 @@ mod tests {
 
     #[test]
     fn opens_from_the_corner_and_moves_only_to_fit() {
-        // The pill touches the bottom-left corner: the panel's bottom-left
-        // corner is there too, and it grows up and right.
+        // The pill touches the bottom-left corner: the panel's bottom-left corner is there too, and
+        // it grows up and right.
         let c = Corner { left: true, bottom: true };
         assert_eq!(fit(top_left((0, 1020), PANEL, c), PANEL, MAIN), (0, 76));
         // Too low a pill for the panel above it: moved down to the top.

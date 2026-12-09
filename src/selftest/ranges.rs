@@ -1,10 +1,9 @@
-//! `--selftest ranges` (steps 79-82): the Models and Stats
-//! ranges apart and each saved; the Activity card in every widget size and
-//! range (its view, the panel's height, the dates, the overview); the pages
-//! of All time; the details under the pointer in each view.
+//! `--selftest ranges` (steps 79-82): the Models and Stats ranges apart and each saved; the
+//! Activity card in every widget size and range (its view, the panel's height, the dates, the
+//! overview); the pages of All time; the details under the pointer in each view.
 //!
-//! The Stats range and the pages are changed with clicks on the widget's own
-//! buttons, through Slint's event path, as in the other steps.
+//! The Stats range and the pages are changed with clicks on the widget's own buttons, through
+//! Slint's event path, as in the other steps.
 
 use super::look::{choose_size, red};
 use super::*;
@@ -30,8 +29,7 @@ fn card_top() -> f32 {
     if metrics().0 { 96.0 } else { 116.0 }
 }
 
-/// Where the Activity card's view begins (under its title row) and how wide
-/// it is, logical pixels.
+/// Where the Activity card's view begins (under its title row) and how wide it is, logical pixels.
 fn body() -> (f32, f32, f32) {
     let (_, pad, width) = metrics();
     (pad + 15.0, card_top() + 47.0, width - 2.0 * pad - 30.0)
@@ -119,8 +117,7 @@ fn years(a: NaiveDate, b: NaiveDate) -> String {
     if a.year() == b.year() { a.year().to_string() } else { format!("{}–{}", a.year(), b.year()) }
 }
 
-/// Panel height at 100 %, for a
-/// Last 30 days of 5 rows; a sixth row adds one more.
+/// Panel height at 100 %, for a Last 30 days of 5 rows; a sixth row adds one more.
 fn want_height(size: WidgetSize, range: Range, rows: usize) -> f32 {
     let (all, month, week, row) = match size {
         Compact => (639.0, 668.0, 584.0, 26.0),
@@ -134,8 +131,8 @@ fn want_height(size: WidgetSize, range: Range, rows: usize) -> f32 {
     }
 }
 
-/// Day of the Activity card under the pointer: the month view's row and
-/// column, or the week view's tile (`row` 0). All time: week and weekday.
+/// Day of the Activity card under the pointer: the month view's row and column, or the week view's
+/// tile (`row` 0). All time: week and weekday.
 pub fn point_at(row: usize, col: usize) {
     let win = ui();
     let m = win.global::<Metrics>();
@@ -169,7 +166,7 @@ fn day_at(row: usize, col: usize) -> Option<crate::HeatCellData> {
     ui().get_heat_cells().row_data(i)
 }
 
-/// The details card is where the design puts it for that day.
+/// The details card is in its place for that day.
 fn check_tip(what: &str, row: usize, col: usize) {
     let Some(d) = day_at(row, col) else {
         check(false, format!("{what}: no day there"));
@@ -205,9 +202,8 @@ fn check_tip(what: &str, row: usize, col: usize) {
             (x + left, y + 2.0 + tile + 6.0)
         }
     };
-    // It is found in the Activity card (the window around it has the same
-    // white). Below the tiles it may reach past the card's lower edge, as in
-    // the design: then it is seen up to there.
+    // It is found in the Activity card (the window around it has the same white). Below the tiles
+    // it may reach past the card's lower edge: then it is seen up to there.
     let area = card();
     // The date without the year: "Wed, Oct 21".
     let date = d.date.to_string();
@@ -218,8 +214,8 @@ fn check_tip(what: &str, row: usize, col: usize) {
     check_details(&format!("{what}: {date} ({text})"), area, (left, top, left + tw, bottom));
 }
 
-/// The panel and the window: as high as the content, inside the screen, on
-/// one line at the bottom of the card, the right view, the right dates.
+/// The panel and the window: as high as the content, inside the screen, on one line at the bottom
+/// of the card, the right view, the right dates.
 fn check_view(size: WidgetSize, range: Range) {
     let ui = ui();
     let name = format!("{}, {}", size.label(), range.label());
@@ -259,7 +255,7 @@ fn check_view(size: WidgetSize, range: Range) {
     };
     check(st.span == of.as_str(), format!("{name}: active days \"{} {}\", not \"{of}\"", st.active_days, st.span));
 
-    // The height of the design, with this month's rows.
+    // The expected height, with this month's rows.
     let rows = if range == Range::Last30Days { rows() } else { 5 };
     let want = want_height(size, range, rows);
     let got = ui.get_content_height();

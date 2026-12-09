@@ -1,16 +1,14 @@
-// First-run setup: "Connect to Claude Code".
-// Shown in the main
-// window in place of the tabs until Connect or Skip is pressed. The window
-// is as high as the text needs; nothing scrolls.
+// First-run setup: "Connect to Claude Code". Shown in the main window in place of the tabs until
+// Connect or Skip is pressed. The window is as high as the text needs; nothing scrolls.
 //
-// The buttons and the check box share the last row, so their places are
-// fixed from the window's bottom edge (src/selftest.rs relies on it):
-// Connect 89 px and Skip 61 px wide, right-aligned, 8 px apart.
+// The buttons and the check box share the last row, so their places are fixed from the window's
+// bottom edge (src/selftest.rs relies on it): Connect 89 px and Skip 61 px wide, right-aligned, 8
+// px apart.
 
 import { Theme, Tween } from "theme.slint";
 
-// 12.5 px text on 18 px lines. The factor is relative to the font's own
-// line height (1.33 for Segoe UI Variable).
+// 12.5 px text on 18 px lines. The factor is relative to the font's own line height (1.33 for Segoe
+// UI Variable).
 component Body inherits Text {
     font-size: 12.5px;
     line-height-factor: 1.083;

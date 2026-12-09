@@ -1,29 +1,24 @@
 ; Claude Usage installer.
 ;
-; Per user, no admin rights: %LOCALAPPDATA%\Programs\ClaudeUsage, the same
-; folder the Run entry already starts. Build it with
-; scripts\build-installer.ps1, which builds the release exes first and
+; Per user, no admin rights: %LOCALAPPDATA%\Programs\ClaudeUsage, the same folder the Run entry
+; already starts. Build it with scripts\build-installer.ps1, which builds the release exes first and
 ; passes the version from Cargo.toml.
 ;
-; - Install or update in place: a running widget is asked to save and exit
-;   first (claude-usage.exe --quit, from the new version); one older than
-;   1.0 does not know --quit and is closed by Windows' Restart Manager
-;   (CloseApplications), after it saved on WM_QUERYENDSESSION.
-; - Uninstall: the widget exits (--quit); "Disconnect from Claude Code?"
-;   (Yes: --disconnect, the menu's Disconnect, backup included); the Run
-;   entry goes only if it starts this folder (--forget-startup). The app
-;   folder %LOCALAPPDATA%\ClaudeUsage (settings, cache, backups) stays.
+; - Install or update in place: a running widget is asked to save and exit first (claude-usage.exe
+;   --quit, from the new version); one older than 1.0 does not know --quit and is closed by Windows'
+;   Restart Manager (CloseApplications), after it saved on WM_QUERYENDSESSION.
+; - Uninstall: the widget exits (--quit); "Disconnect from Claude Code?" (Yes: --disconnect, the
+;   menu's Disconnect, backup included); the Run entry goes only if it starts this folder
+;   (--forget-startup). The app folder %LOCALAPPDATA%\ClaudeUsage (settings, cache, backups) stays.
 ;
-; Pages and texts: a 1 px #D9D9D9 line the window's width below the header of
-; the pages that have one, each page starting 16 px below it; Ready to install
-; (a white two-column table in place of the grey ReadyMemo), Installing
-; (status, bar and a grey note), Finish ("You're all set", three paragraphs, the Finish button
-; where Cancel was), and a Cancel dialog of our own whose default is "Keep
-; installing" (TaskDialogMsgBox cannot pick its default button in Inno
-; Setup 6.7). Inno's own wizard pictures stay. Every size goes through
-; ScaleX / ScaleY, and text heights are measured, not fixed, so the spacing
-; is the same at every DPI. Setup's /LOG says whether the Ready page fits
-; and where the Finish page's lines are.
+; Pages and texts: a 1 px #D9D9D9 line the window's width below the header of the pages that have
+; one, each page starting 16 px below it; Ready to install (a white two-column table in place of the
+; gray ReadyMemo), Installing (status, bar and a gray note), Finish ("You're all set", three
+; paragraphs, the Finish button where Cancel was), and a Cancel dialog of our own whose default is
+; "Keep installing" (TaskDialogMsgBox cannot pick its default button in Inno Setup 6.7). Inno's own
+; wizard pictures stay. Every size goes through ScaleX / ScaleY, and text heights are measured, not
+; fixed, so the spacing is the same at every DPI. Setup's /LOG says whether the Ready page fits and
+; where the Finish page's lines are.
 
 #define AppName "Claude Usage"
 #ifndef AppVersion
@@ -35,9 +30,8 @@
 #define AppExe "claude-usage.exe"
 #define BridgeExe "claude-usage-bridge.exe"
 
-; Ready page, "Disk space": what lands in {app} (the two exes and the
-; uninstaller, which is Inno's Setup.e32), in MB with one decimal ("16.8"),
-; taken when the installer is built.
+; Ready page, "Disk space": what lands in {app} (the two exes and the uninstaller, which is Inno's
+; Setup.e32), in MB with one decimal ("16.8"), taken when the installer is built.
 #define BuiltSize(str Name) FileSize(AddBackslash(SourcePath) + BuildDir + "\" + Name)
 #if BuiltSize(AppExe) < 0 || BuiltSize(BridgeExe) < 0
   #error The release exes are missing: build them first (scripts\build-installer.ps1).
@@ -78,9 +72,8 @@ OutputBaseFilename=ClaudeUsage-Setup-{#AppVersion}
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-; Window titles: "Claude Usage Setup", no version, for Setup and
-; its message boxes; "Uninstall Claude Usage" for the uninstaller's window
-; and its message boxes (the confirmation, Disconnect).
+; Window titles: "Claude Usage Setup", no version, for Setup and its message boxes; "Uninstall
+; Claude Usage" for the uninstaller's window and its message boxes (the confirmation, Disconnect).
 SetupAppTitle={#AppName} Setup
 SetupWindowTitle={#AppName} Setup
 UninstallAppTitle=Uninstall {#AppName}
@@ -106,14 +99,14 @@ Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: postinstal
 
 [Code]
 var
-  // Ready: a 1 px #D0D0D0 frame (the outer panel) around a white panel
-  // holding the table, a 1 px #E5E5E5 rule (a panel too) and a last line.
+  // Ready: a 1 px #D0D0D0 frame (the outer panel) around a white panel holding the table, a 1 px
+  // #E5E5E5 rule (a panel too) and a last line.
   ReadyFrame, ReadyBox, ReadyRule: TPanel;
   LocationLabel, LocationText, ShortcutLabel, ShortcutText, VersionLabel, VersionText,
     DiskLabel, DiskText, KeptText: TNewStaticText;
   // The 1 px line below the header (Bevel1 does not show).
   HeaderLine: TPanel;
-  // Installing: the grey note below the bar.
+  // Installing: the gray note below the bar.
   InstallingNote: TNewStaticText;
   // Finish: the three paragraphs, in place of FinishedLabel.
   FinishedTexts: array[0..2] of TNewStaticText;
@@ -125,8 +118,8 @@ function CreateRoundRectRgn(X1, Y1, X2, Y2, W, H: Integer): THandle;
 function SetWindowRgn(Wnd: HWND; Rgn: THandle; Redraw: Boolean): Integer;
   external 'SetWindowRgn@user32.dll stdcall';
 
-// The text below each page's title starts where the title does, and so does
-// the page itself (not indented).
+// The text below each page's title starts where the title does, and so does the page itself (not
+// indented).
 procedure AlignWithTitle();
 var
   Indent: Integer;
@@ -139,10 +132,9 @@ begin
   WizardForm.InnerNotebook.Width := WizardForm.InnerNotebook.Width + Indent;
 end;
 
-// The header's line: 1 px #D9D9D9, the window's width, right
-// below the header (title, text and the small picture on the right). It is on
-// the inner pages, the ones with a header, so not on Finish. The pages start
-// 16 px below it: the inner notebook is moved there, its bottom kept.
+// The header's line: 1 px #D9D9D9, the window's width, right below the header (title, text and the
+// small picture on the right). It is on the inner pages, the ones with a header, so not on Finish.
+// The pages start 16 px below it: the inner notebook is moved there, its bottom kept.
 procedure CreateHeaderLine();
 var
   Header: TControl;
@@ -224,8 +216,8 @@ begin
   end;
 end;
 
-// A folder whole, on as many lines as `Width` needs: broken after a
-// backslash, never cut short with "...".
+// A folder whole, on as many lines as `Width` needs: broken after a backslash, never cut short with
+// "...".
 function WrapPath(const Path: String; Width: Integer; Font: TFont): String;
 var
   Rest, Part, Line: String;
@@ -258,14 +250,14 @@ begin
   Result := Result + Line;
 end;
 
-// Rounds the corners of a panel (`Radius` px), as the design's box.
+// Rounds the corners of a panel (`Radius` px).
 procedure RoundCorners(Panel: TPanel; Radius: Integer);
 begin
   SetWindowRgn(Panel.Handle,
     CreateRoundRectRgn(0, 0, Panel.Width + 1, Panel.Height + 1, 2 * Radius, 2 * Radius), True);
 end;
 
-// A dark grey label of the Ready table's first column.
+// A dark gray label of the Ready table's first column.
 function NewRowLabel(const Caption: String): TNewStaticText;
 begin
   Result := NewLabel(WizardForm, ReadyBox, Caption);
@@ -325,9 +317,8 @@ begin
   WizardForm.FilenameLabel.Visible := False;
 end;
 
-// A row of the Ready table: the label in the first column (`Left` to
-// `ValueLeft`), the value from `ValueLeft` to `Right`, both from `Top`.
-// Returns the row's height, its higher cell's.
+// A row of the Ready table: the label in the first column (`Left` to `ValueLeft`), the value from
+// `ValueLeft` to `Right`, both from `Top`. Returns the row's height, its higher cell's.
 function PlaceRow(Name, Value: TNewStaticText; Left, ValueLeft, Right, Top: Integer): Integer;
 begin
   PlaceText(Name, Left, Top, ValueLeft - Left);
@@ -337,14 +328,11 @@ begin
     Result := Value.Height;
 end;
 
-// Ready: the box at the page's top, 16 px below the header's
-// line, as high as its lines:
-// white, a 1 px #D0D0D0 frame, 4 px corners, padding 12 x 14 px; a table of
-// two columns, the labels dark grey in a column 132 px wide, 6 px between
-// the rows; 10 px below it a 1 px #E5E5E5 rule, 10 px below that "Your
-// settings and usage history are kept.". "Click Install to continue." 18 px
-// below the box. All of it within the page, which the log says (it is not
-// made to fit: no smaller font).
+// Ready: the box at the page's top, 16 px below the header's line, as high as its lines: white, a 1
+// px #D0D0D0 frame, 4 px corners, padding 12 x 14 px; a table of two columns, the labels dark gray
+// in a column 132 px wide, 6 px between the rows; 10 px below it a 1 px #E5E5E5 rule, 10 px below
+// that "Your settings and usage history are kept.". "Click Install to continue." 18 px below the
+// box. All of it within the page, which the log says (it is not made to fit: no smaller font).
 procedure LayOutReadyPage();
 var
   PadX, PadY, RowGap, Left, ValueLeft, Right, Y: Integer;
@@ -386,9 +374,8 @@ begin
       Y, WizardForm.InnerNotebook.Height]));
 end;
 
-// Installing: the status at the page's top, 16 px below the
-// header's line, the bar 8 px below the status, the grey note 12 px below
-// the bar.
+// Installing: the status at the page's top, 16 px below the header's line, the bar 8 px below the
+// status, the gray note 12 px below the bar.
 procedure LayOutInstallingPage();
 var
   Status, Bar: TControl;
@@ -401,12 +388,10 @@ begin
   PlaceText(InstallingNote, Bar.Left, Bar.Top + Bar.Height + ScaleY(12), Bar.Width);
 end;
 
-// Finish: the title, 14 px below its text the first paragraph
-// (not Inno's gap of about 45 px), 10 px between the paragraphs, 16 px below
-// the third "Launch Claude Usage"; the title and each paragraph as high as
-// their lines. The paragraphs are labels of our own in place of
-// FinishedLabel, which is hidden. The Finish button at the far right, where
-// Cancel was.
+// Finish: the title, 14 px below its text the first paragraph (not Inno's gap of about 45 px), 10
+// px between the paragraphs, 16 px below the third "Launch Claude Usage"; the title and each
+// paragraph as high as their lines. The paragraphs are labels of our own in place of FinishedLabel,
+// which is hidden. The Finish button at the far right, where Cancel was.
 procedure LayOutFinishedPage();
 var
   Heading: TNewStaticText;
@@ -448,9 +433,8 @@ begin
   WizardForm.FilenameLabel.Visible := False;
 end;
 
-// Just before the Cancel dialog shows: if anything gave it another size
-// since it was laid out, back to its own, again in the middle of the
-// installer.
+// Just before the Cancel dialog shows: if anything gave it another size since it was laid out, back
+// to its own, again in the middle of the installer.
 procedure CancelFormShow(Sender: TObject);
 var
   Form: TSetupForm;
@@ -464,19 +448,16 @@ begin
   end;
 end;
 
-// "Cancel the installation?": in place of
-// Inno's "Exit Setup?" box. True: leave Setup. Enter, Esc and the window's
-// close button keep installing; only "Cancel setup" leaves.
+// "Cancel the installation?": in place of Inno's "Exit Setup?" box. True: leave Setup. Enter, Esc
+// and the window's close button keep installing; only "Cancel setup" leaves.
 //
-// 440 px wide, as high as what it holds: 18 px above the instruction, 6 px
-// to the sentence, 20 px below it, then the grey footer with the buttons on
-// the right. The labels are measured in the dialog itself, so nothing is
-// left empty below the text.
+// 440 px wide, as high as what it holds: 18 px above the instruction, 6 px to the sentence, 20 px
+// below it, then the gray footer with the buttons on the right. The labels are measured in the
+// dialog itself, so nothing is left empty below the text.
 //
-// The client size is set after CreateCustomForm, width and height alike:
-// the size passed to CreateCustomForm is not kept as it is (the dialog came
-// out about 785 px wide at 125 % instead of 550, while the height, set
-// afterwards, was right), and is set again on show if it changed.
+// The client size is set after CreateCustomForm, width and height alike: the size passed to
+// CreateCustomForm is not kept as it is (the dialog came out about 785 px wide at 125 % instead of
+// 550, while the height, set afterwards, was right), and is set again on show if it changed.
 function AskCancel(): Boolean;
 var
   Form: TSetupForm;
@@ -496,8 +477,7 @@ begin
     Pad := ScaleX(22);
     Width := CancelWidth - 2 * Pad;
 
-    // As the main instruction of a Windows task dialog: Segoe UI 12 pt,
-    // blue #003E92.
+    // As the main instruction of a Windows task dialog: Segoe UI 12 pt, blue #003E92.
     Instruction := NewLabel(Form, Form, 'Cancel the installation?');
     Instruction.Font.Name := 'Segoe UI';
     Instruction.Font.Size := 12;
@@ -568,9 +548,8 @@ begin
     Result := -1;
 end;
 
-// Before files are copied: the running widget saves and exits. Exit codes
-// of --quit: 0 ended or not running, 3 older than 1.0 (left to the Restart
-// Manager), 4 still running after 10 s.
+// Before files are copied: the running widget saves and exits. Exit codes of --quit: 0 ended or not
+// running, 3 older than 1.0 (left to the Restart Manager), 4 still running after 10 s.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;

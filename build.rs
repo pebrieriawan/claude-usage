@@ -1,14 +1,14 @@
-//! Compiles the Slint UI, and gives both exes their icon and a version
-//! resource (the Start menu, Settings → Apps, Explorer).
+//! Compiles the Slint UI, and gives both exes their icon and a version resource (the Start menu,
+//! Settings → Apps, Explorer).
 //!
-//! The resource file (`.res`) is written here directly from the `.ico` files
-//! (made by tests in src/tray.rs): no resource compiler and no extra crate.
-//! The MSVC linker takes a `.res` as an input.
+//! The resource file (`.res`) is written here directly from the `.ico` files (made by tests in
+//! src/tray.rs): no resource compiler and no extra crate. The MSVC linker takes a `.res` as an
+//! input.
 //!
-//! - Icon group 1, the exe's own icon (Windows shows the first group):
-//!   `assets/app.ico`, the app icon on its cream square.
-//! - Icon group 2, only in claude-usage.exe: `assets/logo.ico`, the logo
-//!   without a background, which the tray loads (src/tray.rs).
+//! - Icon group 1, the exe's own icon (Windows shows the first group): `assets/app.ico`, the app
+//!   icon on its cream square.
+//! - Icon group 2, only in claude-usage.exe: `assets/logo.ico`, the logo without a background,
+//!   which the tray loads (src/tray.rs).
 
 use std::path::Path;
 
@@ -55,8 +55,7 @@ fn resources(icons: &[&Vec<u8>], version: &str, bin: &str, description: &str) ->
     // A .res file starts with an empty entry.
     entry(&mut res, 0, 0, 0, &[]);
 
-    // Icons: each image as RT_ICON 1..n over all files, each file's
-    // directory as an RT_GROUP_ICON.
+    // Icons: each image as RT_ICON 1..n over all files, each file's directory as an RT_GROUP_ICON.
     let mut id = 0u16;
     for (g, ico) in icons.iter().enumerate().filter(|(_, i)| !i.is_empty()) {
         let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
@@ -78,8 +77,7 @@ fn resources(icons: &[&Vec<u8>], version: &str, bin: &str, description: &str) ->
     res
 }
 
-/// One resource: header (ordinal type and name), then the data, both
-/// padded to 4 bytes.
+/// One resource: header (ordinal type and name), then the data, both padded to 4 bytes.
 fn entry(res: &mut Vec<u8>, kind: u16, name: u16, flags: u16, data: &[u8]) {
     res.extend_from_slice(&(data.len() as u32).to_le_bytes());
     res.extend_from_slice(&32u32.to_le_bytes());
@@ -106,8 +104,8 @@ fn utf16z(s: &str) -> Vec<u8> {
     s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
 }
 
-/// A block of the version resource: length, value length, type (1: text),
-/// key, the value and the children, each 4-byte aligned.
+/// A block of the version resource: length, value length, type (1: text), key, the value and the
+/// children, each 4-byte aligned.
 fn block(key: &str, value: &[u8], value_len: u16, text: bool, children: &[Vec<u8>]) -> Vec<u8> {
     let mut b = vec![0, 0];
     b.extend_from_slice(&value_len.to_le_bytes());
@@ -135,19 +133,19 @@ fn version_info(version: &str, bin: &str, description: &str) -> Vec<u8> {
     // VS_FIXEDFILEINFO.
     let mut fixed = Vec::new();
     for v in [
-        0xFEEF_04BDu32, // signature
-        0x0001_0000,    // structure version
+        0xFEEF_04BDu32, // Signature
+        0x0001_0000,    // Structure version
         ms,
-        ls, // file version
+        ls, // File version
         ms,
-        ls,          // product version
-        0x3F,        // flags mask
-        0,           // flags
+        ls,          // Product version
+        0x3F,        // Flags mask
+        0,           // Flags
         0x0004_0004, // VOS_NT_WINDOWS32
         1,           // VFT_APP
         0,
         0,
-        0, // subtype, date
+        0, // Subtype, date
     ] {
         fixed.extend_from_slice(&v.to_le_bytes());
     }

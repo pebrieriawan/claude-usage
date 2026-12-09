@@ -1,12 +1,10 @@
-//! How big the panel is drawn: Windows' scale of the monitor times the
-//! widget's own: 1, less when the highest panel of the chosen "Widget size"
-//! would not fit the screen. The
-//! pill only follows Windows. UI thread only.
+//! How big the panel is drawn: Windows' scale of the monitor times the widget's own: 1, less when
+//! the highest panel of the chosen "Widget size" would not fit the screen. The pill only follows
+//! Windows. UI thread only.
 //!
-//! Slint's own scale factor carries both, so everything is laid out as at
-//! 100 % and drawn sharp. Windows and winit know only their half of it:
-//! that is why the window has no fixed size in ui/app.slint and gets it from
-//! here, in physical pixels.
+//! Slint's own scale factor carries both, so everything is laid out as at 100 % and drawn sharp.
+//! Windows and winit know only their half of it: that is why the window has no fixed size in
+//! ui/app.slint and gets it from here, in physical pixels.
 
 use crate::place::{self, Area};
 use crate::{prefs, window, AppWindow};
@@ -22,8 +20,8 @@ const SMALLEST: f32 = 0.75;
 /// The Connect screen, with an error: no widget size, 100 % where it fits.
 pub const CONNECT: f32 = 600.0;
 
-/// The widget's own scale: 1, unless a panel of `tallest` would not fit.
-/// `height`: the work area's, in logical pixels.
+/// The widget's own scale: 1, unless a panel of `tallest` would not fit. `height`: the work area's,
+/// in logical pixels.
 pub fn fit(tallest: f32, height: f32) -> f32 {
     ((height - MARGIN) / tallest).clamp(SMALLEST, 1.0)
 }
@@ -60,8 +58,8 @@ thread_local! {
     static ASKED: std::cell::Cell<Option<PhysicalSize>> = const { std::cell::Cell::new(None) };
 }
 
-/// Draws the panel at the right scale for the screen it is on, and gives the
-/// window the size of its content.
+/// Draws the panel at the right scale for the screen it is on, and gives the window the size of its
+/// content.
 pub fn apply(ui: &AppWindow) {
     let (x, y) = screen_point(ui.window());
     set(ui, at(x, y));
@@ -75,10 +73,9 @@ pub fn set(ui: &AppWindow, scale: f32) {
     }
     let (w, h) = place::main_size(ui, scale);
     let want = PhysicalSize::new(w as u32, h as u32);
-    // `size()` changes only once Windows' resize comes back through the
-    // event loop: after two changes in one turn of it (higher, then back),
-    // it still shows the size from before both, and the first request would
-    // stay. So the size last asked for counts too.
+    // `size()` changes only once Windows' resize comes back through the event loop: after two
+    // changes in one turn of it (higher, then back), it still shows the size from before both, and
+    // the first request would stay. So the size last asked for counts too.
     let asked = ASKED.with(|a| a.replace(Some(want)));
     if win.size() != want || asked.is_some_and(|a| a != want) {
         win.set_size(want);
@@ -100,8 +97,7 @@ pub fn watch(ui: &AppWindow) {
             return EventResult::Propagate;
         };
         let Some(ui) = weak.upgrade() else { return EventResult::Propagate };
-        // Moved to another monitor (or the scale was changed): right from the
-        // first frame there.
+        // Moved to another monitor (or the scale was changed): right from the first frame there.
         let (p, s) = (win.position(), win.size());
         let area = window::work_area_of((p.x, p.y), (s.width as i32, s.height as i32));
         let scale = total(*scale_factor as f32, area);
@@ -114,8 +110,8 @@ pub fn watch(ui: &AppWindow) {
     created(ui.as_weak());
 }
 
-/// The native window starts at Windows' scale: sets the widget's as soon as
-/// it exists (right after the event loop starts), and shows the panel.
+/// The native window starts at Windows' scale: sets the widget's as soon as it exists (right after
+/// the event loop starts), and shows the panel.
 fn created(weak: slint::Weak<AppWindow>) {
     slint::Timer::single_shot(Duration::from_millis(1), move || {
         let Some(ui) = weak.upgrade() else { return };

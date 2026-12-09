@@ -1,16 +1,13 @@
-//! The animation clock, the easing curves and Windows' reduce-motion
-//! setting.
+//! The animation clock, the easing curves and Windows' reduce-motion setting.
 //!
-//! Slint asks for an animation with `Clock.run(channel, from, to, span,
-//! delay, curve)` (ui/theme.slint). This module eases it here, in Rust, and
-//! a timer writes each running channel's value into the window's `Clock`
-//! global every 1/60 s. Once every channel and hover fade has ended the
-//! timer stops: no timer, no redraw and no CPU while nothing moves. Both
-//! windows share the timer and the time base.
+//! Slint asks for an animation with `Clock.run(channel, from, to, span, delay, curve)`
+//! (ui/theme.slint). This module eases it here, in Rust, and a timer writes each running channel's
+//! value into the window's `Clock` global every 1/60 s. Once every channel and hover fade has ended
+//! the timer stops: no timer, no redraw and no CPU while nothing moves. Both windows share the
+//! timer and the time base.
 //!
-//! The curves live here because Slint inlines functions: a cubic-bezier
-//! solver written as nested Slint functions grew to millions of expression
-//! nodes and ran the build out of memory.
+//! The curves live here because Slint inlines functions: a cubic-bezier solver written as nested
+//! Slint functions grew to millions of expression nodes and ran the build out of memory.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -19,8 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
-/// 60 frames per second. winit waits with a high-resolution timer, so the
-/// period holds.
+/// 60 frames per second. winit waits with a high-resolution timer, so the period holds.
 const FRAME: Duration = Duration::from_micros(16_667);
 
 /// Channels of `Clock` (global `Channel` in ui/theme.slint).
@@ -28,8 +24,7 @@ pub const CHANNELS: usize = 11;
 pub const MENU_FADE: i32 = 5;
 pub const PANEL_GROW: i32 = 10;
 
-/// Easing curves (global `Curve` in ui/theme.slint).
-/// 0 (and any number not listed) is CSS `ease`.
+/// Easing curves (global `Curve` in ui/theme.slint). 0 (and any number not listed) is CSS `ease`.
 pub mod curve {
     /// cubic-bezier(.2, .8, .2, 1).
     pub const SNAPPY: i32 = 1;
@@ -93,8 +88,8 @@ impl Run {
     }
 }
 
-/// What the driver needs from a window's `Clock` global. Each returns
-/// `None` once the window is gone.
+/// What the driver needs from a window's `Clock` global. Each returns `None` once the window is
+/// gone.
 pub struct Access {
     pub set: Box<dyn Fn(usize, f32) -> Option<()>>,
     pub get: Box<dyn Fn(usize) -> Option<f32>>,
@@ -138,8 +133,8 @@ pub fn now_ms() -> i64 {
     })
 }
 
-/// Adds a window's clock; returns its id for `run`. UI thread only. Use
-/// the `wire!` macro, which also connects the callbacks.
+/// Adds a window's clock; returns its id for `run`. UI thread only. Use the `wire!` macro, which
+/// also connects the callbacks.
 pub fn add(access: Access) -> usize {
     DRIVER.with(|d| {
         let mut d = d.borrow_mut();
@@ -151,17 +146,17 @@ pub fn add(access: Access) -> usize {
     })
 }
 
-/// Animations that `f` starts began at `start`, when the input came: what
-/// had to be done first is part of them, and their first frame moves already.
+/// Animations that `f` starts began at `start`, when the input came: what had to be done first is
+/// part of them, and their first frame moves already.
 pub fn since(start: i64, f: impl FnOnce()) {
     SINCE.with(|s| s.set(Some(start)));
     f();
     SINCE.with(|s| s.set(None));
 }
 
-/// `Clock.run()`: animates `channel` of window `id` from `from` (negative:
-/// where it is now) to `to` over `span` ms after `delay` ms, along `curve`.
-/// Under reduce motion, or with no span, the channel jumps to `to`.
+/// `Clock.run()`: animates `channel` of window `id` from `from` (negative: where it is now) to `to`
+/// over `span` ms after `delay` ms, along `curve`. Under reduce motion, or with no span, the
+/// channel jumps to `to`.
 pub fn run(id: usize, channel: usize, from: f32, to: f32, span: i64, delay: i64, curve: i32) {
     if channel >= CHANNELS {
         return;
@@ -195,8 +190,8 @@ pub fn run(id: usize, channel: usize, from: f32, to: f32, span: i64, delay: i64,
     start_timer();
 }
 
-/// Runs `f` once the animation clock is `ms` further: at the end of an
-/// animation started now. At once under reduce motion.
+/// Runs `f` once the animation clock is `ms` further: at the end of an animation started now. At
+/// once under reduce motion.
 pub fn after(ms: i64, f: impl FnOnce() + 'static) {
     if reduce() {
         slint::Timer::single_shot(Duration::ZERO, f);
@@ -207,8 +202,8 @@ pub fn after(ms: i64, f: impl FnOnce() + 'static) {
     start_timer();
 }
 
-/// One frame: every running channel and hover clock to the time now.
-/// True while something still moves.
+/// One frame: every running channel and hover clock to the time now. True while something still
+/// moves.
 pub fn tick() -> bool {
     let now = now_ms();
     // Values to write, collected first: the setters run outside the borrow.
@@ -274,10 +269,9 @@ fn start_timer() {
     });
 }
 
-/// `Clock.wake()`, for the hover fades: brings `Clock.now` up to date (it
-/// stands still while idle) and ticks until they end. The fade that called
-/// it sets its end right after, so the timer always starts and its first
-/// tick decides whether to go on.
+/// `Clock.wake()`, for the hover fades: brings `Clock.now` up to date (it stands still while idle)
+/// and ticks until they end. The fade that called it sets its end right after, so the timer always
+/// starts and its first tick decides whether to go on.
 pub fn wake() {
     let now = now_ms();
     let accesses: Vec<Rc<Access>> =
@@ -288,17 +282,16 @@ pub fn wake() {
     start_timer();
 }
 
-/// Self-test (`latency`): notes a moment between an input and the first
-/// frame. Nothing in normal builds.
+/// Self-test (`latency`): notes a moment between an input and the first frame. Nothing in normal
+/// builds.
 #[inline]
 pub fn mark(_what: &'static str) {
     #[cfg(feature = "selftest")]
     record::mark(_what);
 }
 
-/// Whether Windows asks for less motion: Settings → Accessibility → Visual
-/// effects → Animation effects off (the setting behind the browsers'
-/// `prefers-reduced-motion`).
+/// Whether Windows asks for less motion: Settings → Accessibility → Visual effects → Animation
+/// effects off (the setting behind the browsers' `prefers-reduced-motion`).
 pub fn reduce() -> bool {
     #[cfg(feature = "selftest")]
     if let Some(r) = record::REDUCE.with(|r| r.get()) {
@@ -316,8 +309,8 @@ pub fn reduce() -> bool {
     read.is_ok() && !enabled.as_bool()
 }
 
-/// Connects a window's `Clock` and `Motion` globals to the driver; returns
-/// its id. `$win`: a reference to a Slint component handle.
+/// Connects a window's `Clock` and `Motion` globals to the driver; returns its id. `$win`: a
+/// reference to a Slint component handle.
 macro_rules! wire {
     ($win:expr) => {{
         use slint::ComponentHandle as _;
@@ -406,8 +399,8 @@ pub fn set_fake_now(ms: i64) {
     DRIVER.with(|d| d.borrow_mut().fake_now = Some(ms));
 }
 
-/// Self-test: stops the clock where it is, to look at single frames; returns
-/// its time. `tick` then shows the moment set with `set_fake_now`.
+/// Self-test: stops the clock where it is, to look at single frames; returns its time. `tick` then
+/// shows the moment set with `set_fake_now`.
 #[cfg(feature = "selftest")]
 pub fn freeze() -> i64 {
     let now = now_ms();
@@ -427,8 +420,8 @@ pub fn running() -> bool {
     DRIVER.with(|d| d.borrow().timer.running())
 }
 
-/// `--selftest` (src/selftest.rs): when each frame ticked, and a reduce
-/// motion override that leaves the Windows setting alone.
+/// `--selftest` (src/selftest.rs): when each frame ticked, and a reduce motion override that leaves
+/// the Windows setting alone.
 #[cfg(feature = "selftest")]
 pub mod record {
     use std::cell::{Cell, RefCell};
@@ -456,8 +449,7 @@ pub mod record {
         TICKS.with(|t| t.borrow_mut().push((Instant::now(), SKIP.with(|s| s.replace(false)))));
     }
 
-    /// The next gap is not a frame: the timer was off, or the test itself
-    /// spent time (a snapshot).
+    /// The next gap is not a frame: the timer was off, or the test itself spent time (a snapshot).
     pub fn skip_next() {
         SKIP.with(|s| s.set(true));
     }
@@ -501,7 +493,7 @@ mod tests {
         assert!((ease(0, 0.5) - 0.8024).abs() < 0.002);
         assert!((ease(curve::ACCELERATE, 0.5) - 0.3153).abs() < 0.002);
         assert!((ease(curve::OUT_CUBIC, 0.5) - 0.875).abs() < 1e-4);
-        // Snappy is far along early, as in the design.
+        // Snappy is far along early.
         assert!(ease(curve::SNAPPY, 0.25) > 0.6);
     }
 

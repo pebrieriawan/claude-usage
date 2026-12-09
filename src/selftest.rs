@@ -1,87 +1,68 @@
-//! `--selftest [steps|resume|cpu]`: the manual test,
-//! run by the app on itself. Cargo feature `selftest`; not in
-//! normal builds.
+//! `--selftest [steps|resume|cpu]`: the manual test, run by the app on itself. Cargo feature
+//! `selftest`; not in normal builds.
 //!
-//! Each step drives the widget through the same handlers as a real user:
-//! pointer events go to the widget's own windows with
-//! `Window::dispatch_event` (Slint's input path, not OS input; no other
-//! window gets any). Only the cursor's place and the button's state during a
-//! drag (`drag::FAKE_POINTER`) are stood in for. Each step saves PNGs of the widget's
-//! windows, rendered by Slint's software renderer itself
-//! (`take_snapshot`, no screen capture), and the frame times of its
-//! animations, to `target/selftest/`.
+//! Each step drives the widget through the same handlers as a real user: pointer events go to the
+//! widget's own windows with `Window::dispatch_event` (Slint's input path, not OS input; no other
+//! window gets any). Only the cursor's place and the button's state during a drag
+//! (`drag::FAKE_POINTER`) are stood in for. Each step saves PNGs of the widget's windows, rendered
+//! by Slint's software renderer itself (`take_snapshot`, no screen capture), and the frame times of
+//! its animations, to `target/selftest/`.
 //!
-//! - `steps`: steps 1–7 (charts, hover, theme, menu, collapse, pill drag and
-//!   click, collapse before exit), then exits.
-//! - `resume`: run next: step 7 (the pill is back where it was) and step 8
-//!   (reduce motion, by an override; the Windows setting is left alone).
-//! - `cpu`: switches the theme every 500 ms for 20 s, to measure CPU from
-//!   outside.
-//! - `realtime` (steps 10–20): the real data path (file watcher,
-//!   bridge, countdown timer) on a made-up Claude folder in
-//!   `target/selftest/realtime`: lines appended to the history and
-//!   `limits.json` written by the real `claude-usage-bridge.exe` must show
-//!   within a second; the countdown, the resets and the green line are
-//!   timed.
-//! - `live` (step 21): watches the real `~/.claude/projects`
-//!   (read only) for `SELFTEST_LIVE_SECS` seconds (default 60) while
-//!   Claude Code is used, and times every batch of new lines from the
+//! - `steps`: steps 1–7 (charts, hover, theme, menu, collapse, pill drag and click, collapse before
+//!   exit), then exits.
+//! - `resume`: run next: step 7 (the pill is back where it was) and step 8 (reduce motion, by an
+//!   override; the Windows setting is left alone).
+//! - `cpu`: switches the theme every 500 ms for 20 s, to measure CPU from outside.
+//! - `realtime` (steps 10–20): the real data path (file watcher, bridge, countdown timer) on a
+//!   made-up Claude folder in `target/selftest/realtime`: lines appended to the history and
+//!   `limits.json` written by the real `claude-usage-bridge.exe` must show within a second; the
+//!   countdown, the resets and the green line are timed.
+//! - `live` (step 21): watches the real `~/.claude/projects` (read only) for `SELFTEST_LIVE_SECS`
+//!   seconds (default 60) while Claude Code is used, and times every batch of new lines from the
 //!   file's write to the window.
-//! - `setup` (steps 22–28): first run on a made-up Claude folder
-//!   in `target/selftest/setup`: the Connect screen, Connect (backup,
-//!   chaining of an old status line, Run entry), the real bridge run the
-//!   way Claude Code runs the status line (cmd.exe and Git Bash),
-//!   Disconnect, Skip, and a second start of the exe from the Run entry's
-//!   command (single instance).
-//! - `boot` (step 29), run after `setup`: a start as after
-//!   signing in to Windows: no Connect screen, the data and the limits show,
-//!   the Run entry's path is written again.
+//! - `setup` (steps 22–28): first run on a made-up Claude folder in `target/selftest/setup`: the
+//!   Connect screen, Connect (backup, chaining of an old status line, Run entry), the real bridge
+//!   run the way Claude Code runs the status line (cmd.exe and Git Bash), Disconnect, Skip, and a
+//!   second start of the exe from the Run entry's command (single instance).
+//! - `boot` (step 29), run after `setup`: a start as after signing in to Windows: no Connect
+//!   screen, the data and the limits show, the Run entry's path is written again.
 //!
-//! - `polish` (steps 30-36): the widget stays on the
-//!   screen, the menu, the Connect screen, Not connected, the models' share,
-//!   the collapse/expand frames and "Last updated".
-//! - `hover` (steps 40-47): details under the pointer in the
-//!   models' chart and the heatmap. The cards are found in the window's own
-//!   pixels, so their place is what was really drawn. Step 46: the chart's
-//!   card level with the hovered point in Standard and Spacious, light and
-//!   dark; step 47: beside the guide, never over it, 6 px inside the Models
-//!   card, every day, size, view, theme and range.
-//! - `latency` (steps 49-51): from the input to the first frame of collapse
-//!   and expand; `latency-pill`: the same, started as the pill.
+//! - `polish` (steps 30-36): the widget stays on the screen, the menu, the Connect screen, Not
+//!   connected, the models' share, the collapse/expand frames and "Last updated".
+//! - `hover` (steps 40-47): details under the pointer in the models' chart and the heatmap. The
+//!   cards are found in the window's own pixels, so their place is what was really drawn. Step 46:
+//!   the chart's card level with the hovered point in Standard and Spacious, light and dark; step
+//!   47: beside the guide, never over it, 6 px inside the Models card, every day, size, view, theme
+//!   and range.
+//! - `latency` (steps 49-51): from the input to the first frame of collapse and expand;
+//!   `latency-pill`: the same, started as the pill.
 //!
-//! - `look` (steps 59-67, 93-94): the pictures in tests/look, menu pages,
-//!   widget sizes, banners, lock, the corner collapse and expand turn about
-//!   and the screen's edges, scale.
+//! - `look` (steps 59-67, 93-94): the pictures in tests/look, menu pages, widget sizes, banners,
+//!   lock, the corner collapse and expand turn about and the screen's edges, scale.
 //! - `tank` (steps 68-72): the water, its waves and their CPU time.
-//! - `save` (steps 73-78): the choices are written once nothing animates,
-//!   at most 5 s late, and at once at Close to tray and when Windows ends
-//!   the session.
-//! - `ranges` (steps 79-82): the Models and Stats ranges apart,
-//!   the Activity card in every size and range, the pages of All time, and
-//!   the details under the pointer in each view.
-//! - `drag` (steps 95-96): the widget's own drag (src/drag.rs) of the
-//!   panel and the pill, with a stand-in cursor (`drag::FAKE_POINTER`) and
-//!   Slint's pointer events, as a real drag: past each edge of the screen,
-//!   Esc, a lost capture, the 4 px threshold, Lock position, a click and a
+//! - `save` (steps 73-78): the choices are written once nothing animates, at most 5 s late, and at
+//!   once at Close to tray and when Windows ends the session.
+//! - `ranges` (steps 79-82): the Models and Stats ranges apart, the Activity card in every size and
+//!   range, the pages of All time, and the details under the pointer in each view.
+//! - `drag` (steps 95-96): the widget's own drag (src/drag.rs) of the panel and the pill, with a
+//!   stand-in cursor (`drag::FAKE_POINTER`) and Slint's pointer events, as a real drag: past each
+//!   edge of the screen, Esc, a lost capture, the 4 px threshold, Lock position, a click and a
 //!   double-click.
-//! - `repaint` (steps 97-98): what moving the pointer over the Models chart
-//!   leaves on the screen in partial frames, against a whole frame, in
-//!   Standard and Spacious, light and dark (src/selftest/repaint.rs). Runs
-//!   offscreen on its own platform; no real window opens.
-//! - `tray` (steps 83-92): no taskbar button and not in Alt+Tab,
-//!   the tray's click and "Show widget", a second start, and `--quit`,
-//!   `--disconnect`, `--forget-startup` on a second widget in its own
-//!   folders.
+//! - `repaint` (steps 97-98): what moving the pointer over the Models chart leaves on the screen in
+//!   partial frames, against a whole frame, in Standard and Spacious, light and dark
+//!   (src/selftest/repaint.rs). Runs offscreen on its own platform; no real window opens.
+//! - `tray` (steps 83-92): no taskbar button and not in Alt+Tab, the tray's click and "Show
+//!   widget", a second start, and `--quit`, `--disconnect`, `--forget-startup` on a second widget
+//!   in its own folders.
 //!
 //! The Run entry is written only under `HKCU\Software\ClaudeUsageSelftest`
-//! (`CLAUDE_USAGE_RUN_KEY`), which every run deletes at its start and end.
-//! `setup` and `boot` also check that the real `~/.claude/settings.json`,
-//! the real app `settings.json` and the real Run entry did not change.
+//! (`CLAUDE_USAGE_RUN_KEY`), which every run deletes at its start and end. `setup` and `boot` also
+//! check that the real `~/.claude/settings.json`, the real app `settings.json` and the real Run
+//! entry did not change.
 //!
-//! Choices are saved in `target/selftest/appdir` (`CLAUDE_USAGE_DIR`); the
-//! real Run entry in the registry is never touched. The data is the "Main"
-//! demo's (`--demo main`), except for `realtime` and `live`, whose app
-//! folders are `target/selftest/{realtime,live}/appdir`.
+//! Choices are saved in `target/selftest/appdir` (`CLAUDE_USAGE_DIR`); the real Run entry in the
+//! registry is never touched. The data is the "Main" demo's (`--demo main`), except for `realtime`
+//! and `live`, whose app folders are `target/selftest/{realtime,live}/appdir`.
 
 mod anchor;
 mod banners;
@@ -132,8 +113,8 @@ pub enum Mode {
     Tray,
     /// The widget's own drag, at the screen's edges.
     Drag,
-    /// What the pointer leaves on the Models chart, in partial frames
-    /// (offscreen, on its own platform: src/selftest/repaint.rs).
+    /// What the pointer leaves on the Models chart, in partial frames (offscreen, on its own
+    /// platform: src/selftest/repaint.rs).
     Repaint,
 }
 
@@ -144,9 +125,8 @@ impl Mode {
     }
 }
 
-// Places in the main window (logical pixels, ui/app.slint layout).
-// Standard is 350 px wide: what is on the right is 10 px left
-// of where it was at 360.
+// Places in the main window (logical pixels, ui/app.slint layout). Standard is 350 px wide: what is
+// on the right is 10 px left of where it was at 360.
 const MOON: (f32, f32) = (280.0, 36.0);
 const MORE: (f32, f32) = (314.0, 36.0);
 const USAGE_TAB: (f32, f32) = (98.0, 84.0);
@@ -199,8 +179,7 @@ fn saved() -> Settings {
     Settings::load(&settings_path()).unwrap_or_default()
 }
 
-/// Before the window opens: the settings folder, fresh except for
-/// `resume`. `None`: unknown mode.
+/// Before the window opens: the settings folder, fresh except for `resume`. `None`: unknown mode.
 pub fn prepare(arg: Option<&str>) -> Option<Mode> {
     let mode = match arg {
         None | Some("steps") => Mode::Steps,
@@ -354,10 +333,9 @@ fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-3
 }
 
-/// Frame gaps of the animation(s) since the last call: at least `min`
-/// frames, none over 20 ms, and the frame timer off again.
-/// The settings file was written since `prefs::record::take` last ran, and
-/// never while an animation ran.
+/// Frame gaps of the animation(s) since the last call: at least `min` frames, none over 20 ms, and
+/// the frame timer off again. The settings file was written since `prefs::record::take` last ran,
+/// and never while an animation ran.
 fn written(what: &str) {
     let w = prefs::record::take();
     let busy = w.iter().filter(|(_, animating)| *animating).count();
@@ -384,8 +362,8 @@ fn frames(label: &str, min: usize) {
     check(!motion::running(), format!("{label}: frame timer still on"));
 }
 
-/// Saves a PNG of `win` (rendered by Slint, not captured from the screen)
-/// over a desktop-grey background.
+/// Saves a PNG of `win` (rendered by Slint, not captured from the screen) over a desktop-gray
+/// background.
 fn snap(name: &str, win: &slint::Window) {
     // The snapshot's own rendering is not a frame of the animation.
     motion::record::skip_next();
@@ -489,8 +467,8 @@ type Action = Box<dyn FnOnce()>;
 enum Item {
     /// Wait, then act.
     After(u64, Action),
-    /// Check every 2 ms until `cond` holds or `timeout` passes, then call
-    /// `then` with the time it took (`None`: timed out).
+    /// Check every 2 ms until `cond` holds or `timeout` passes, then call `then` with the time it
+    /// took (`None`: timed out).
     Until {
         timeout: Duration,
         cond: Box<dyn Fn() -> bool>,
@@ -583,9 +561,8 @@ pub fn start() {
     }
 }
 
-/// Puts the stand-in cursor (`drag::FAKE_POINTER`) on the point `at`
-/// (logical pixels) of `win`, with the left button held or not. Nothing in
-/// Windows changes.
+/// Puts the stand-in cursor (`drag::FAKE_POINTER`) on the point `at` (logical pixels) of `win`,
+/// with the left button held or not. Nothing in Windows changes.
 fn pointer_on(win: &slint::Window, at: (f32, f32), down: bool) {
     let p = win.position();
     let s = win.scale_factor();
@@ -814,8 +791,8 @@ fn steps() {
             snap("6-expanded", ui.window());
             leave(ui.window());
         })
-        // 7. Collapse again and exit while it still animates: what waited
-        // for its end is written at exit. `resume` checks it.
+        // 7. Collapse again and exit while it still animates: what waited for its end is written at
+        // exit. `resume` checks it.
         .then(300, || {
             // Written once the charts had replayed, not while they did.
             check(!saved().collapsed, "expanded not saved");
@@ -913,8 +890,8 @@ fn resume() {
     s.play();
 }
 
-/// Theme switch every 500 ms for 20 s: the 320 ms colour fade and the
-/// 420 ms icon run nearly all the time.
+/// Theme switch every 500 ms for 20 s: the 320 ms color fade and the 420 ms icon run nearly all the
+/// time.
 fn cpu() {
     let mut s = Script::new().then(1500, || {
         begin(9, "CPU while animating");
@@ -961,8 +938,8 @@ fn history_file() -> PathBuf {
         .join("s1.jsonl")
 }
 
-/// A fresh app folder; for `realtime` also a made-up Claude folder with a
-/// short history and a `limits.json`, as the bridge leaves it.
+/// A fresh app folder; for `realtime` also a made-up Claude folder with a short history and a
+/// `limits.json`, as the bridge leaves it.
 fn prepare_files(mode: Mode) -> Option<()> {
     if matches!(mode, Mode::Setup | Mode::Boot) {
         return prepare_setup(mode);
@@ -1138,8 +1115,8 @@ fn shown(label: &str, waited: Option<Duration>) {
     }
 }
 
-/// Runs `claude-usage-bridge.exe` as Claude Code does: the status line
-/// JSON on stdin. Each window: (used %, resets_at Unix seconds).
+/// Runs `claude-usage-bridge.exe` as Claude Code does: the status line JSON on stdin. Each window:
+/// (used %, resets_at Unix seconds).
 fn bridge(five: (f64, i64), seven: (f64, i64)) {
     use std::io::Write as _;
     use std::os::windows::process::CommandExt;
@@ -1472,12 +1449,12 @@ fn live() {
 
 // --- Setup and startup ---------------------------------------------------
 
-/// The made-up Claude Code settings of `setup`: a status line of its own
-/// (to be chained), in Claude Code's own format.
+/// The made-up Claude Code settings of `setup`: a status line of its own (to be chained), in Claude
+/// Code's own format.
 const CLAUDE_SETTINGS: &str = "{\n  \"cleanupPeriodDays\": 3650,\n  \"model\": \"opus\",\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"echo OLD-STATUS\",\n    \"padding\": 0\n  },\n  \"theme\": \"dark-ansi\"\n}\n";
 
-/// An app `settings.json` from an older version (no `setup_done`), left
-/// collapsed: the Connect screen must still show in the main window.
+/// An app `settings.json` from an older version (no `setup_done`), left collapsed: the Connect
+/// screen must still show in the main window.
 const OLD_APP_SETTINGS: &str = "{\n  \"theme\": \"light\",\n  \"launch_at_startup\": true,\n  \"collapsed\": true\n}\n";
 
 /// The real files and Run entry, read (never written) at the start.
@@ -1627,8 +1604,8 @@ fn open_menu() {
     click(ui().window(), MORE);
 }
 
-/// The status line JSON of Claude Code with these limits (session and week
-/// in %, both resetting later).
+/// The status line JSON of Claude Code with these limits (session and week in %, both resetting
+/// later).
 fn status_json(session: f64, week: f64) -> String {
     format!(
         r#"{{"session_id":"selftest","model":{{"id":"claude-opus-5-5","display_name":"Opus 5.5"}},"rate_limits":{{"five_hour":{{"used_percentage":{session},"resets_at":{}}},"seven_day":{{"used_percentage":{week},"resets_at":{}}}}}}}"#,
@@ -1637,8 +1614,8 @@ fn status_json(session: f64, week: f64) -> String {
     )
 }
 
-/// The shells Claude Code may run the status line in: cmd.exe, Git Bash,
-/// Windows PowerShell. Session/week sent through each: 33/52, 34/53, 35/54.
+/// The shells Claude Code may run the status line in: cmd.exe, Git Bash, Windows PowerShell.
+/// Session/week sent through each: 33/52, 34/53, 35/54.
 fn shells() -> [(&'static str, PathBuf); 3] {
     let sys = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_default().join("System32");
     let git = std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_default();
@@ -1672,9 +1649,9 @@ fn shown_in(i: usize, t: Option<Duration>) {
     check(week().pct == 52 + i as i32, format!("week not {}%", 52 + i));
 }
 
-/// Runs the configured `statusLine.command` the way Claude Code (Node)
-/// would in that shell: the command as one argument, quoted as Node quotes
-/// it, the JSON on stdin. Returns stdout and the time taken.
+/// Runs the configured `statusLine.command` the way Claude Code (Node) would in that shell: the
+/// command as one argument, quoted as Node quotes it, the JSON on stdin. Returns stdout and the
+/// time taken.
 fn run_status_line(shell: &Path, command: &str, json: &str) -> Option<(String, Duration)> {
     use claude_usage::statusline::{quote_arg, Shell};
     use std::io::Write as _;
@@ -1825,8 +1802,8 @@ fn setup() {
             check(test_entry().current().is_some(), "Disconnect removed the Run entry");
             note("settings.json back to the original, byte for byte".into());
         })
-        // 26. Skip with the box off, as on a first run, then Connect from
-        // the line under the models.
+        // 26. Skip with the box off, as on a first run, then Connect from the line under the
+        // models.
         .then(300, || {
             begin(26, "Skip on the Connect screen, then Connect from the banner");
             let ui = ui();
@@ -2030,8 +2007,8 @@ fn corners() -> [(&'static str, (i32, i32)); 4] {
     ]
 }
 
-/// What the desktop shows now: the panel and the pill at their places, over
-/// grey (each drawn by Slint). `at`: the panel's corner on the screen.
+/// What the desktop shows now: the panel and the pill at their places, over gray (each drawn by
+/// Slint). `at`: the panel's corner on the screen.
 fn desktop(at: PhysicalPosition, size: (u32, u32)) -> Vec<u8> {
     let mut rgb = [0xE9u8, 0xE9, 0xEC].repeat((size.0 * size.1) as usize);
     for win in [ui().window(), pill_window().window()] {
@@ -2392,8 +2369,8 @@ fn polish() {
 
 // --- Details under the pointer -------------------------------------------
 
-/// Top-left corner of the chart and of the heatmap's first day, and the
-/// cards they are in (left, top, right, bottom); logical pixels.
+/// Top-left corner of the chart and of the heatmap's first day, and the cards they are in (left,
+/// top, right, bottom); logical pixels.
 const CHART: (f32, f32) = (35.0, 317.0);
 const HEAT: (f32, f32) = (63.0, 183.0);
 const MODELS_CARD: (f32, f32, f32, f32) = (20.0, 272.0, 330.0, 588.0);
@@ -2402,8 +2379,8 @@ const ACTIVITY_CARD: (f32, f32, f32, f32) = (20.0, 116.0, 330.0, 330.0);
 const HEAT_CELL: f32 = 12.0;
 const HEAT_PITCH: f32 = 16.0;
 
-/// The details card drawn inside `area`, found by its background colour:
-/// left, top, right, bottom in logical pixels. `None`: no card.
+/// The details card drawn inside `area`, found by its background color: left, top, right, bottom in
+/// logical pixels. `None`: no card.
 fn details(area: (f32, f32, f32, f32)) -> Option<(f32, f32, f32, f32)> {
     motion::record::skip_next();
     let ui = ui();
@@ -2481,23 +2458,20 @@ fn check_chart(what: &str, x: f32) {
     check_details(&what, MODELS_CARD, (left, CHART.1 + top, left + CARD_W, CHART.1 + top + height));
 }
 
-/// From the chart's sides to the inside of the Models card's border (15 px
-/// padding, less the 1 px border); step 47 finds it in the pixels.
+/// From the chart's sides to the inside of the Models card's border (15 px padding, less the 1 px
+/// border); step 47 finds it in the pixels.
 const BORDER_INSIDE: f32 = 14.0;
-/// The chart's hover card: 132 px wide, at most 8 px past the chart's
-/// sides, so 6 px from the Models card's border at least.
+/// The chart's hover card: 132 px wide, at most 8 px past the chart's sides, so 6 px from the
+/// Models card's border at least.
 const CARD_W: f32 = 132.0;
 const CARD_BOX: f32 = 8.0;
 const BORDER_ROOM: f32 = BORDER_INSIDE - CARD_BOX;
 
-/// Where the hover card of `day` goes across,
-/// worked out here, within `CARD_BOX` past the chart's sides (6 px
-/// inside the Models card's border): 12 px right of the guide where it
-/// fits, else 12 px left of it where it fits; where neither fits, against
-/// that edge on the side with more room, closer to the guide but 8 px away
-/// at least.
-/// Its left in the chart, and which side. Also checks the app's `card_left`
-/// against it.
+/// Where the hover card of `day` goes across, worked out here, within `CARD_BOX` past the chart's
+/// sides (6 px inside the Models card's border): 12 px right of the guide where it fits, else 12 px
+/// left of it where it fits; where neither fits, against that edge on the side with more room,
+/// closer to the guide but 8 px away at least. Its left in the chart, and which side. Also checks
+/// the app's `card_left` against it.
 fn card_side(data: &crate::ChartData, day: &crate::ChartDayData) -> (f32, &'static str) {
     let (lo, hi) = (-CARD_BOX, data.width + CARD_BOX);
     let (right, left) = (day.x + 12.0, day.x - 12.0 - CARD_W);
@@ -2522,16 +2496,15 @@ fn card_gap(left: f32, x: f32) -> f32 {
     if left > x { left - x } else { x - (left + CARD_W) }
 }
 
-/// Where the hover card of `day` goes up and down,
-/// worked out here from the points: its top in the chart,
-/// its height, and whether it is level with the highest point, or held at
-/// the top or 8 px above the zero line. Also checks the app's `card_top` against it.
+/// Where the hover card of `day` goes up and down, worked out here from the points: its top in the
+/// chart, its height, and whether it is level with the highest point, or held at the top or 8 px
+/// above the zero line. Also checks the app's `card_top` against it.
 fn card_level(data: &crate::ChartData, day: &crate::ChartDayData) -> (f32, f32, &'static str) {
     let ys: Vec<f32> = (0..day.points.row_count()).filter_map(|l| day.points.row_data(l)).map(|p| p.y).collect();
     let height = 34.0 + 19.0 * ys.len() as f32;
     let highest = ys.iter().copied().fold(f32::INFINITY, f32::min);
-    // Its middle on the highest point, its bottom 8 px above the zero line
-    // at least, its top no higher than 2 px above the chart.
+    // Its middle on the highest point, its bottom 8 px above the zero line at least, its top no
+    // higher than 2 px above the chart.
     let middle = highest - height / 2.0;
     let floor = data.height - 6.0 - 8.0 - height;
     let top = middle.min(floor).max(-2.0).round();
@@ -2567,11 +2540,9 @@ fn find_chart() -> Option<(f32, f32)> {
     Some((left as f32 / scale - 34.0, top as f32 / scale - 6.0))
 }
 
-/// 46: the card goes up and down with the hovered point, in Standard and
-/// Spacious, light and dark, with two sets of three models: a day whose
-/// highest point is high (the card at the top), low (8 px above the zero
-/// line) and,
-/// where the chart is tall enough, between (level with it).
+/// 46: the card goes up and down with the hovered point, in Standard and Spacious, light and dark,
+/// with two sets of three models: a day whose highest point is high (the card at the top), low (8
+/// px above the zero line) and, where the chart is tall enough, between (level with it).
 fn card_levels(mut s: Script) -> Script {
     s = s.then(0, || begin(46, "Chart: hover card level with the point"));
     // The chart's place and the days to point at, for the case at hand.
@@ -2627,10 +2598,9 @@ fn card_levels(mut s: Script) -> Script {
     .then(1800, || leave(ui().window()))
 }
 
-/// 47: the card never covers the guide or its dots and stays 6 px inside
-/// the Models card's border: every day of the chart pointed at, in Standard and
-/// Spacious, tank and bar, light and dark, each range. The guide, the
-/// card's edges and the Models card's border are found in the pixels.
+/// 47: the card never covers the guide or its dots and stays 6 px inside the Models card's border:
+/// every day of the chart pointed at, in Standard and Spacious, tank and bar, light and dark, each
+/// range. The guide, the card's edges and the Models card's border are found in the pixels.
 fn beside_the_guide(mut s: Script) -> Script {
     use claude_usage::store::Range;
     s = s.then(0, || begin(47, "Chart: hover card beside the guide, never over it, 6 px inside the Models card"));
@@ -2725,11 +2695,10 @@ fn pixels() -> Option<(Vec<[u8; 3]>, usize)> {
     Some((buf.as_slice().iter().map(|p| [p.r, p.g, p.b]).collect(), buf.width() as usize))
 }
 
-/// The inside of the Models card's border, left and right, logical
-/// pixels: from the chart at `origin` out along a row between the Y labels,
-/// the first pixel that is not the card's own colour, in the window's
-/// pixels before the pointer came. A border smoothed over two pixels
-/// counts from the first.
+/// The inside of the Models card's border, left and right, logical pixels: from the chart at
+/// `origin` out along a row between the Y labels, the first pixel that is not the card's own color,
+/// in the window's pixels before the pointer came. A border smoothed over two pixels counts from
+/// the first.
 fn models_box(origin: (f32, f32), height: f32, width: f32, pixels: &[[u8; 3]], w: usize) -> Option<(f32, f32)> {
     let scale = ui().window().scale_factor();
     let dark = ui().global::<Theme>().get_dark();
@@ -2744,10 +2713,9 @@ fn models_box(origin: (f32, f32), height: f32, width: f32, pixels: &[[u8; 3]], w
     Some(((left + 1) as f32 / scale, right as f32 / scale))
 }
 
-/// Points at every day of the chart at `origin` in turn. In the pixels: the
-/// guide is still seen (a column of dashes that were not there before the
-/// pointer came), the card's edge by it is 12 px away (8 to 12 where 12
-/// fits on neither side), on the side `card_side` says, and its far edge
+/// Points at every day of the chart at `origin` in turn. In the pixels: the guide is still seen (a
+/// column of dashes that were not there before the pointer came), the card's edge by it is 12 px
+/// away (8 to 12 where 12 fits on neither side), on the side `card_side` says, and its far edge
 /// stays 6 px from the Models card's border at least.
 fn check_every_day(case: &str, origin: (f32, f32), before: (Vec<[u8; 3]>, usize)) {
     let data = ui().get_chart();
@@ -2815,8 +2783,8 @@ fn check_every_day(case: &str, origin: (f32, f32), before: (Vec<[u8; 3]>, usize)
             snap(&format!("47-{}-{i}", case.replace(' ', "-")), ui().window());
             continue;
         };
-        // The card's edge, along its middle row (its round corners are
-        // above and below; its text starts 11 px in).
+        // The card's edge, along its middle row (its round corners are above and below; its text
+        // starts 11 px in).
         let (top, height, _) = card_level(&data, &day);
         let row = px(origin.1 + top + height / 2.0);
         let is_bg = |c: usize| after[row * w + c] == bg && after[row * w + c + 1] == bg;
@@ -2842,9 +2810,9 @@ fn check_every_day(case: &str, origin: (f32, f32), before: (Vec<[u8; 3]>, usize)
         };
         least = least.min(gap);
         most = most.max(gap);
-        // As worked out, within 2: the card's place is rounded to a whole
-        // pixel, and at 125 % its edge falls on a fraction of one, smoothed.
-        // A card over the guide hides it, or comes 0 px or less from it.
+        // As worked out, within 2: the card's place is rounded to a whole pixel, and at 125 % its
+        // edge falls on a fraction of one, smoothed. A card over the guide hides it, or comes 0 px
+        // or less from it.
         if (gap - want).abs() > 2.0 {
             bad += 1;
             check(false, format!("{case}, {}: card {side}, {gap:.1} px from the guide, not {want}", day.date));
@@ -2852,8 +2820,8 @@ fn check_every_day(case: &str, origin: (f32, f32), before: (Vec<[u8; 3]>, usize)
                 snap(&format!("47-{}-{i}", case.replace(' ', "-")), ui().window());
             }
         }
-        // Its far edge: across the clear row under the date (26 px down),
-        // the last pixel of its own colour, then its border.
+        // Its far edge: across the clear row under the date (26 px down), the last pixel of its own
+        // color, then its border.
         let clear = px(origin.1 + top + 26.0);
         let own = |c: usize| after.get(clear * w + c) == Some(&bg);
         let far = if left > day.x {
@@ -2866,8 +2834,7 @@ fn check_every_day(case: &str, origin: (f32, f32), before: (Vec<[u8; 3]>, usize)
             check(false, format!("{case}, {}: the card's far edge is not found", day.date));
             continue;
         };
-        // From the Models card's border, in pixels: 6 px at least (a
-        // smoothed edge: 1 px).
+        // From the Models card's border, in pixels: 6 px at least (a smoothed edge: 1 px).
         let gap_border = if left > day.x { inside.1 - far } else { far - inside.0 };
         room = room.min(gap_border);
         if gap_border < BORDER_ROOM - 1.0 {
@@ -2928,15 +2895,15 @@ fn card_days(case: &str, size: settings::WidgetSize) -> Option<((f32, f32), Vec<
         let all = ["at the top", "level with the highest point", "above the zero line"];
         check(all.iter().all(|k| kinds.contains(k)), format!("{case}: not every kind of day"));
     } else {
-        // 96 px high, a card of 91: 8 px above the zero line would put its
-        // top above -2, so it stays at the top.
+        // 96 px high, a card of 91: 8 px above the zero line would put its top above -2, so it
+        // stays at the top.
         check(kinds == ["at the top"], format!("{case}: the card not always at the top"));
     }
     Some((origin, picked))
 }
 
-/// The card of day `i`, pointed at, is where `card_level` puts it, inside
-/// the chart box (2 px above it at most).
+/// The card of day `i`, pointed at, is where `card_level` puts it, inside the chart box (2 px above
+/// it at most).
 fn check_card_level(case: &str, origin: (f32, f32), i: usize, how: &str) {
     let data = ui().get_chart();
     let Some(day) = data.days.row_data(i) else { return };
@@ -3033,11 +3000,10 @@ fn hover_details() {
         ("left edge", 0.0f32, 50.0f32),
         ("peak", 10.0 / 63.0, 50.0),
         ("middle, top edge", 0.40, 0.5),
-        // Around the middle of 280 px: from x 136 to 144 the card fits in
-        // the chart on neither side, so it leaves it, up to 6 px from the
-        // Models card's border, still 12 px from the guide (right up to
-        // x 144, then left). Which side each day takes is in the report (`card_side`);
-        // step 47 checks every day.
+        // Around the middle of 280 px: from x 136 to 144 the card fits in the chart on neither
+        // side, so it leaves it, up to 6 px from the Models card's border, still 12 px from the
+        // guide (right up to x 144, then left). Which side each day takes is in the report
+        // (`card_side`); step 47 checks every day.
         ("before the middle", 0.37, 50.0),
         ("just before the middle", 0.39, 50.0),
         ("just past the middle", 0.455, 50.0),
@@ -3099,8 +3065,8 @@ fn hover_details() {
         leave(ui().window());
     });
     s = idle_cpu(s, "pointer gone")
-        // 43. Heatmap, with days known only from stats-cache: one with a
-        // number of sessions, one without.
+        // 43. Heatmap, with days known only from stats-cache: one with a number of sessions, one
+        // without.
         .then(0, || {
             begin(43, "Heatmap: details of a day");
             if let Some(d) = crate::demo::parse("main") {
@@ -3182,8 +3148,8 @@ fn hover_details() {
         .then(600, || begin(44, "Idle on the heatmap"));
     s = idle_cpu(s, "pointer still on a day");
     s = s.then(0, || {
-        // 45. A double-click on a chart still collapses, and the
-        // card is gone when the window opens again.
+        // 45. A double-click on a chart still collapses, and the card is gone when the window opens
+        // again.
         begin(45, "Collapse from a chart");
         double_click(ui().window(), (HEAT.0 + 100.0, HEAT.1 + 60.0));
     })

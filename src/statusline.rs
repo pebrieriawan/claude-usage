@@ -1,22 +1,20 @@
-//! Status line bridge: the logic behind `claude-usage-bridge.exe`, the command
-//! Claude Code runs as its status line.
+//! Status line bridge: the logic behind `claude-usage-bridge.exe`, the command Claude Code runs as
+//! its status line.
 //!
 //! Claude Code pipes a JSON object to stdin. Its `rate_limits.five_hour` and
-//! `rate_limits.seven_day` (each `used_percentage` 0–100 and `resets_at` Unix
-//! epoch seconds) are written to `limits.json` atomically. The limits are not
-//! printed: the widget shows them. The exit code is always 0: the status line
-//! must never break Claude Code.
+//! `rate_limits.seven_day` (each `used_percentage` 0–100 and `resets_at` Unix epoch seconds) are
+//! written to `limits.json` atomically. The limits are not printed: the widget shows them. The exit
+//! code is always 0: the status line must never break Claude Code.
 //!
-//! `rate_limits` only exists for Pro/Max/Ultra, only after the first response
-//! of a session, and a window can disappear once it resets. So a missing
-//! window keeps the last known value until its `resets_at` has passed.
+//! `rate_limits` only exists for Pro/Max/Ultra, only after the first response of a session, and a
+//! window can disappear once it resets. So a missing window keeps the last known value until its
+//! `resets_at` has passed.
 //!
-//! Chaining: a status line the user had before Connect is
-//! stored in the app's `settings.json` (`previous_status_line`). The bridge
-//! starts that command first, with the same stdin, in the same kind of shell
-//! that started the bridge, and prints its output unchanged, nothing else. A
-//! command that takes over 3 s is stopped and nothing is printed. Without an
-//! old status line, `CONNECTED` is printed.
+//! Chaining: a status line the user had before Connect is stored in the app's `settings.json`
+//! (`previous_status_line`). The bridge starts that command first, with the same stdin, in the same
+//! kind of shell that started the bridge, and prints its output unchanged, nothing else. A command
+//! that takes over 3 s is stopped and nothing is printed. Without an old status line, `CONNECTED`
+//! is printed.
 
 use crate::collector::limits::{self, LimitsFile, WindowFile};
 use crate::write_atomic;
@@ -61,8 +59,8 @@ pub fn run() -> i32 {
     0
 }
 
-/// The user's previous status line command, stored at Connect. Never the
-/// bridge itself, and never inside a chained run.
+/// The user's previous status line command, stored at Connect. Never the bridge itself, and never
+/// inside a chained run.
 pub fn previous_command(app_dir: &Path) -> Option<String> {
     if std::env::var_os(CHAINED_VAR).is_some() {
         return None;
@@ -73,8 +71,8 @@ pub fn previous_command(app_dir: &Path) -> Option<String> {
     (!cmd.is_empty() && !crate::setup::is_bridge_command(cmd)).then(|| cmd.to_string())
 }
 
-/// The kind of shell that started the bridge, so the chained command runs
-/// the way Claude Code would run it.
+/// The kind of shell that started the bridge, so the chained command runs the way Claude Code would
+/// run it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shell {
     Bash,
@@ -134,16 +132,15 @@ pub fn shell_command(cmd: &str, shell: Shell, path: Option<&Path>) -> Command {
     }
 }
 
-/// One argument quoted the way Node (libuv) quotes it, as Claude Code does:
-/// in double quotes whenever it holds a space, tab or quote. Rust's own
-/// quoting leaves `"C:/x.exe"` (no space) without outer quotes, and Git
-/// Bash's runtime then splits it wrongly ("unexpected EOF", 3 Dec 2026).
+/// One argument quoted the way Node (libuv) quotes it, as Claude Code does: in double quotes
+/// whenever it holds a space, tab or quote. Rust's own quoting leaves `"C:/x.exe"` (no space)
+/// without outer quotes, and Git Bash's runtime then splits it wrongly ("unexpected EOF", 3 Dec
+/// 2026).
 pub fn quote_arg(arg: &str) -> String {
     if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
         return arg.to_string();
     }
-    // Backslashes count only before a quote: there they are doubled, and
-    // the quote gets one more.
+    // Backslashes count only before a quote: there they are doubled, and the quote gets one more.
     let mut out = String::from("\"");
     let mut backslashes = 0;
     for c in arg.chars() {
@@ -184,8 +181,8 @@ impl Chained {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .ok()?;
-        // Threads: a command that does not read its stdin, or writes a lot,
-        // must not block the bridge.
+        // Threads: a command that does not read its stdin, or writes a lot, must not block the
+        // bridge.
         let mut stdin = child.stdin.take()?;
         let data = input.to_vec();
         std::thread::spawn(move || {
@@ -201,8 +198,7 @@ impl Chained {
         Some(Chained { child, out: rx })
     }
 
-    /// Its whole output, or `None` (and the command is stopped) after
-    /// `timeout`.
+    /// Its whole output, or `None` (and the command is stopped) after `timeout`.
     pub fn output(mut self, timeout: Duration) -> Option<Vec<u8>> {
         match self.out.recv_timeout(timeout) {
             Ok(out) => Some(out),
@@ -263,8 +259,8 @@ fn process_path(pid: u32) -> Option<PathBuf> {
     }
 }
 
-/// Merges the limits found in `input` into the file at `path` and writes it.
-/// Returns the current limits (new or previous), or `None` if there are none.
+/// Merges the limits found in `input` into the file at `path` and writes it. Returns the current
+/// limits (new or previous), or `None` if there are none.
 pub fn update_limits_file(path: &Path, input: &str, now: i64) -> Option<LimitsFile> {
     let prev = limits::read_file(path);
     match merge(prev.as_ref(), input, now) {
@@ -282,8 +278,8 @@ pub fn update_limits_file(path: &Path, input: &str, now: i64) -> Option<LimitsFi
 
 /// Builds the new `limits.json` content from the status line JSON.
 ///
-/// Returns `None` when the input carries no limit data at all (nothing to
-/// write: the previous file stays as it is).
+/// Returns `None` when the input carries no limit data at all (nothing to write: the previous file
+/// stays as it is).
 pub fn merge(prev: Option<&LimitsFile>, input: &str, now: i64) -> Option<LimitsFile> {
     let (five_hour, seven_day) = parse_rate_limits(input)?;
     if five_hour.is_none() && seven_day.is_none() {
@@ -297,8 +293,8 @@ pub fn merge(prev: Option<&LimitsFile>, input: &str, now: i64) -> Option<LimitsF
     })
 }
 
-/// Reads `rate_limits.five_hour` and `rate_limits.seven_day` from the status
-/// line JSON. `None` when the JSON is broken or has no `rate_limits`.
+/// Reads `rate_limits.five_hour` and `rate_limits.seven_day` from the status line JSON. `None` when
+/// the JSON is broken or has no `rate_limits`.
 pub fn parse_rate_limits(input: &str) -> Option<(Option<WindowFile>, Option<WindowFile>)> {
     // PowerShell pipes add a UTF-8 BOM, which serde_json rejects.
     let input = input.trim_start_matches('\u{feff}');
@@ -331,8 +327,7 @@ fn number(v: &Value) -> Option<f64> {
     }
 }
 
-/// Unix seconds from a number (seconds, or milliseconds if very large) or an
-/// RFC 3339 string.
+/// Unix seconds from a number (seconds, or milliseconds if very large) or an RFC 3339 string.
 fn epoch_secs(v: &Value) -> Option<i64> {
     if let Some(n) = number(v) {
         let secs = if n > 1e11 { n / 1000.0 } else { n };

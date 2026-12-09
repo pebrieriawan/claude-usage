@@ -1,8 +1,8 @@
-//! Model colours.
+//! Model colors.
 //!
-//! The colour follows the model family. Among the models shown, the newest
-//! version of a family gets the full colour; older versions are mixed with the card colour (60 %, then
-//! 38 %), so they read as the same family but quieter.
+//! The color follows the model family. Among the models shown, the newest version of a family gets
+//! the full color; older versions are mixed with the card color (60 %, then 38 %), so they read as
+//! the same family but quieter.
 
 use crate::format;
 use std::collections::BTreeSet;
@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 /// `[r, g, b]`.
 pub type Rgb = [u8; 3];
 
-/// One colour per theme.
+/// One color per theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThemeColor {
     pub light: Rgb,
@@ -66,7 +66,7 @@ const SPARE: [ThemeColor; 2] = [
     },
 ];
 
-/// Strength of the family colour by age: newest, one version older, older still.
+/// Strength of the family color by age: newest, one version older, older still.
 const SHADES: [f32; 3] = [1.0, 0.6, 0.38];
 
 fn mix(c: Rgb, base: Rgb, amount: f32) -> Rgb {
@@ -77,11 +77,10 @@ fn mix(c: Rgb, base: Rgb, amount: f32) -> Rgb {
     out
 }
 
-/// Family colours. Which shade a model gets depends on what it is shown with
-/// (`shades`).
+/// Family colors. Which shade a model gets depends on what it is shown with (`shades`).
 #[derive(Debug, Default)]
 pub struct Palette {
-    /// Families without their own colour, in order of first use.
+    /// Families without their own color, in order of first use.
     spare: Vec<String>,
 }
 
@@ -93,9 +92,9 @@ fn family_and_version(id: &str) -> (String, Vec<u32>) {
 }
 
 impl Palette {
-    /// `models`: every model id known, in order of first use (new families
-    /// take the spare colours in that order). Built from all days, not one
-    /// range, so a family keeps its colour when the range changes.
+    /// `models`: every model id known, in order of first use (new families take the spare colors in
+    /// that order). Built from all days, not one range, so a family keeps its color when the range
+    /// changes.
     pub fn new<'a>(models: impl IntoIterator<Item = &'a str>) -> Palette {
         let mut spare: Vec<String> = Vec::new();
         for id in models {
@@ -117,14 +116,14 @@ impl Palette {
         }
     }
 
-    /// Full colour of a model's family.
+    /// Full color of a model's family.
     pub fn full(&self, id: &str) -> ThemeColor {
         self.family(&family_and_version(id).0)
     }
 
-    /// Colours of models shown together, in the same order. The newest version
-    /// of a family among them gets the full colour, so two versions never look
-    /// the same (the list shows 3 models, as many as there are shades).
+    /// Colors of models shown together, in the same order. The newest version of a family among
+    /// them gets the full color, so two versions never look the same (the list shows 3 models, as
+    /// many as there are shades).
     pub fn shades(&self, shown: &[&str]) -> Vec<ThemeColor> {
         let shown: Vec<_> = shown.iter().map(|id| family_and_version(id)).collect();
         shown
@@ -162,7 +161,7 @@ mod tests {
         let p = Palette::default();
         let c = p.shades(&["claude-opus-5", "claude-opus-5-5", "claude-opus-4-5"]);
         assert_eq!((c[1].light, c[1].dark), (OPUS, [0xE8, 0x90, 0x6F]));
-        // One version older: 60 % of the colour over the card; two: 38 %.
+        // One version older: 60 % of the color over the card; two: 38 %.
         assert_eq!(c[0].light, mix(OPUS, CARD.light, 0.6));
         assert_eq!(c[2].dark, mix([0xE8, 0x90, 0x6F], CARD.dark, 0.38));
         let c = p.shades(&["claude-sonnet-5", "claude-fable-5-2", "claude-haiku-6"]);
@@ -195,7 +194,7 @@ mod tests {
             "claude-verse-2",
             "claude-lyric-2",
         ]);
-        // The spare colour does not depend on what is shown.
+        // The spare color does not depend on what is shown.
         assert_eq!(light(&p, &["claude-verse-2"]), [SPARE[1].light]);
         assert_eq!(
             light(&p, &["claude-lyric-1", "claude-lyric-2"]),

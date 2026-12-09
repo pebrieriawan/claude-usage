@@ -1,5 +1,5 @@
-// Session and weekly limits: bar view (the tank view is in
-// tank.slint) and the one-line warning under Models.
+// Session and weekly limits: bar view (the tank view is in tank.slint) and the one-line warning
+// under Models.
 
 import { Theme, Anim, Tween, Metrics } from "theme.slint";
 
@@ -12,8 +12,7 @@ export struct LimitData {
     level: int,
     // Claude Code is not connected: nothing filled and a dash, no number.
     off: bool,
-    // Part of the period that is over, 0–1: the mark on the bar. Below 0:
-    // none, and no pace.
+    // Part of the period that is over, 0–1: the mark on the bar. Below 0: none, and no pace.
     elapsed: float,
     // 0 on track, 1 going too fast, 2 almost at the limit.
     pace: int,
@@ -208,9 +207,8 @@ component ConnectButton inherits Rectangle {
 
 export enum NoticeIcon { alert, check, link, zap, moon, hourglass, bulb }
 
-// Banner under Models (src/notice.rs): level 1
-// yellow, 2 red, 3 green, 4 blue. One line. With the link icon (limits not
-// connected) it has a Connect button.
+// Banner under Models (src/notice.rs): level 1 yellow, 2 red, 3 green, 4 blue. One line. With the
+// link icon (limits not connected) it has a Connect button.
 export component AlertLine inherits Rectangle {
     in property <int> level;
     in property <NoticeIcon> icon;

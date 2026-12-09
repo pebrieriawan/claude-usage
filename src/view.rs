@@ -1,7 +1,6 @@
-//! What the window shows, worked out from a `Snapshot`:
-//! limit texts and colour levels, the Models list, the
-//! line chart geometry, and the Stats tab (heatmap and overview). Plain data,
-//! so it can be tested without a window.
+//! What the window shows, worked out from a `Snapshot`: limit texts and color levels, the Models
+//! list, the line chart geometry, and the Stats tab (heatmap and overview). Plain data, so it can
+//! be tested without a window.
 
 use crate::collector::limits::{Limits, Window};
 use crate::colors::{Palette, ThemeColor};
@@ -10,7 +9,7 @@ use crate::settings::WidgetSize;
 use crate::store::{DayPoint, DayTotal, ModelRow, Range, Snapshot, Tokens, HEATMAP_DAYS, HEATMAP_WEEKS};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 
-/// Colour level of a tank or bar.
+/// Color level of a tank or bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     /// Below 75 %: blue.
@@ -38,7 +37,7 @@ impl Level {
 pub struct LimitView {
     /// Rounded percentage used, 0–100.
     pub pct: u32,
-    /// Line under the title: "Resets in 4m", "Not started yet", ….
+    /// Line under the title: "Resets in 4m", "Not started yet", …
     pub sub: String,
 }
 
@@ -54,9 +53,8 @@ pub const NOT_STARTED: &str = "Not started yet";
 pub const NOT_CONNECTED: &str = "Not connected";
 pub const LIMITS_NOT_CONNECTED: &str = "Limits not connected";
 
-/// Footer text after "Last updated": the
-/// time alone only for today, otherwise which day, so an old reading never
-/// looks fresh. Days are local calendar days, not 24 hours.
+/// Footer text after "Last updated": the time alone only for today, otherwise which day, so an old
+/// reading never looks fresh. Days are local calendar days, not 24 hours.
 pub fn updated_text(at: DateTime<Local>, now: DateTime<Local>) -> String {
     let (day, today) = (at.date_naive(), now.date_naive());
     let time = at.format("%-I:%M %p");
@@ -70,8 +68,8 @@ pub fn updated_text(at: DateTime<Local>, now: DateTime<Local>) -> String {
     }
 }
 
-/// Milliseconds until `resets_at`, rounded up: a timer that wakes a few
-/// microseconds early still sees time left, not 0.
+/// Milliseconds until `resets_at`, rounded up: a timer that wakes a few microseconds early still
+/// sees time left, not 0.
 fn ms_left(resets_at: DateTime<Local>, now: DateTime<Local>) -> i64 {
     let us = (resets_at - now)
         .num_microseconds()
@@ -79,8 +77,8 @@ fn ms_left(resets_at: DateTime<Local>, now: DateTime<Local>) -> i64 {
     (us + 999).div_euclid(1000)
 }
 
-/// Whole seconds until `resets_at`, rounded up: the last second before a
-/// reset still reads "1m", never "0m".
+/// Whole seconds until `resets_at`, rounded up: the last second before a reset still reads "1m",
+/// never "0m".
 fn secs_left(resets_at: DateTime<Local>, now: DateTime<Local>) -> i64 {
     (ms_left(resets_at, now) + 999).div_euclid(1000)
 }
@@ -123,10 +121,9 @@ pub fn limits(limits: Option<&Limits>, now: DateTime<Local>) -> (LimitView, Limi
     }
 }
 
-/// Time until a countdown text ("Resets in 12m") next changes, or `None`
-/// when no limit is counting down. The text shows whole minutes rounded
-/// up, so it changes exactly when the time left reaches a whole minute; a
-/// window's last change is its reset ("Not started yet"). Waking only then
+/// Time until a countdown text ("Resets in 12m") next changes, or `None` when no limit is counting
+/// down. The text shows whole minutes rounded up, so it changes exactly when the time left reaches
+/// a whole minute; a window's last change is its reset ("Not started yet"). Waking only then
 /// replaces a 1-second timer: one wake per minute at most.
 pub fn next_countdown_change(limits: Option<&Limits>, now: DateTime<Local>) -> Option<Duration> {
     let l = limits?;
@@ -162,10 +159,9 @@ impl Resets {
     }
 }
 
-/// Notices when a limit resets: a window that was counting down has
-/// reached its `resets_at`. Seen by the countdown timer at that moment, or
-/// with the next data when the computer was asleep. A window that is
-/// already over when the widget starts is not a reset it saw.
+/// Notices when a limit resets: a window that was counting down has reached its `resets_at`. Seen
+/// by the countdown timer at that moment, or with the next data when the computer was asleep. A
+/// window that is already over when the widget starts is not a reset it saw.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ResetTracker {
     session: Option<DateTime<Local>>,
@@ -179,8 +175,7 @@ impl ResetTracker {
         t
     }
 
-    /// Takes the current limits; returns which windows have reset since
-    /// the last call.
+    /// Takes the current limits; returns which windows have reset since the last call.
     pub fn update(&mut self, limits: Option<&Limits>, now: DateTime<Local>) -> Resets {
         let active = |w: Option<Window>| w.filter(|w| !w.is_expired(now)).map(|w| w.resets_at);
         let (session, week) = limits
@@ -219,7 +214,7 @@ pub fn model_detail(t: &Tokens) -> String {
     )
 }
 
-/// All rows, focused or not: a focus never changes a colour.
+/// All rows, focused or not: a focus never changes a color.
 pub fn model_rows(models: &[ModelRow], palette: &Palette) -> Vec<ModelRowView> {
     let shown: Vec<&str> = models.iter().map(|m| m.model.as_str()).collect();
     models
@@ -234,8 +229,8 @@ pub fn model_rows(models: &[ModelRow], palette: &Palette) -> Vec<ModelRowView> {
         .collect()
 }
 
-/// Colour of the favorite model's dot: as in the Models list, or its family's
-/// full colour if it is not listed there.
+/// Color of the favorite model's dot: as in the Models list, or its family's full color if it is
+/// not listed there.
 pub fn favorite_color(snapshot: &Snapshot, rows: &[ModelRowView], palette: &Palette) -> Option<ThemeColor> {
     let id = snapshot.stats.favorite_model.as_deref()?;
     let listed = snapshot.models.iter().position(|m| m.model == id);
@@ -246,18 +241,16 @@ pub fn favorite_color(snapshot: &Snapshot, rows: &[ModelRowView], palette: &Pale
     )
 }
 
-/// Plot area of the chart, in logical pixels: x from `PLOT_X` to its width, y
-/// from `PLOT_MARGIN` (highest value) down to as much above its bottom (zero).
-/// Left of it are the y labels.
+/// Plot area of the chart, in logical pixels: x from `PLOT_X` to its width, y from `PLOT_MARGIN`
+/// (highest value) down to as much above its bottom (zero). Left of it are the y labels.
 pub const PLOT_X: f32 = 34.0;
 pub const PLOT_MARGIN: f32 = 6.0;
 /// The least height of a value above 0 on the chart.
 pub const MIN_HEIGHT: f32 = 6.0;
 
-/// SVG path commands of a monotone cubic curve through `points`, ordered by
-/// x (Fritsch–Carlson):
-/// it passes through every point, and between two points it stays between
-/// their heights, so it never dips below 0 or overshoots a peak.
+/// SVG path commands of a monotone cubic curve through `points`, ordered by x (Fritsch–Carlson): it
+/// passes through every point, and between two points it stays between their heights, so it never
+/// dips below 0 or overshoots a peak.
 pub fn monotone(points: &[(f32, f32)]) -> String {
     let Some(&(x0, y0)) = points.first() else {
         return String::new();
@@ -324,9 +317,8 @@ pub struct ChartLine {
     pub commands: String,
 }
 
-/// How much time one point of the chart covers:
-/// picked from the length of the range, so the chart never has
-/// more than about 90 points.
+/// How much time one point of the chart covers: picked from the length of the range, so the chart
+/// never has more than about 90 points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Unit {
     #[default]
@@ -340,9 +332,8 @@ pub enum Unit {
 }
 
 impl Unit {
-    /// For a range of `days` days. Last 30 days and Last 7 days are always
-    /// per day; All time: up to 90 days per day, up to a year per week, up
-    /// to five years per month, then per quarter.
+    /// For a range of `days` days. Last 30 days and Last 7 days are always per day; All time: up to
+    /// 90 days per day, up to a year per week, up to five years per month, then per quarter.
     pub fn of(range: Range, days: usize) -> Unit {
         if range != Range::AllTime || days <= 90 {
             Unit::Day
@@ -375,10 +366,9 @@ pub struct Bucket {
     pub to: usize,
 }
 
-/// The `n` days from `first` in points of `unit`, oldest first. Weeks are
-/// counted back from the last day (today), so the oldest one may be
-/// shorter; months and quarters are calendar ones, the first and the last
-/// cut by the range.
+/// The `n` days from `first` in points of `unit`, oldest first. Weeks are counted back from the
+/// last day (today), so the oldest one may be shorter; months and quarters are calendar ones, the
+/// first and the last cut by the range.
 pub fn buckets(first: NaiveDate, n: usize, unit: Unit) -> Vec<Bucket> {
     let date = |i: usize| first + Duration::days(i as i64);
     let bucket = |from: usize, to: usize| Bucket {
@@ -416,9 +406,8 @@ pub fn buckets(first: NaiveDate, n: usize, unit: Unit) -> Vec<Bucket> {
     out
 }
 
-/// What the card under the pointer says for a point: `Wed, Nov 12`,
-/// `Nov 3 – 9`, `Oct 27 – Nov 2`, `Nov 2025`, `Q4 2025`. The newest month or
-/// quarter is not over yet: ` · so far`.
+/// What the card under the pointer says for a point: `Wed, Nov 12`, `Nov 3 – 9`, `Oct 27 – Nov 2`,
+/// `Nov 2025`, `Q4 2025`. The newest month or quarter is not over yet: ` · so far`.
 pub fn bucket_label(b: &Bucket, unit: Unit, newest: bool) -> String {
     let so_far = if newest { " · so far" } else { "" };
     match unit {
@@ -437,7 +426,7 @@ pub fn bucket_label(b: &Bucket, unit: Unit, newest: bool) -> String {
 pub enum Align {
     /// Starts at `x`: the first date, at the start of the line.
     Left,
-    /// Centred on `x`, then moved as far as needed to stay over the line.
+    /// Centered on `x`, then moved as far as needed to stay over the line.
     Centre,
     /// Ends at `x`: the last date (today), at the end of the line.
     Right,
@@ -450,9 +439,8 @@ pub struct Tick {
     /// Its point, chart pixels; see `align`.
     pub x: f32,
     pub align: Align,
-    /// Where it starts and how wide it is, as measured here (10 px text).
-    /// The window places it with the text's own
-    /// width, by `x` and `align`, inside the line the same way.
+    /// Where it starts and how wide it is, as measured here (10 px text). The window places it with
+    /// the text's own width, by `x` and `align`, inside the line the same way.
     pub left: f32,
     pub width: f32,
 }
@@ -477,30 +465,27 @@ pub struct ChartDay {
     pub card_top: f32,
 }
 
-/// Width of the hover card, and the room between it and the guide. 132
-/// holds the longest date (`May 2026 · so far`, 90 px of 110 inside) and
-/// the longest model name beside the widest value (`Sonnet 4.5` and
-/// `444.4B`: 54 + 37 of 91 px), as Slint measures them.
+/// Width of the hover card, and the room between it and the guide. 132 holds the longest date (`May
+/// 2026 · so far`, 90 px of 110 inside) and the longest model name beside the widest value (`Sonnet
+/// 4.5` and `444.4B`: 54 + 37 of 91 px), as Slint measures them.
 pub const CARD_WIDTH: f32 = 132.0;
 pub const CARD_GAP: f32 = 12.0;
-/// The least room between the hover card and the guide, where `CARD_GAP`
-/// fits on neither side: the dots reach 4.5 px from the guide.
+/// The least room between the hover card and the guide, where `CARD_GAP` fits on neither side: the
+/// dots reach 4.5 px from the guide.
 pub const CARD_GAP_MIN: f32 = 8.0;
-/// How far the hover card may reach past the chart's sides: the inside of
-/// the Models card's border is 14 px out (ui/models.slint: 9 px padding and
-/// 6 more, less the 1 px border), and the card keeps 6 px from it.
+/// How far the hover card may reach past the chart's sides: the inside of the Models card's border
+/// is 14 px out (ui/models.slint: 9 px padding and 6 more, less the 1 px border), and the card
+/// keeps 6 px from it.
 pub const CARD_BOX: f32 = 8.0;
 /// The least room between the hover card's bottom and the zero line.
 pub const CARD_FLOOR: f32 = 8.0;
 
-/// Left of the hover card for the guide at `x` in a chart `width` wide,
-/// from `CARD_BOX` left of the chart to
-/// `CARD_BOX` right of it (6 px inside the Models card's border):
-/// `CARD_GAP` right of the guide where that fits, else as far left of it
-/// where that fits. Where neither fits (Spacious tank, 270 wide, the guide
-/// between x 134 and 136), on the side with more room, against that edge:
-/// closer to the guide, but `CARD_GAP_MIN` away at least (11 px there). It
-/// never covers the guide or its dots. Whole pixels, as the design.
+/// Left of the hover card for the guide at `x` in a chart `width` wide, from `CARD_BOX` left of the
+/// chart to `CARD_BOX` right of it (6 px inside the Models card's border): `CARD_GAP` right of the
+/// guide where that fits, else as far left of it where that fits. Where neither fits (Spacious
+/// tank, 270 wide, the guide between x 134 and 136), on the side with more room, against that edge:
+/// closer to the guide, but `CARD_GAP_MIN` away at least (11 px there). It never covers the guide
+/// or its dots. Whole pixels.
 pub fn card_left(x: f32, width: f32) -> f32 {
     let (lo, hi) = (-CARD_BOX, width + CARD_BOX);
     let right = x + CARD_GAP;
@@ -522,10 +507,9 @@ pub fn card_height(rows: usize) -> f32 {
     34.0 + 19.0 * rows as f32
 }
 
-/// Top of the hover card for points at heights `ys`:
-/// its middle level with the highest point, kept inside the
-/// chart, no higher than −2 px and its bottom at least `CARD_FLOOR` above
-/// the zero line `bottom`. Whole pixels, as the design.
+/// Top of the hover card for points at heights `ys`: its middle level with the highest point, kept
+/// inside the chart, no higher than −2 px and its bottom at least `CARD_FLOOR` above the zero line
+/// `bottom`. Whole pixels.
 pub fn card_top(ys: &[f32], bottom: f32) -> f32 {
     let height = card_height(ys.len());
     let highest = ys.iter().copied().fold(f32::INFINITY, f32::min);
@@ -547,8 +531,7 @@ pub struct Chart {
     pub y_max: String,
     pub y_mid: String,
     pub ticks: Vec<Tick>,
-    /// Small marks under the axis at the labelled Januaries (months and
-    /// quarters), chart pixels.
+    /// Small marks under the axis at the labeled Januaries (months and quarters), chart pixels.
     pub marks: Vec<f32>,
     /// Every point of the range, oldest first.
     pub days: Vec<ChartDay>,
@@ -558,8 +541,8 @@ pub struct Chart {
 }
 
 impl Chart {
-    /// For screen readers: `Tokens per week by model`, or with the focused
-    /// model `Tokens per day, Opus 5.5`.
+    /// For screen readers: `Tokens per week by model`, or with the focused model `Tokens per day,
+    /// Opus 5.5`.
     pub fn label(&self, focused: Option<&str>) -> String {
         match focused {
             Some(name) => format!("Tokens per {}, {name}", self.unit.name()),
@@ -568,17 +551,15 @@ impl Chart {
     }
 }
 
-/// Labels under the x axis for the points `buckets` at `x(i)`, in a chart
-/// `width` wide whose line starts at `PLOT_X`.
-/// Each stays between the start and the end of the line.
-/// - Per day: four dates (start, ⅓, ⅔, end); the first starts at the start
-///   of the line, the last (today) ends at its end, the others are centred.
-/// - Per week: the month where a week ends in a new one. Per month or
-///   quarter: the year at each January, with a mark. Centred on their point;
-///   when too close, every k-th (the smallest k that leaves 14 px between
-///   them), so they stay evenly spaced.
-/// - A label in between that still comes within 6 px of the one before is
-///   left out; the first and the last date always show.
+/// Labels under the x axis for the points `buckets` at `x(i)`, in a chart `width` wide whose line
+/// starts at `PLOT_X`. Each stays between the start and the end of the line.
+/// - Per day: four dates (start, ⅓, ⅔, end); the first starts at the start of the line, the last
+///   (today) ends at its end, the others are centered.
+/// - Per week: the month where a week ends in a new one. Per month or quarter: the year at each
+///   January, with a mark. Centered on their point; when too close, every k-th (the smallest k that
+///   leaves 14 px between them), so they stay evenly spaced.
+/// - A label in between that still comes within 6 px of the one before is left out; the first and
+///   the last date always show.
 ///
 /// Returns the labels and the marks.
 pub fn ticks(buckets: &[Bucket], unit: Unit, x: impl Fn(usize) -> f32, width: f32) -> (Vec<Tick>, Vec<f32>) {
@@ -665,10 +646,9 @@ pub fn ticks(buckets: &[Bucket], unit: Unit, x: impl Fn(usize) -> f32, width: f3
     (ticks.into_iter().map(|(t, _)| t).collect(), marks)
 }
 
-/// Line chart of tokens per day, week, month or quarter:
-/// `range` and its length pick the unit (`Unit::of`); a point is the
-/// total of its days. `focus` is an index into the models: only that line
-/// is drawn and the y axis fits it. `size`: see `chart_size`.
+/// Line chart of tokens per day, week, month or quarter: `range` and its length pick the unit
+/// (`Unit::of`); a point is the total of its days. `focus` is an index into the models: only that
+/// line is drawn and the y axis fits it. `size`: see `chart_size`.
 pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>, size: (f32, f32), range: Range) -> Chart {
     let n = daily.len();
     if n == 0 || model_count == 0 {
@@ -711,8 +691,8 @@ pub fn chart(daily: &[DayPoint], model_count: usize, focus: Option<usize>, size:
             PLOT_X + plot_w * i as f32 / (nb - 1) as f32
         }
     };
-    // Any value above 0 stands at least `MIN_HEIGHT` above the zero line, so
-    // a model with tiny usage shows small bumps, not a flat line.
+    // Any value above 0 stands at least `MIN_HEIGHT` above the zero line, so a model with tiny
+    // usage shows small bumps, not a flat line.
     let y = |v: u64| {
         if max == 0 {
             return bottom;
@@ -794,8 +774,8 @@ pub struct MonthLabel {
     pub week: usize,
 }
 
-/// Activity heatmap of one size (`Metrics` in ui/theme.slint): a day's box
-/// and the distance from one column to the next, logical pixels.
+/// Activity heatmap of one size (`Metrics` in ui/theme.slint): a day's box and the distance from
+/// one column to the next, logical pixels.
 pub fn heat_cell(size: WidgetSize) -> (f32, f32) {
     match size {
         WidgetSize::Compact => (12.0, 14.0),
@@ -809,13 +789,11 @@ fn label_width(label: &str) -> f32 {
     label.chars().count() as f32 * 6.2
 }
 
-/// Month labels of 15 weeks from `start` (a Sunday), for columns `pitch`
-/// apart: over the column that holds the 1st
-/// of the month (if that day has come); over the first column too if its
-/// month goes on for at least 3 columns or began in that week. Never past
-/// the last column: the last one is pulled in (ui/stats.slint does that
-/// with its real width). Labels less than 14 px apart: the one in between
-/// goes, the first and the last stay.
+/// Month labels of 15 weeks from `start` (a Sunday), for columns `pitch` apart: over the column
+/// that holds the 1st of the month (if that day has come); over the first column too if its month
+/// goes on for at least 3 columns or began in that week. Never past the last column: the last one
+/// is pulled in (ui/stats.slint does that with its real width). Labels less than 14 px apart: the
+/// one in between goes, the first and the last stay.
 pub fn month_labels(start: NaiveDate, today: NaiveDate, pitch: f32, cell: f32) -> Vec<MonthLabel> {
     let day = |i: i64| start + Duration::days(i);
     let mut months: Vec<MonthLabel> = (0..HEATMAP_WEEKS)
@@ -888,8 +866,7 @@ pub struct ActivityDay {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivityView {
     pub kind: ActivityKind,
-    /// Weeks: 105, index `week * 7 + weekday`. Month: the 30 days. Week:
-    /// the 7 days. Oldest first.
+    /// Weeks: 105, index `week * 7 + weekday`. Month: the 30 days. Week: the 7 days. Oldest first.
     pub days: Vec<ActivityDay>,
     /// Month: empty cells before the first day, its weekday (Sunday 0).
     pub lead: usize,
@@ -904,8 +881,7 @@ pub struct ActivityView {
     pub newer: bool,
 }
 
-/// The Activity card for the snapshot's Stats range. `size`: the month
-/// labels' spacing.
+/// The Activity card for the snapshot's Stats range. `size`: the month labels' spacing.
 pub fn activity(s: &Snapshot, today: NaiveDate, size: WidgetSize) -> ActivityView {
     let day = |i: usize| {
         let date = s.heatmap_start + Duration::days(i as i64);
@@ -993,8 +969,8 @@ pub struct StatsView {
     pub longest_session: String,
     pub longest_streak: String,
     pub current_streak: String,
-    /// `Input 68.6K · Output 33.4M` and `Cache read 7.3B · Cache write
-    /// 97.2M`; no lines when the range holds totals only.
+    /// `Input 68.6K · Output 33.4M` and `Cache read 7.3B · Cache write 97.2M`; no lines when the
+    /// range holds totals only.
     pub tokens: Vec<String>,
 }
 
@@ -1070,7 +1046,7 @@ mod tests {
     fn updated_texts() {
         let at = |y, m, d, h, min| Local.with_ymd_and_hms(y, m, d, h, min, 0).unwrap();
         let text = |t| updated_text(t, now());
-        // The design's examples (opened Dec 3 here).
+        // Examples, opened Dec 3.
         assert_eq!(text(at(2026, 12, 3, 13, 48)), "1:48 PM");
         assert_eq!(text(at(2026, 12, 2, 13, 48)), "yesterday, 1:48 PM");
         assert_eq!(text(at(2026, 12, 1, 13, 48)), "2 days ago, 1:48 PM");
@@ -1138,8 +1114,8 @@ mod tests {
             seven_day: None,
             updated_at: now(),
         };
-        // A timer that wakes 0.5 ms early: still "1m", and it wakes again
-        // in 1 ms, not a minute later.
+        // A timer that wakes 0.5 ms early: still "1m", and it wakes again in 1 ms, not a minute
+        // later.
         assert_eq!(sub(&us(500)), "Resets in 1m");
         assert_eq!(
             next_countdown_change(Some(&us(500)), now()).map(|d| d.num_milliseconds()),
@@ -1306,8 +1282,8 @@ mod tests {
         assert!(zero.lines[0].commands.contains("90.0"));
     }
 
-    /// The points of `commands` (an M and cubic Cs, as `monotone` writes
-    /// them): every segment sampled at 64 steps, with its two end points.
+    /// The points of `commands` (an M and cubic Cs, as `monotone` writes them): every segment
+    /// sampled at 64 steps, with its two end points.
     fn sample(commands: &str) -> Vec<((f32, f32), (f32, f32), Vec<(f32, f32)>)> {
         let mut parts = commands.split_whitespace();
         let num = |s: Option<&str>| s.unwrap().trim_start_matches(['M', 'C']).parse::<f32>().unwrap();
@@ -1392,21 +1368,20 @@ mod tests {
         assert_eq!(card_top(&[6.0, 170.0, 174.0], bottom), -2.0);
         // In the middle: its middle level with the point (100 - 45.5).
         assert_eq!(card_top(&[100.0, 171.0, 174.0], bottom), 55.0);
-        // A low point: its bottom 8 px above the zero line (174 - 8 - 91),
-        // also with every value 0.
+        // A low point: its bottom 8 px above the zero line (174 - 8 - 91), also with every value 0.
         assert_eq!(card_top(&[168.0, 174.0, 174.0], bottom), 75.0);
         assert_eq!(card_top(&[174.0, 174.0, 174.0], bottom), 75.0);
-        // Just above that: level with the point (124 - 45.5 = 78.5 > 75 is
-        // too low; 110 - 45.5 = 64.5 is not).
+        // Just above that: level with the point (124 - 45.5 = 78.5 > 75 is too low; 110 - 45.5 =
+        // 64.5 is not).
         assert_eq!(card_top(&[124.0, 174.0, 174.0], bottom), 75.0);
         assert_eq!(card_top(&[110.0, 174.0, 174.0], bottom), 65.0);
         // Several models: the highest point counts, wherever it is listed.
         assert_eq!(card_top(&[174.0, 120.0, 150.0], bottom), 75.0);
         assert_eq!(card_top(&[150.0, 174.0, 120.0], bottom), 75.0);
-        // One model: a smaller card (53 px), centred on 120.
+        // One model: a smaller card (53 px), centered on 120.
         assert_eq!(card_top(&[120.0], bottom), 94.0);
-        // Standard: 96 px high, zero line at 90, 3 rows: the card is
-        // nearly as high as the chart, so it stays at the top.
+        // Standard: 96 px high, zero line at 90, 3 rows: the card is nearly as high as the chart,
+        // so it stays at the top.
         assert_eq!(card_top(&[6.0, 90.0, 90.0], 90.0), -2.0);
         assert_eq!(card_top(&[90.0, 90.0, 90.0], 90.0), -2.0);
         // Whole pixels; no points at all: the top.
@@ -1429,9 +1404,8 @@ mod tests {
             .collect();
         let c = chart(&daily, 3, None, size, Range::AllTime);
         let tops: Vec<f32> = c.days.iter().map(|d| d.card_top).collect();
-        // Peak: top. Nothing: 8 px above the zero line. 400 of 1000: y
-        // 106.8, so 61.3 rounds to 61. 20 of 1000: 6 px high, low: 8 px
-        // above the zero line.
+        // Peak: top. Nothing: 8 px above the zero line. 400 of 1000: y 106.8, so 61.3 rounds to 61.
+        // 20 of 1000: 6 px high, low: 8 px above the zero line.
         assert_eq!(tops, [-2.0, 75.0, 61.0, 75.0]);
         // Each is `card_top` of that day's points.
         for d in &c.days {
@@ -1440,8 +1414,8 @@ mod tests {
         }
         // Focus on one model: a one-row card (53 px) follows that line.
         let c = chart(&daily, 3, Some(1), size, Range::AllTime);
-        // 10 of 300: 6 px high, y 168; its middle would put the bottom too
-        // low, so 174 - 8 - 53 = 113.
+        // 10 of 300: 6 px high, y 168; its middle would put the bottom too low, so 174 - 8 - 53 =
+        // 113.
         assert_eq!(c.days[0].card_top, 113.0);
         assert_eq!(c.days[2].card_top, -2.0);
         // Standard keeps the card at the top.
@@ -1449,8 +1423,8 @@ mod tests {
         assert!(c.days.iter().all(|d| d.card_top == -2.0), "{:?}", c.days.iter().map(|d| d.card_top).collect::<Vec<_>>());
     }
 
-    /// Which of the three cases of `card_left` the guide at `x` takes (by
-    /// the room on each side), and the room between the card and the guide.
+    /// Which of the three cases of `card_left` the guide at `x` takes (by the room on each side),
+    /// and the room between the card and the guide.
     fn card_case(x: f32, width: f32) -> (u8, f32) {
         let l = card_left(x, width);
         let gap = if l > x { l - x } else { x - (l + CARD_WIDTH) };
@@ -1495,9 +1469,8 @@ mod tests {
         assert_eq!(card_left(136.0, 270.0), -8.0);
         assert_eq!(card_left(270.0, 270.0), 126.0);
         assert_eq!(card_case(136.0, 270.0), (2, 12.0));
-        // 3. Between: against the edge on the side with more room, closer
-        // to the guide, 11 px at the closest. At 135 the 140 px card reached
-        // 284, against the Models card's border.
+        // 3. Between: against the edge on the side with more room, closer to the guide, 11 px at
+        // the closest. At 135 the 140 px card reached 284, against the Models card's border.
         assert_eq!(card_left(134.5, 270.0), 146.0);
         assert_eq!(card_case(134.5, 270.0), (3, 11.5));
         assert_eq!(card_left(135.0, 270.0), 146.0);
@@ -1528,9 +1501,9 @@ mod tests {
 
     #[test]
     fn card_left_inside_the_models_card() {
-        // Every guide of every chart: 6 px inside the Models card, never
-        // over the guide; 12 px (half a pixel for the rounding) where one side
-        // has room for it, else on the side with more room, 8 px at least.
+        // Every guide of every chart: 6 px inside the Models card, never over the guide; 12 px
+        // (half a pixel for the rounding) where one side has room for it, else on the side with
+        // more room, 8 px at least.
         for width in [280.0f32, 270.0, 430.0] {
             let (lo, hi) = (-CARD_BOX, width + CARD_BOX);
             for k in 0..=((width - PLOT_X) * 10.0) as i32 {
@@ -1595,8 +1568,8 @@ mod tests {
             .collect()
     }
 
-    /// Every label starts at or after the line's start and ends at or before
-    /// its end, and no two come within 6 px.
+    /// Every label starts at or after the line's start and ends at or before its end, and no two
+    /// come within 6 px.
     fn inside_the_line(c: &Chart, width: f32) {
         for t in &c.ticks {
             assert!(t.left >= PLOT_X - 0.01, "{} starts at {}", t.label, t.left);
@@ -1734,8 +1707,7 @@ mod tests {
         let c = chart(&history(date(2026, 12, 2), 2, 9), 1, None, (width, 96.0), Range::AllTime);
         let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
         assert_eq!(labels, ["Dec 1", "Dec 2"]);
-        // Three days in a narrow chart: the middle one would touch the
-        // last, which always shows.
+        // Three days in a narrow chart: the middle one would touch the last, which always shows.
         let c = chart(&history(date(2026, 12, 2), 3, 9), 1, None, (120.0, 96.0), Range::AllTime);
         let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
         assert_eq!(labels, ["Nov 30", "Dec 2"]);
@@ -1744,9 +1716,8 @@ mod tests {
 
     #[test]
     fn week_labels_are_months() {
-        // 9 months up to Dec 2, 2026 (Mar 5 on): per week, a month name
-        // where a week ends in a new month, Mar to Dec. Four weeks apart is
-        // too close for "May" and 14 px: every other month (models-ranges.png).
+        // 9 months up to Dec 2, 2026 (Mar 5 on): per week, a month name where a week ends in a new
+        // month, Mar to Dec. Four weeks apart is too close for "May" and 14 px: every other month.
         let width = 280.0;
         let c = chart(&history(date(2026, 12, 2), 273, 9), 1, None, (width, 96.0), Range::AllTime);
         assert_eq!(c.unit, Unit::Week);
@@ -1771,8 +1742,8 @@ mod tests {
     fn year_labels_for_two_and_four_years() {
         let width = 280.0;
         let today = date(2026, 12, 2);
-        // 2 years (Sep 2024 on): per month, 2025 and 2026 at their
-        // Januaries, centred on them, with a mark each.
+        // 2 years (Sep 2024 on): per month, 2025 and 2026 at their Januaries, centered on them,
+        // with a mark each.
         let c = chart(&history(today, 820, 9), 1, None, (width, 96.0), Range::AllTime);
         assert_eq!(c.unit, Unit::Month);
         let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
@@ -1784,8 +1755,7 @@ mod tests {
         assert_eq!(c.marks, [c.ticks[0].x, c.ticks[1].x]);
         inside_the_line(&c, width);
 
-        // 4 years (Nov 2022 on): 2023 to 2026; the first moved right to
-        // start with the line.
+        // 4 years (Nov 2022 on): 2023 to 2026; the first moved right to start with the line.
         let c = chart(&history(today, 1490, 9), 1, None, (width, 96.0), Range::AllTime);
         assert_eq!(c.unit, Unit::Month);
         let labels: Vec<&str> = c.ticks.iter().map(|t| t.label.as_str()).collect();
@@ -1886,8 +1856,7 @@ mod tests {
         m.iter().map(|m| (m.label.as_str(), m.week)).collect()
     }
 
-    /// A snapshot as the store makes it: 15 weeks from `start`, all at level
-    /// 1 but the first day.
+    /// A snapshot as the store makes it: 15 weeks from `start`, all at level 1 but the first day.
     fn snapshot(start: NaiveDate, range: Range, page: usize, last_page: usize) -> Snapshot {
         let mut heatmap = [1u8; HEATMAP_DAYS];
         heatmap[0] = 0;
@@ -1910,7 +1879,7 @@ mod tests {
 
     #[test]
     fn heatmap_months_and_future_days() {
-        // As in the design: opened Wed Dec 2, 2026; first column Sun Aug 23.
+        // Opened Wed Dec 2, 2026; first column Sun Aug 23.
         let (start, today) = (date(2026, 8, 23), date(2026, 12, 2));
         let a = activity(&snapshot(start, Range::AllTime, 0, 4), today, WidgetSize::Standard);
         assert_eq!(a.kind, ActivityKind::Weeks);
@@ -1937,13 +1906,13 @@ mod tests {
         assert_eq!((a.year.as_str(), a.span.as_str()), ("2026", "Jan 25 – May 9"));
         assert_eq!((a.older, a.newer), (true, true));
         assert!(a.days.iter().all(|d| d.level.is_some()));
-        // stats-page-cross-year.png: Oct 12, 2025 – Jan 24, 2026. October
-        // has only one more column: no label for it.
+        // stats-page-cross-year.png: Oct 12, 2025 – Jan 24, 2026. October has only one more column:
+        // no label for it.
         let a = activity(&snapshot(date(2025, 10, 12), Range::AllTime, 3, 4), date(2026, 12, 2), WidgetSize::Standard);
         assert_eq!(labels(&a.months), [("Nov", 2), ("Dec", 7), ("Jan", 11)]);
         assert_eq!((a.year.as_str(), a.span.as_str()), ("2025–2026", "Oct 12 – Jan 24"));
-        // stats-page-oldest.png: starts on the week of Mon Sep 8, 2025;
-        // September goes on for 3 columns, so it is named over the first.
+        // stats-page-oldest.png: starts on the week of Mon Sep 8, 2025; September goes on for 3
+        // columns, so it is named over the first.
         let a = activity(&snapshot(date(2025, 9, 7), Range::AllTime, 4, 4), date(2026, 12, 2), WidgetSize::Compact);
         assert_eq!(labels(&a.months), [("Sep", 0), ("Oct", 3), ("Nov", 7), ("Dec", 12)]);
         assert_eq!((a.span.as_str(), a.older, a.newer), ("Sep 7 – Dec 20", false, true));
@@ -1954,8 +1923,8 @@ mod tests {
 
     #[test]
     fn month_labels_never_touch() {
-        // Columns 6 px apart: every label would touch the next. The first
-        // and the last stay, the ones in between go.
+        // Columns 6 px apart: every label would touch the next. The first and the last stay, the
+        // ones in between go.
         let m = month_labels(date(2026, 8, 23), date(2026, 12, 2), 6.0, 4.0);
         assert_eq!(labels(&m), [("Sep", 1), ("Dec", 14)]);
         // Two left, too close: the first stays, the last too (pulled in).

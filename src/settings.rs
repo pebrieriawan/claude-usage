@@ -9,9 +9,9 @@
 //!  "previous_status_line":{"type":"command","command":"…"}}
 //! ```
 //!
-//! Missing fields take their defaults and unknown values fall back to them,
-//! so an old or hand-edited file never stops the widget. Fields this version
-//! does not know (written by a later one) are kept when saving.
+//! Missing fields take their defaults and unknown values fall back to them, so an old or
+//! hand-edited file never stops the widget. Fields this version does not know (written by a later
+//! one) are kept when saving.
 
 use crate::store::Range;
 use chrono::NaiveDate;
@@ -48,9 +48,9 @@ pub enum TabChoice {
     Stats,
 }
 
-/// Widget size: each has a layout of its own (`Metrics` in ui/theme.slint).
-/// The pill and the Connect screen never change. The aliases are the names of
-/// versions that only drew the panel bigger or smaller.
+/// Widget size: each has a layout of its own (`Metrics` in ui/theme.slint). The pill and the
+/// Connect screen never change. The aliases are the names of versions that only drew the panel
+/// bigger or smaller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WidgetSize {
@@ -64,9 +64,8 @@ pub enum WidgetSize {
 }
 
 impl WidgetSize {
-    /// The highest panel of this size, logical pixels. Compact and Spacious:
-    /// Stats, Last 30 days over six weeks (695 and 685 px).
-    /// Standard: bar view with a banner (759 px).
+    /// The highest panel of this size, logical pixels. Compact and Spacious: Stats, Last 30 days
+    /// over six weeks (695 and 685 px). Standard: bar view with a banner (759 px).
     pub fn tallest(self) -> f32 {
         match self {
             WidgetSize::Compact => 700.0,
@@ -109,8 +108,7 @@ pub struct Settings {
     pub view: LimitView,
     #[serde(deserialize_with = "or_default")]
     pub tab: TabChoice,
-    /// The Models card's range. Older versions had one range for
-    /// both tabs, under this name.
+    /// The Models card's range. Older versions had one range for both tabs, under this name.
     #[serde(serialize_with = "range_out", deserialize_with = "range_in")]
     pub range: Range,
     /// The Stats tab's range, kept on its own.
@@ -139,24 +137,23 @@ pub struct Settings {
     /// Collapsed to the pill.
     #[serde(deserialize_with = "or_default")]
     pub collapsed: bool,
-    /// Top-left corner of the pill's window, in physical pixels. `None`:
-    /// never collapsed so far (the tip how to do it still shows).
+    /// Top-left corner of the pill's window, in physical pixels. `None`: never collapsed so far
+    /// (the tip how to do it still shows).
     #[serde(deserialize_with = "or_default")]
     pub pill: Option<Position>,
-    /// The pill is at the left side of its window (it went to a left corner
-    /// of the screen), so `pill` means another place for it.
-    /// Missing in files of earlier versions: at the right side.
+    /// The pill is at the left side of its window (it went to a left corner of the screen), so
+    /// `pill` means another place for it. Missing in files of earlier versions: at the right side.
     #[serde(deserialize_with = "or_default")]
     pub pill_left: bool,
-    /// The first-run setup (Connect or Skip) is over. Until then the
-    /// widget opens on the Connect screen and leaves the Run entry alone.
+    /// The first-run setup (Connect or Skip) is over. Until then the widget opens on the Connect
+    /// screen and leaves the Run entry alone.
     #[serde(deserialize_with = "or_default")]
     pub setup_done: bool,
-    /// Claude Code's `statusLine` from before Connect, kept whole: the bridge
-    /// still runs its command, and Disconnect puts it back.
+    /// Claude Code's `statusLine` from before Connect, kept whole: the bridge still runs its
+    /// command, and Disconnect puts it back.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Option::is_none")]
     pub previous_status_line: Option<serde_json::Value>,
-    /// Fields of later phases or versions, written back unchanged.
+    /// Fields of later versions, written back unchanged.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
 }
@@ -214,8 +211,8 @@ fn range_in<'de, D: Deserializer<'de>>(d: D) -> Result<Range, D::Error> {
 }
 
 impl Settings {
-    /// Reads `path`. `None` when the file does not exist (first run);
-    /// a file that cannot be read or parsed gives the defaults.
+    /// Reads `path`. `None` when the file does not exist (first run); a file that cannot be read or
+    /// parsed gives the defaults.
     pub fn load(path: &Path) -> Option<Settings> {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,

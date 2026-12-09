@@ -1,19 +1,17 @@
-//! One widget at a time. Starting the exe again brings the running
-//! widget forward and the new process ends. `--quit` asks the running
-//! widget to save and exit (the installer and the uninstaller).
+//! One widget at a time. Starting the exe again brings the running widget forward and the new
+//! process ends. `--quit` asks the running widget to save and exit (the installer and the
+//! uninstaller).
 //!
-//! One widget per app folder: the names of a mutex and two events come from
-//! the app folder's path, so a test run in its own folder
-//! (`CLAUDE_USAGE_DIR`) never meets the user's widget.
+//! One widget per app folder: the names of a mutex and two events come from the app folder's path,
+//! so a test run in its own folder (`CLAUDE_USAGE_DIR`) never meets the user's widget.
 //!
-//! - The first process owns the mutex for its lifetime and waits on both
-//!   events in a thread of its own (blocked in the kernel: no polling).
-//!   When it ends, Windows releases the mutex (abandoned).
-//! - A later process finds the mutex taken, sets the "show" event, allows the
-//!   first one to take the foreground, and ends.
-//! - `--quit` sets the "quit" event and waits for the mutex. Widgets older
-//!   than version 1.0 own no mutex and have no "quit" event: `quit` says so,
-//!   and the installer leaves them to Windows' Restart Manager.
+//! - The first process owns the mutex for its lifetime and waits on both events in a thread of its
+//!   own (blocked in the kernel: no polling). When it ends, Windows releases the mutex (abandoned).
+//! - A later process finds the mutex taken, sets the "show" event, allows the first one to take the
+//!   foreground, and ends.
+//! - `--quit` sets the "quit" event and waits for the mutex. Widgets older than version 1.0 own no
+//!   mutex and have no "quit" event: `quit` says so, and the installer leaves them to Windows'
+//!   Restart Manager.
 
 use std::path::Path;
 use std::time::Duration;
@@ -67,20 +65,20 @@ fn app_names() -> Names {
     names(&claude_usage::app_dir().unwrap_or_default())
 }
 
-/// Claims the app folder. `on_show` runs on the UI thread each time another
-/// start asks for the widget, `on_quit` when `--quit` asks it to end.
+/// Claims the app folder. `on_show` runs on the UI thread each time another start asks for the
+/// widget, `on_quit` when `--quit` asks it to end.
 pub fn claim(on_show: fn(), on_quit: fn()) -> Start {
     let n = app_names();
     unsafe {
         // Auto-reset: one wake per request. Opened if it exists already.
         let show = CreateEventW(None, false, false, &HSTRING::from(n.show)).ok();
-        // Owned by this thread, the UI thread, until the process ends. Only
-        // the first caller gets to own it.
+        // Owned by this thread, the UI thread, until the process ends. Only the first caller gets
+        // to own it.
         let mutex = CreateMutexW(None, true, &HSTRING::from(n.mutex));
         let taken = mutex.is_ok() && GetLastError() == ERROR_ALREADY_EXISTS;
         if taken {
-            // The running widget may come to the front (this process was
-            // started by the user, so it may hand that on).
+            // The running widget may come to the front (this process was started by the user, so it
+            // may hand that on).
             let _ = AllowSetForegroundWindow(ASFW_ANY);
             if let Some(e) = show {
                 let _ = SetEvent(e);
@@ -136,8 +134,7 @@ impl Quit {
     }
 }
 
-/// Asks the widget of this app folder to save and end, and waits up to
-/// `wait` until it has.
+/// Asks the widget of this app folder to save and end, and waits up to `wait` until it has.
 pub fn quit(wait: Duration) -> Quit {
     let n = app_names();
     unsafe {
@@ -152,8 +149,7 @@ pub fn quit(wait: Duration) -> Quit {
                 let ms = wait.as_millis().min(u32::MAX as u128) as u32;
                 let r = WaitForSingleObject(mutex, ms);
                 if r == WAIT_ABANDONED || r == WAIT_OBJECT_0 {
-                    // This process owns it now: let go at once, for the
-                    // next widget.
+                    // This process owns it now: let go at once, for the next widget.
                     let _ = ReleaseMutex(mutex);
                     Quit::Ended
                 } else {
@@ -166,8 +162,8 @@ pub fn quit(wait: Duration) -> Quit {
     }
 }
 
-/// Self-test: stands in for a widget older than 1.0 in `dir`, whose mutex
-/// nobody owns and which has no "quit" event. Close the handle to end it.
+/// Self-test: stands in for a widget older than 1.0 in `dir`, whose mutex nobody owns and which has
+/// no "quit" event. Close the handle to end it.
 #[cfg(feature = "selftest")]
 pub fn old_widget(dir: &Path) -> Option<HANDLE> {
     unsafe { CreateMutexW(None, false, &HSTRING::from(names(dir).mutex)).ok() }

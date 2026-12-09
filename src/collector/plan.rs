@@ -1,12 +1,11 @@
-//! The subscription's name for the footer, from Claude Code's
-//! `.claude.json`:
+//! The subscription's name for the footer, from Claude Code's `.claude.json`:
 //!
 //! ```json
 //! {"oauthAccount":{"organizationType":"claude_pro"}}
 //! ```
 //!
-//! Only this field is kept; everything else in the file is skipped while
-//! parsing. It is not an official API: an unknown value gives no text.
+//! Only this field is kept; everything else in the file is skipped while parsing. It is not an
+//! official API: an unknown value gives no text.
 
 use serde::Deserialize;
 use std::path::Path;
@@ -25,8 +24,8 @@ struct Account {
     organization_type: Option<String>,
 }
 
-/// `Pro plan`, or empty when the file names no plan (signed out). `None`: the
-/// file is missing, or caught half-written.
+/// `Pro plan`, or empty when the file names no plan (signed out). `None`: the file is missing, or
+/// caught half-written.
 pub fn read(path: &Path) -> Option<String> {
     let file: File = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let kind = file.account.and_then(|a| a.organization_type);

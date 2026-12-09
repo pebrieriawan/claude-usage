@@ -1,34 +1,29 @@
-//! `--selftest drag` (steps 95-98): the widget's own drag
-//! (src/drag.rs) of the panel by its header and of the pill: free while it
-//! moves, pulled into the work area once let go.
+//! `--selftest drag` (steps 95-98): the widget's own drag (src/drag.rs) of the panel by its header
+//! and of the pill: free while it moves, pulled into the work area once let go.
 //!
-//! The drag runs as a real one does: Slint's pointer events go to the
-//! widget's own windows (`dispatch_event`), and they start, move and end the
-//! drag through the same callbacks. Only the cursor's place on the screen and
-//! the left button's state come from a stand-in (`drag::FAKE_POINTER`), not
-//! from Windows; Esc and a lost capture are window messages sent to the
+//! The drag runs as a real one does: Slint's pointer events go to the widget's own windows
+//! (`dispatch_event`), and they start, move and end the drag through the same callbacks. Only the
+//! cursor's place on the screen and the left button's state come from a stand-in
+//! (`drag::FAKE_POINTER`), not from Windows; Esc and a lost capture are window messages sent to the
 //! widget's own window. No OS input.
 //!
-//! The real cursor stays where it is. A window moved away from under it gets
-//! a "cursor left" from Windows, which Slint passes on as a `cancel` of the
-//! press here (Slint's winit backend does not while the real button is
-//! held): the drag goes on, as it does then, and ends once the stand-in
+//! The real cursor stays where it is. A window moved away from under it gets a "cursor left" from
+//! Windows, which Slint passes on as a `cancel` of the press here (Slint's winit backend does not
+//! while the real button is held): the drag goes on, as it does then, and ends once the stand-in
 //! button is up.
 //!
-//! - 95: the panel pushed past each edge of `look`'s made-up screen
-//!   (1920 × 1040, at the real monitor's scale): past it while the button is
-//!   held; once it is up, on its way back (not a jump) and after 150 ms
-//!   right against the edge, saved. Let go one pixel short of the 8 px
+//! - 95: the panel pushed past each edge of `look`'s made-up screen (1920 × 1040, at the real
+//!   monitor's scale): past it while the button is held; once it is up, on its way back (not a
+//!   jump) and after 150 ms right against the edge, saved. Let go one pixel short of the 8 px
 //!   magnet: flush; right on it: it stays.
-//! - 96: the same for the pill: the pill itself against the edge, its
-//!   shadow's room past it; still collapsed.
-//! - 97: Esc (back to the start, nothing saved, no click), a lost capture
-//!   past an edge (pulled in as a release, and saved), Lock position, the
-//!   4 px threshold, a click on the pill opens the panel, a double-click on
-//!   the header collapses it.
-//! - 98: the work area changes (taskbar auto-hide): flush against the
-//!   bottom of the whole screen; the same work area again moves nothing; a
-//!   smaller one (auto-hide off) pulls the panel and the pill in, flush.
+//! - 96: the same for the pill: the pill itself against the edge, its shadow's room past it; still
+//!   collapsed.
+//! - 97: Esc (back to the start, nothing saved, no click), a lost capture past an edge (pulled in
+//!   as a release, and saved), Lock position, the 4 px threshold, a click on the pill opens the
+//!   panel, a double-click on the header collapses it.
+//! - 98: the work area changes (taskbar auto-hide): flush against the bottom of the whole screen;
+//!   the same work area again moves nothing; a smaller one (auto-hide off) pulls the panel and the
+//!   pill in, flush.
 
 use super::*;
 use crate::drag::{self, FAKE_POINTER};
@@ -124,8 +119,8 @@ fn gap(edge: Edge, r: Area) -> i32 {
     }
 }
 
-/// The window's shadow room goes past the edge (the pill's), or the
-/// window ends there (the panel's).
+/// The window's shadow room goes past the edge (the pill's), or the window ends there (the
+/// panel's).
 fn past(edge: Edge, w: Area) -> bool {
     match edge {
         Edge::Left => w.0 < AREA.0,
@@ -141,8 +136,8 @@ fn magnet() -> i32 {
     (drag::SNAP * scale).round() as i32
 }
 
-/// The made-up screen's work area becomes `area`, and the widget's hidden
-/// window hears so, as from Windows (SPI_SETWORKAREA).
+/// The made-up screen's work area becomes `area`, and the widget's hidden window hears so, as from
+/// Windows (SPI_SETWORKAREA).
 fn work_area_becomes(area: Area) {
     let scale = FAKE_SCREEN.with(|f| f.get()).map_or(1.0, |f| f.1);
     FAKE_SCREEN.with(|f| f.set(Some((area, scale))));
@@ -176,8 +171,8 @@ fn beyond(edge: Edge) -> (i32, i32) {
     }
 }
 
-/// The button goes down on `at` of the window and moves `by` logical px
-/// to the right, the stand-in cursor with it.
+/// The button goes down on `at` of the window and moves `by` logical px to the right, the stand-in
+/// cursor with it.
 fn press_and_move(which: Which, by: f32) {
     let at = grab_point(which);
     let moved = (at.0 + by, at.1);
@@ -189,8 +184,8 @@ fn press_and_move(which: Which, by: f32) {
     });
 }
 
-/// The cursor to `to` (screen, physical pixels), the button held: the move
-/// as winit gives it to Slint, in the window's coordinates.
+/// The cursor to `to` (screen, physical pixels), the button held: the move as winit gives it to
+/// Slint, in the window's coordinates.
 fn move_to(which: Which, to: (i32, i32)) {
     FAKE_POINTER.with(|f| f.set(Some((to, true))));
     with_win(which, |w| {
@@ -199,8 +194,8 @@ fn move_to(which: Which, to: (i32, i32)) {
     });
 }
 
-/// The button comes up where the cursor is. The stand-in stays (button up),
-/// so a drag Slint no longer follows ends on its own timer, there.
+/// The button comes up where the cursor is. The stand-in stays (button up), so a drag Slint no
+/// longer follows ends on its own timer, there.
 fn let_go(which: Which) {
     let to = cursor();
     FAKE_POINTER.with(|f| f.set(Some((to, false))));
@@ -345,8 +340,8 @@ fn name(which: Which) -> &'static str {
     }
 }
 
-/// Pushed past `edge`: past it while the button is held; once it is up, on
-/// its way back and then right against it, saved there.
+/// Pushed past `edge`: past it while the button is held; once it is up, on its way back and then
+/// right against it, saved there.
 fn edge_case(s: Script, which: Which, edge: Edge) -> Script {
     let what = format!("{}, {edge:?}", name(which));
     let held = Rc::new(Cell::new((0, 0)));
@@ -412,8 +407,7 @@ fn drop_short_of(which: Which, edge: Edge, gap_px: i32) {
     let_go(which);
 }
 
-/// The 8 px magnet: let go one pixel short of it, right against the edge;
-/// let go on it, it stays.
+/// The 8 px magnet: let go one pixel short of it, right against the edge; let go on it, it stays.
 fn magnet_case(s: Script, which: Which, edge: Edge) -> Script {
     s.then(300, move || middle(which))
         .then(300, move || drop_short_of(which, edge, magnet() - 1))
@@ -433,8 +427,7 @@ fn magnet_case(s: Script, which: Which, edge: Edge) -> Script {
             check(gap(edge, r) == magnet(), format!("{what}: moved to {} px", gap(edge, r)));
         })
 }
-/// Esc during the drag: back where it started, nothing saved; the release
-/// that follows is no click.
+/// Esc during the drag: back where it started, nothing saved; the release that follows is no click.
 fn escape(s: Script, which: Which) -> Script {
     let start = Rc::new(Cell::new(((0, 0), None)));
     let (s1, s2) = (start.clone(), start);
@@ -468,9 +461,8 @@ fn escape(s: Script, which: Which) -> Script {
     })
 }
 
-/// The capture lost (Alt+Tab, the Windows key) with the button still held,
-/// the window past the left edge: as a release, it is pulled in and saved;
-/// later moves and the release do nothing.
+/// The capture lost (Alt+Tab, the Windows key) with the button still held, the window past the left
+/// edge: as a release, it is pulled in and saved; later moves and the release do nothing.
 fn capture_lost(s: Script, which: Which) -> Script {
     s.then(300, move || {
         middle(which);
@@ -504,10 +496,9 @@ fn capture_lost(s: Script, which: Which) -> Script {
     })
 }
 
-/// Taskbar auto-hide: the whole screen is the work area. Dragged past the
-/// bottom, it ends flush against the screen's bottom, where the taskbar
-/// shows. The same work area again: nothing moves. Auto-hide off (a
-/// smaller work area): pulled in, flush above the taskbar.
+/// Taskbar auto-hide: the whole screen is the work area. Dragged past the bottom, it ends flush
+/// against the screen's bottom, where the taskbar shows. The same work area again: nothing moves.
+/// Auto-hide off (a smaller work area): pulled in, flush above the taskbar.
 fn work_area_case(s: Script, which: Which) -> Script {
     let kept = Rc::new(Cell::new((0, 0)));
     let (k1, k2) = (kept.clone(), kept);

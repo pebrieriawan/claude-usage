@@ -1,15 +1,12 @@
-// Collapsed pill: logo, "S 10%"
-// for the session and "W 98%" for the week. A window of its own, created
-// once at start and then only shown and hidden; its size never changes. The
-// pill sits at its right or left side (`align-left`) with room for its
-// shadow, and Rust places the window so the pill's corner is the panel's
-// (the corner of the screen nearest to the panel, src/place.rs).
+// Collapsed pill: logo, "S 10%" for the session and "W 98%" for the week. A window of its own,
+// created once at start and then only shown and hidden; its size never changes. The pill sits at
+// its right or left side (`align-left`) with room for its shadow, and Rust places the window so the
+// pill's corner is the panel's (the corner of the screen nearest to the panel, src/place.rs).
 //
-// Animation: grows in from 60 % at that corner (`from-left`,
-// `from-bottom`) after 120 ms (340 ms) and fades in (220 ms); the numbers
-// count up (700 ms) only when the widget starts collapsed.
-// Going away it shrinks and fades the same way, without the delay. The
-// software renderer has no transforms, so every size is multiplied by `s`.
+// Animation: grows in from 60 % at that corner (`from-left`, `from-bottom`) after 120 ms (340 ms)
+// and fades in (220 ms); the numbers count up (700 ms) only when the widget starts collapsed. Going
+// away it shrinks and fades the same way, without the delay. The software renderer has no
+// transforms, so every size is multiplied by `s`.
 
 import { Theme, Anim, Motion, Clock, Channel, Curve } from "theme.slint";
 import { LimitData } from "limits.slint";
@@ -57,8 +54,8 @@ export component PillWindow inherits Window {
     // Shown (true) or going away (false); see `appear`.
     out property <bool> open;
 
-    // Pointer position in window coordinates. Then `drag-move` for each move
-    // while the button is held, and `drag-end` when it comes up (src/drag.rs).
+    // Pointer position in window coordinates. Then `drag-move` for each move while the button is
+    // held, and `drag-end` when it comes up (src/drag.rs).
     callback start-drag(length, length);
     callback drag-move();
     callback drag-end();
@@ -68,22 +65,21 @@ export component PillWindow inherits Window {
     callback pressed();
     callback released();
 
-    // Room around the pill for its shadow (0 6px 18px), in logical pixels.
-    // Rust uses the same numbers to place the window.
+    // Room around the pill for its shadow (0 6px 18px), in logical pixels. Rust uses the same
+    // numbers to place the window.
     out property <length> margin-top: 12px;
     out property <length> margin-right: 18px;
     out property <length> margin-left: 18px;
 
-    // At the window's left side instead of its right: the pill's left edge
-    // stays where it is when its numbers get wider. Set while it is hidden.
+    // At the window's left side instead of its right: the pill's left edge stays where it is when
+    // its numbers get wider. Set while it is hidden.
     in property <bool> align-left;
     // The corner the pill grows from and shrinks into.
     in property <bool> from-left;
     in property <bool> from-bottom;
 
-    // Size of the pill: 0.6 → 1, its corner fixed. Rust hides the
-    // window after it went away. Not a `changed` handler: those run later,
-    // after the first frame.
+    // Size of the pill: 0.6 → 1, its corner fixed. Rust hides the window after it went away. Not a
+    // `changed` handler: those run later, after the first frame.
     public function appear(open: bool) {
         root.open = open;
         Clock.run(Channel.pill-grow, -1, open ? 1 : 0, 340ms, open ? 120ms : 0ms, Curve.snappy);
@@ -102,8 +98,8 @@ export component PillWindow inherits Window {
 
     init => {
         Anim.span = 700ms;
-        // Rust has not connected it yet: this only marks the global as used
-        // by this window, so Rust can reach it (src/motion.rs, `wire!`).
+        // Rust has not connected it yet: this only marks the global as used by this window, so Rust
+        // can reach it (src/motion.rs, `wire!`).
         Motion.refresh();
     }
 
@@ -113,8 +109,7 @@ export component PillWindow inherits Window {
     always-on-top: root.pinned;
     background: transparent;
     default-font-family: Theme.font;
-    // Wide enough for "100%" twice. Never changes: the window is only
-    // shown and hidden.
+    // Wide enough for "100%" twice. Never changes: the window is only shown and hidden.
     out property <length> window-width: 216px;
     width: root.window-width;
     height: 78px;
@@ -122,8 +117,8 @@ export component PillWindow inherits Window {
     pill := Rectangle {
         width: row.preferred-width;
         height: root.pill-height * root.s;
-        // The pill at full size is here, `pill-width` × `pill-height`; it
-        // grows and shrinks inside that, at its corner.
+        // The pill at full size is here, `pill-width` × `pill-height`; it grows and shrinks inside
+        // that, at its corner.
         property <length> full-x: root.align-left ? root.margin-left
             : root.width - root.margin-right - root.pill-width;
         x: root.from-left ? self.full-x : self.full-x + root.pill-width - self.width;
@@ -173,8 +168,8 @@ export component PillWindow inherits Window {
             }
         }
 
-        // A click opens the window; a move of more than 4 px drags the pill
-        // instead, as the header does (see header.slint).
+        // A click opens the window; a move of more than 4 px drags the pill instead, as the header
+        // does (see header.slint).
         TouchArea {
             property <bool> dragging;
             mouse-cursor: pointer;
@@ -187,8 +182,8 @@ export component PillWindow inherits Window {
                     self.dragging = false;
                     root.pressed();
                 } else if (event.kind != PointerEventKind.move) {
-                    // After `clicked`. Not on `cancel`: the button is still
-                    // held, and the drag ends once it is up (src/drag.rs).
+                    // After `clicked`. Not on `cancel`: the button is still held, and the drag ends
+                    // once it is up (src/drag.rs).
                     if (self.dragging && event.kind == PointerEventKind.up) {
                         root.drag-end();
                     }

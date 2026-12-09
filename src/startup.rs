@@ -1,10 +1,8 @@
 //! Launch at startup: the `ClaudeUsage` value under
-//! `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Per user, so no
-//! admin rights are needed.
+//! `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Per user, so no admin rights are needed.
 //!
-//! The key can be changed with `CLAUDE_USAGE_RUN_KEY` (a path under HKCU),
-//! so tests and `--selftest` use `HKCU\Software\ClaudeUsageSelftest` and
-//! never touch the real Run key.
+//! The key can be changed with `CLAUDE_USAGE_RUN_KEY` (a path under HKCU), so tests and
+//! `--selftest` use `HKCU\Software\ClaudeUsageSelftest` and never touch the real Run key.
 
 use std::io;
 use std::path::Path;
@@ -40,8 +38,8 @@ impl RunEntry {
         }
     }
 
-    /// Writes (`true`) or removes (`false`) the entry for `exe`.
-    /// Writing again also updates the path after the exe was moved.
+    /// Writes (`true`) or removes (`false`) the entry for `exe`. Writing again also updates the
+    /// path after the exe was moved.
     pub fn set(&self, enabled: bool, exe: &Path) -> io::Result<()> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         if enabled {
@@ -75,9 +73,9 @@ pub fn command(exe: &Path) -> String {
 }
 
 impl RunEntry {
-    /// Removes the entry only if it starts an exe right inside `folder`
-    /// (`--forget-startup`, run by the uninstaller from the installed
-    /// folder). An entry for a widget elsewhere stays. True: removed.
+    /// Removes the entry only if it starts an exe right inside `folder` (`--forget-startup`, run by
+    /// the uninstaller from the installed folder). An entry for a widget elsewhere stays. True:
+    /// removed.
     pub fn forget_if_in(&self, folder: &Path) -> io::Result<bool> {
         match self.current() {
             Some(cmd) if starts_in(&cmd, folder) => {
@@ -91,9 +89,8 @@ impl RunEntry {
     }
 }
 
-/// Whether `command` (`"<exe>" --minimized`, or a path without quotes)
-/// starts an exe right inside `folder`. Case and a trailing backslash do not
-/// matter.
+/// Whether `command` (`"<exe>" --minimized`, or a path without quotes) starts an exe right inside
+/// `folder`. Case and a trailing backslash do not matter.
 pub fn starts_in(command: &str, folder: &Path) -> bool {
     let cmd = command.trim();
     let exe = match cmd.strip_prefix('"') {
@@ -112,8 +109,7 @@ pub fn starts_in(command: &str, folder: &Path) -> bool {
     }
 }
 
-/// Deletes `HKCU\<TEST_KEY>` and everything in it (test clean-up). Refuses
-/// any other key.
+/// Deletes `HKCU\<TEST_KEY>` and everything in it (test clean-up). Refuses any other key.
 pub fn delete_test_key(key: &str) -> io::Result<()> {
     if !key.eq_ignore_ascii_case(TEST_KEY) {
         return Err(io::Error::new(
@@ -206,8 +202,8 @@ mod tests {
         assert!(delete_test_key(r"Software\Microsoft").is_err());
     }
 
-    /// Writes, reads and removes a value under the test key only, then
-    /// deletes its own sub-key (the real Run key is never opened).
+    /// Writes, reads and removes a value under the test key only, then deletes its own sub-key (the
+    /// real Run key is never opened).
     #[test]
     fn set_and_remove_under_the_test_key() {
         let key = format!(r"{TEST_KEY}\unit-{}", std::process::id());

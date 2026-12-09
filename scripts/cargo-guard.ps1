@@ -1,13 +1,12 @@
-# Runs cargo and watches the memory of everything it starts: cargo, rustc,
-# build scripts, the linker, tests. Over the limit (2 GB in total) it stops
-# them all and says which process was the biggest.
+# Runs cargo and watches the memory of everything it starts: cargo, rustc, build scripts, the
+# linker, tests. Over the limit (2 GB in total) it stops them all and says which process was the
+# biggest.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\cargo-guard.ps1 build --release
 #   powershell -ExecutionPolicy Bypass -File scripts\cargo-guard.ps1 test
 #
-# `test` runs with `-j 1` unless the call has a `-j` of its own.
-# Exit code: cargo's, or 99 when the guard stopped it.
-# CARGO_GUARD_MB sets another limit (to test the guard itself).
+# `test` runs with `-j 1` unless the call has a `-j` of its own. Exit code: cargo's, or 99 when the
+# guard stopped it. CARGO_GUARD_MB sets another limit (to test the guard itself).
 
 $ErrorActionPreference = 'Stop'
 $limitMb = if ($env:CARGO_GUARD_MB) { [int]$env:CARGO_GUARD_MB } else { 2048 }
@@ -17,8 +16,8 @@ if ($cargoArgs.Count -gt 0 -and $cargoArgs[0] -eq 'test' -and -not ($cargoArgs -
     $cargoArgs = @('test', '-j', '1') + $rest
 }
 
-# A job object holds cargo and every process below it, also ones whose parent
-# has already ended. Closing it (Ctrl+C) ends them too.
+# A job object holds cargo and every process below it, also ones whose parent has already ended.
+# Closing it (Ctrl+C) ends them too.
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;

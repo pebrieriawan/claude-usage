@@ -1,5 +1,4 @@
-// GUI exe: no console window. The status line bridge is a separate console
-// exe: src/bin/bridge.rs.
+// GUI exe: no console window. The status line bridge is a separate console exe: src/bin/bridge.rs.
 // Tests keep the console, or their output is lost.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
@@ -92,8 +91,7 @@ fn main() {
         }
         #[cfg(feature = "selftest")]
         Some("--selftest") => {
-            // The "Main" demo's data, or files watched for real;
-            // choices saved to a test folder.
+            // The "Main" demo's data, or files watched for real; choices saved to a test folder.
             let Some(mode) = selftest::prepare(args.get(1).map(String::as_str)) else {
                 std::process::exit(2);
             };
@@ -113,8 +111,8 @@ fn main() {
             let opened = run_window(demo);
             std::process::exit(selftest::exit_code(opened.is_ok()));
         }
-        // A normal start; also `--minimized`, the Run entry's argument (it
-        // shows the widget as it was left: window or pill).
+        // A normal start; also `--minimized`, the Run entry's argument (it shows the widget as it
+        // was left: window or pill).
         _ => {
             if instance::claim(show_requested, quit_requested) == instance::Start::Second {
                 return;
@@ -134,9 +132,9 @@ const USAGE_URL: &str = "https://claude.ai/settings/usage";
 /// How long `--quit` waits for the widget to end.
 const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// `--disconnect`: the menu's Disconnect without the window (the
-/// uninstaller asks first). Exit code 0: done, or nothing to do; 1: an
-/// error; 2: the widget still runs (it would write its settings over ours).
+/// `--disconnect`: the menu's Disconnect without the window (the uninstaller asks first). Exit code
+/// 0: done, or nothing to do; 1: an error; 2: the widget still runs (it would write its settings
+/// over ours).
 fn disconnect_command() -> i32 {
     if instance::running() {
         eprintln!("Claude Usage is running. Exit it first (or run --quit).");
@@ -159,8 +157,8 @@ fn disconnect_command() -> i32 {
     }
 }
 
-/// `--forget-startup`: removes the Run entry only if it starts an exe in
-/// this exe's folder (the uninstaller). Exit code 0, or 1 on an error.
+/// `--forget-startup`: removes the Run entry only if it starts an exe in this exe's folder (the
+/// uninstaller). Exit code 0, or 1 on an error.
 fn forget_startup() -> i32 {
     let folder = match std::env::current_exe() {
         Ok(exe) => exe.parent().map(std::path::Path::to_path_buf).unwrap_or_default(),
@@ -189,8 +187,7 @@ fn forget_startup() -> i32 {
 thread_local! {
     /// The window, for the tray's handlers (UI thread only).
     static UI: std::cell::RefCell<Option<slint::Weak<AppWindow>>> = const { std::cell::RefCell::new(None) };
-    /// Whether the tray icon exists: without it, hiding the window would
-    /// leave no way back.
+    /// Whether the tray icon exists: without it, hiding the window would leave no way back.
     static HAS_TRAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -198,8 +195,7 @@ pub(crate) fn ui() -> Option<AppWindow> {
     UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade()))
 }
 
-/// The widget window. `demo`: made-up data instead of the real files, and
-/// choices are not saved.
+/// The widget window. `demo`: made-up data instead of the real files, and choices are not saved.
 fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     // Before the first window: no taskbar buttons.
     window::select_backend();
@@ -229,15 +225,15 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     ui.set_playful(settings.playful);
     show_size(&ui, settings.size);
     scale::watch(&ui);
-    // Keep the Run entry's path current, in case the exe was moved.
-    // Not before the setup is done: Connect or Skip decides.
+    // Keep the Run entry's path current, in case the exe was moved. Not before the setup is done:
+    // Connect or Skip decides.
     if settings.setup_done && settings.launch_at_startup {
         let _ = prefs::apply_startup(true);
     }
     connect::init(&ui, &settings, first_run);
 
-    // Limits and the footer time come from the bridge's limits.json,
-    // kept current by the file watcher. `demo` is used up below.
+    // Limits and the footer time come from the bridge's limits.json, kept current by the file
+    // watcher. `demo` is used up below.
     let demo_folded = demo
         .as_ref()
         .filter(|_| !selftest_active())
@@ -264,14 +260,13 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
         }
         None => {
             let state = app::App::new(&ui, app::load_limits(), (settings.range, settings.stats_range), true);
-            // The watcher thread reads the history (it can be large: off
-            // the UI thread), then brings every new line and every
-            // new limits.json.
+            // The watcher thread reads the history (it can be large: off the UI thread), then
+            // brings every new line and every new limits.json.
             let weak = ui.as_weak();
             let send = move |change: watcher::Change| {
                 let _ = weak.upgrade_in_event_loop(move |ui| {
-                    // New limits mean a bridge at work: it may have been
-                    // connected outside the widget.
+                    // New limits mean a bridge at work: it may have been connected outside the
+                    // widget.
                     if matches!(change, watcher::Change::Limits(_)) && !ui.get_connected() {
                         connect::refresh(&ui);
                     }
@@ -362,8 +357,8 @@ fn run_window(demo: Option<demo::Demo>) -> Result<(), slint::PlatformError> {
     // The Connect screen needs the main window.
     let start_folded = demo_folded.unwrap_or(settings.collapsed) && !first_run;
     if start_folded {
-        // Only the pill: at its saved place, else at the main
-        // window's corner nearest to the screen's.
+        // Only the pill: at its saved place, else at the main window's corner nearest to the
+        // screen's.
         let panel = saved
             .map(|p| slint::PhysicalPosition::new(p.x, p.y))
             .or_else(|| place::main_default(&ui));
@@ -404,8 +399,8 @@ pub(crate) fn show_size(ui: &AppWindow, size: WidgetSize) {
     ui.global::<Metrics>().set_choice(size.index());
 }
 
-/// Size › in the menu: that size, with its own layout. The panel's top-right
-/// corner stays where it is.
+/// Size › in the menu: that size, with its own layout. The panel's top-right corner stays where it
+/// is.
 pub(crate) fn choose_size(ui: &AppWindow, size: WidgetSize) {
     if prefs::get().size == size {
         return;
@@ -429,10 +424,9 @@ pub(crate) fn choose_view(ui: &AppWindow, bar: bool) {
     });
 }
 
-/// Another size or view: the top-right corner stays and the panel stays on
-/// the screen. Its new place is saved once it has settled (the menu's room
-/// is gone, the new height is known), and written once the charts have
-/// replayed.
+/// Another size or view: the top-right corner stays and the panel stays on the screen. Its new
+/// place is saved once it has settled (the menu's room is gone, the new height is known), and
+/// written once the charts have replayed.
 fn reshape(ui: &AppWindow, change: impl FnOnce()) {
     place::keep_corner(ui, change);
     ui.invoke_replay();
@@ -443,8 +437,7 @@ fn reshape(ui: &AppWindow, change: impl FnOnce()) {
     });
 }
 
-/// Runs a ⋮ menu item. The menu has closed already
-/// (ui/app.slint).
+/// Runs a ⋮ menu item. The menu has closed already (ui/app.slint).
 fn menu_action(ui: &AppWindow, action: MenuAction) {
     match action {
         MenuAction::OpenBrowser => {
@@ -531,8 +524,8 @@ pub(crate) fn on_tray(action: tray::Action) {
     }
 }
 
-/// Shows the widget as it was left, panel or pill (the pill stays a pill),
-/// or brings it to the front.
+/// Shows the widget as it was left, panel or pill (the pill stays a pill), or brings it to the
+/// front.
 fn show_widget(ui: &AppWindow) {
     if pill::show_again() {
         return;
@@ -546,16 +539,15 @@ fn show_widget(ui: &AppWindow) {
     }
 }
 
-/// Saves everything and ends the event loop (Exit in the menu and the tray,
-/// Alt+F4).
+/// Saves everything and ends the event loop (Exit in the menu and the tray, Alt+F4).
 pub(crate) fn exit() {
     save_all();
     let _ = slint::quit_event_loop();
 }
 
-/// Writes what is not saved yet: the window's and the pill's place, the
-/// usage cache and the choices that wait for the animations to end. Before
-/// exit, and when Windows ends the session (`window::on_session_end`).
+/// Writes what is not saved yet: the window's and the pill's place, the usage cache and the choices
+/// that wait for the animations to end. Before exit, and when Windows ends the session
+/// (`window::on_session_end`).
 pub(crate) fn save_all() {
     if let Some(ui) = ui() {
         save_position(&ui);
@@ -594,9 +586,8 @@ fn save_main_position() {
     }
 }
 
-/// Prints totals from the local history (plus `cache.json` and days only in
-/// Claude Code's `stats-cache.json`), to compare with
-/// Claude Code's `/stats`. Also updates `cache.json`.
+/// Prints totals from the local history (plus `cache.json` and days only in Claude Code's
+/// `stats-cache.json`), to compare with Claude Code's `/stats`. Also updates `cache.json`.
 fn summary(ranges: &[Range]) {
     let Some(root) = claude_usage::projects_dir() else {
         eprintln!("Home folder not found.");

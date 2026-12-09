@@ -1,9 +1,8 @@
-//! `--selftest save` (steps 73-78): when the choices reach `settings.json`.
-//! Collapse and expand write them once nothing animates any more, not in
-//! between; the waves under the pointer do not hold that back; after 5 s
-//! they are written anyway; a new size's place waits for the charts; Close
-//! to tray and the end of the Windows session write at once. Exit right
-//! after a change: `steps` step 7 and `resume`.
+//! `--selftest save` (steps 73-78): when the choices reach `settings.json`. Collapse and expand
+//! write them once nothing animates any more, not in between; the waves under the pointer do not
+//! hold that back; after 5 s they are written anyway; a new size's place waits for the charts;
+//! Close to tray and the end of the Windows session write at once. Exit right after a change:
+//! `steps` step 7 and `resume`.
 
 use super::*;
 use crate::{tray, wave, MenuAction};
@@ -68,8 +67,7 @@ pub fn run() {
             check(!saved().collapsed && !prefs::unsaved(), "expand not written");
             written("expand");
         })
-        // 74. The waves under the pointer never stop: they are no animation
-        // to wait for.
+        // 74. The waves under the pointer never stop: they are no animation to wait for.
         .then(300, || {
             begin(74, "Waves under the pointer do not hold it back");
             double_click(ui().window(), EMPTY);

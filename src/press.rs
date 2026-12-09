@@ -1,6 +1,6 @@
-//! Double-clicks on the panel. They count when the button goes down
-//! the second time, as on Windows' own title bars; Slint's `double-clicked`
-//! waits until it is up again, about 0.1 s later. UI thread only.
+//! Double-clicks on the panel. They count when the button goes down the second time, as on Windows'
+//! own title bars; Slint's `double-clicked` waits until it is up again, about 0.1 s later. UI
+//! thread only.
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};

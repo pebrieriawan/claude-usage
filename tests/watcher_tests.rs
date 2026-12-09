@@ -1,7 +1,6 @@
-//! File watcher tests: lines appended to the history and a new
-//! `limits.json` reach the sink within a second, partial lines wait, and
-//! files that are not ours are ignored. Everything runs in a temporary
-//! folder. Lines hold usage only, no conversation content.
+//! File watcher tests: lines appended to the history and a new `limits.json` reach the sink within
+//! a second, partial lines wait, and files that are not ours are ignored. Everything runs in a
+//! temporary folder. Lines hold usage only, no conversation content.
 
 use claude_usage::collector::limits::{LimitsFile, WindowFile};
 use claude_usage::statusline;
@@ -42,8 +41,8 @@ struct Setup {
 }
 
 impl Setup {
-    /// A Claude folder (with `projects` if `history`), an app folder, and
-    /// the watcher with the same load as the widget's (history only).
+    /// A Claude folder (with `projects` if `history`), an app folder, and the watcher with the same
+    /// load as the widget's (history only).
     fn new(history: bool) -> Setup {
         let tmp = tempfile::tempdir().unwrap();
         let sources = Sources {

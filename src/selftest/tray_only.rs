@@ -1,18 +1,17 @@
-//! `--selftest tray` (steps 83-92): tray only, and the command line
-//! modes the installer and the uninstaller run.
+//! `--selftest tray` (steps 83-92): tray only, and the command line modes the installer and the
+//! uninstaller run.
 //!
-//! - 83: the panel and the pill are owned by the hidden owner and are tool
-//!   windows (no taskbar button, not in Alt+Tab), also after winit set
-//!   their style again (always on top, shown, hidden).
-//! - 84-86: the tray's click hides the pill or the panel and brings back
-//!   the same one at the same place; "Show widget" keeps the pill a pill.
-//!   The tray's handler is called as the tray icon calls it (no OS input).
+//! - 83: the panel and the pill are owned by the hidden owner and are tool windows (no taskbar
+//!   button, not in Alt+Tab), also after winit set their style again (always on top, shown,
+//!   hidden).
+//! - 84-86: the tray's click hides the pill or the panel and brings back the same one at the same
+//!   place; "Show widget" keeps the pill a pill. The tray's handler is called as the tray icon
+//!   calls it (no OS input).
 //! - 87: a second start of the exe shows the hidden widget.
-//! - 88-91: a second widget, started as a child process on its own made-up
-//!   folders in `target/selftest/tray`: `--quit` ends it after it saved,
-//!   `--disconnect` refuses while it runs and then does the menu's
-//!   Disconnect, `--forget-startup` removes only a Run entry (test key) for
-//!   its own folder, `--quit` tells a widget older than 1.0 apart.
+//! - 88-91: a second widget, started as a child process on its own made-up folders in
+//!   `target/selftest/tray`: `--quit` ends it after it saved, `--disconnect` refuses while it runs
+//!   and then does the menu's Disconnect, `--forget-startup` removes only a Run entry (test key)
+//!   for its own folder, `--quit` tells a widget older than 1.0 apart.
 //! - 92: the real files and Run entry did not change.
 
 use super::*;
@@ -60,9 +59,8 @@ fn status_line() -> Option<serde_json::Value> {
     v.get("statusLine").cloned()
 }
 
-/// Folders of the second widget: set up, connected to the bridge, the old
-/// status line stored, Launch at startup on (its Run entry, in the test
-/// key, tells that it started).
+/// Folders of the second widget: set up, connected to the bridge, the old status line stored,
+/// Launch at startup on (its Run entry, in the test key, tells that it started).
 fn prepare_child() -> bool {
     let _ = std::fs::remove_dir_all(base());
     if std::fs::create_dir_all(child_app()).is_err() {

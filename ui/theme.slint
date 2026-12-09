@@ -1,17 +1,14 @@
-// Colour tokens, type scale, and the shared animation
-// pieces.
+// Color tokens, type scale, and the shared animation pieces.
 //
-// Animations never use `animate` or animation-tick(): those redraw as fast
-// as the software renderer can (500+ frames/s). Rust runs them instead
-// (src/motion.rs): Slint asks for one with `Clock.run()`, and a timer
-// writes the eased value (0–1) of each running channel into `Clock` at most
-// 60 times a second, then stops, so an idle window never redraws. The
-// easing curves live in Rust, not here: Slint inlines functions, and a
-// curve solver written as nested functions grew the compiled UI out of
-// memory.
+// Animations never use `animate` or animation-tick(): those redraw as fast as the software renderer
+// can (500+ frames/s). Rust runs them instead (src/motion.rs): Slint asks for one with
+// `Clock.run()`, and a timer writes the eased value (0–1) of each running channel into `Clock` at
+// most 60 times a second, then stops, so an idle window never redraws. The easing curves live in
+// Rust, not here: Slint inlines functions, and a curve solver written as nested functions grew the
+// compiled UI out of memory.
 
-// Windows "Animation effects" off = no animation at all. Rust sets
-// `reduce` and implements `refresh()`, which re-reads the setting.
+// Windows "Animation effects" off = no animation at all. Rust sets `reduce` and implements
+// `refresh()`, which re-reads the setting.
 export global Motion {
     in-out property <bool> reduce;
     callback refresh();
@@ -60,9 +57,9 @@ export global Clock {
     in-out property <float> chart-t: 1;
     in-out property <float> panel-grow: 0;
 
-    // Rust: animate channel (int) from (float; negative: where it is now)
-    // to (float) over span (duration) after delay (duration) with curve
-    // (int). Under reduce motion the channel jumps to its end.
+    // Rust: animate channel (int) from (float; negative: where it is now) to (float) over span
+    // (duration) after delay (duration) with curve (int). Under reduce motion the channel jumps to
+    // its end.
     callback run(int, float, float, duration, duration, int);
 
     // Time for the hover fades (`Tween`). Rust moves it while a fade runs.
@@ -72,8 +69,8 @@ export global Clock {
     // Rust: set `now` to the real time and tick until `until` has passed.
     callback wake();
 
-    // Starts a hover fade of `span`; returns its start time (in the past
-    // under reduce motion, so it is over already).
+    // Starts a hover fade of `span`; returns its start time (in the past under reduce motion, so it
+    // is over already).
     public function begin(span: duration) -> duration {
         Motion.refresh();
         wake();
@@ -87,16 +84,15 @@ export global Clock {
     }
 }
 
-// Hover fade (160 ms): `value` follows `on` between 0 and 1. A
-// change mid-way turns back from where it is. Linear, and on purpose free
-// of function calls (see the note at the top).
+// Hover fade (160 ms): `value` follows `on` between 0 and 1. A change mid-way turns back from where
+// it is. Linear, and on purpose free of function calls (see the note at the top).
 export component Tween {
     in property <bool> on;
     out property <float> value: root.from + ((root.target ? 1 : 0) - root.from) * root.progress;
 
     property <float> progress: clamp((Clock.now - root.start) / 160ms, 0, 1);
-    // Set together when `on` changes (`changed` runs a moment later; until
-    // then `value` stays where it was).
+    // Set together when `on` changes (`changed` runs a moment later; until then `value` stays where
+    // it was).
     property <bool> target;
     property <float> from;
     // Long ago: the first value is the target.
@@ -118,18 +114,18 @@ export global Theme {
     // Rust also sets `Clock.theme` when it sets this (no fade).
     in-out property <bool> dark: false;
 
-    // 0 light … 1 dark. Every colour below is a mix of its two values, so
-    // switching the theme fades all of them together (320 ms, ease).
+    // 0 light … 1 dark. Every color below is a mix of its two values, so switching the theme fades
+    // all of them together (320 ms, ease).
     out property <float> k: Clock.theme;
 
-    // The theme button: colours fade, the new icon spins in (420 ms).
+    // The theme button: colors fade, the new icon spins in (420 ms).
     public function toggle() {
         dark = !dark;
         Clock.run(Channel.theme, -1, dark ? 1 : 0, 320ms, 0ms, Curve.standard);
         Clock.run(Channel.icon, 0, 1, 420ms, 0ms, Curve.snappy);
     }
 
-    // The colour for the current (or fading) theme.
+    // The color for the current (or fading) theme.
     public pure function pick(l: color, d: color) -> color {
         d.mix(l, k)
     }
@@ -137,8 +133,7 @@ export global Theme {
     out property <color> window-bg: pick(#FFFFFF, #1B1B1D);
     out property <color> card: pick(#F7F7F5, #232326);
     out property <color> border: pick(#ECECE8, #313135);
-    // Models chart: dotted grid lines; the zero line and the
-    // small year marks under it.
+    // Models chart: dotted grid lines; the zero line and the small year marks under it.
     out property <color> chart-grid: pick(#CFCFC9, #55555D);
     out property <color> chart-base: pick(#C9C9C4, #5A5A63);
     out property <color> text: pick(#18181B, #F4F4F5);
@@ -200,12 +195,12 @@ export global Theme {
     out property <length> radius-window: 16px;
     out property <length> radius-card: 14px;
 
-    // Colour for a limit level (0 normal, 1 high, 2 critical).
+    // Color for a limit level (0 normal, 1 high, 2 critical).
     public pure function level-color(level: int) -> color {
         level >= 2 ? red : level == 1 ? yellow : blue
     }
 
-    // Heatmap colour for a level 0–4.
+    // Heatmap color for a level 0–4.
     public pure function heat(level: int) -> color {
         pick(heat-light[clamp(level, 0, 4)], heat-dark[clamp(level, 0, 4)])
     }
@@ -218,8 +213,7 @@ export global Theme {
     }
 }
 
-// "Widget size": each size has its
-// own layout. The Connect screen is always Standard.
+// "Widget size": each size has its own layout. The Connect screen is always Standard.
 export global Metrics {
     // 0 Compact, 1 Standard, 2 Spacious. Set by Rust.
     in-out property <int> choice: 1;
@@ -251,9 +245,8 @@ export global Metrics {
     out property <length> tile-radius: compact ? 6px : spacious ? 12px : 8px;
 }
 
-// Chart and number animations: `replay()` restarts them. `e`
-// runs 0 → 1 over `span` (900 ms; 700 ms for the pill's numbers),
-// ease-out cubic; `t` is the same time, linear.
+// Chart and number animations: `replay()` restarts them. `e` runs 0 → 1 over `span` (900 ms; 700 ms
+// for the pill's numbers), ease-out cubic; `t` is the same time, linear.
 export global Anim {
     in-out property <duration> span: 900ms;
     out property <float> e: Clock.chart;

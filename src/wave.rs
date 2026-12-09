@@ -1,7 +1,6 @@
-//! The waves of the tank view (ui/tank.slint). They move for 10 s after the
-//! panel opened or a number changed, and as long as the pointer is over a
-//! card; else there is no timer and no redraw. Not at all under reduce
-//! motion.
+//! The waves of the tank view (ui/tank.slint). They move for 10 s after the panel opened or a
+//! number changed, and as long as the pointer is over a card; else there is no timer and no redraw.
+//! Not at all under reduce motion.
 
 use crate::{motion, AppWindow, Tab, Wave, Waves};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -11,11 +10,11 @@ use std::time::{Duration, Instant};
 
 /// Slow waves: half the frames of the other animations are enough.
 const FRAME: Duration = Duration::from_millis(33);
-/// One period (half a card) of the front and the back layer. The design moves
-/// both by two periods in 3.2 s and 5 s.
+/// One period (half a card) of the front and the back layer. Both move by two periods in 3.2 s and
+/// 5 s.
 const FRONT_MS: f32 = 1600.0;
 const BACK_MS: f32 = 2500.0;
-/// Three and two rounds of the design.
+/// Three and two such rounds (3 × 3.2 s, 2 × 5 s).
 const FRONT_RUN: f32 = 9600.0;
 const BACK_RUN: f32 = 10_000.0;
 
@@ -29,8 +28,7 @@ struct Layer {
 }
 
 impl Layer {
-    /// Moves for `ms` and on to the end of a period: there the two layers
-    /// stand as in the design.
+    /// Moves for `ms` and on to the end of a period: there the two layers stand where they began.
     fn stir(&mut self, ms: f32, period: f32) {
         self.left = ms + (1.0 - self.at).fract() * period;
     }

@@ -1,10 +1,9 @@
-//! `--selftest latency` and `latency-pill`: how long after the input the
-//! first frame of a collapse or expand is drawn, and how long it runs.
+//! `--selftest latency` and `latency-pill`: how long after the input the first frame of a collapse
+//! or expand is drawn, and how long it runs.
 //!
-//! A frame counts when its WM_PAINT is done: the pixels are in the window
-//! then (the software renderer blits them there). What the frame shows comes
-//! from the animation clock. Windows puts it on the screen at the monitor's
-//! next refresh, which is not measured.
+//! A frame counts when its WM_PAINT is done: the pixels are in the window then (the software
+//! renderer blits them there). What the frame shows comes from the animation clock. Windows puts it
+//! on the screen at the monitor's next refresh, which is not measured.
 
 use super::*;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -115,8 +114,7 @@ fn measure(collapse: bool, round: usize) {
         .find(|f| f.at >= first.at && f.pill == collapse && f.size >= 0.9999)
         .map_or(first.at, |f| f.at);
     let mut steps = Vec::new();
-    // A double-click starts when the button goes down the second time, a
-    // click when it comes up.
+    // A double-click starts when the button goes down the second time, a click when it comes up.
     let mut before = if collapse { down } else { up };
     for (what, at) in motion::record::take_marks() {
         steps.push((what, ms(before, at)));

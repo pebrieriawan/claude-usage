@@ -1,22 +1,19 @@
 //! File watcher: brings new data to the widget as soon as it is written.
 //!
 //! One background thread owns the JSONL reader. It watches:
-//! - `<claude dir>\projects`, recursively: lines appended to a `*.jsonl`
-//!   file are read from the byte offset already reached (`JsonlReader`), so
-//!   only the new lines are parsed;
-//! - the app folder, for `limits.json` (written by the status line bridge
-//!   with a rename, so the folder is watched, not the file);
-//! - Claude Code's `.claude.json`, for the plan's name. Only that file: other
-//!   changes next to it (the home folder) do not wake the thread.
+//! - `<claude dir>\projects`, recursively: lines appended to a `*.jsonl` file are read from the
+//!   byte offset already reached (`JsonlReader`), so only the new lines are parsed;
+//! - the app folder, for `limits.json` (written by the status line bridge with a rename, so the
+//!   folder is watched, not the file);
+//! - Claude Code's `.claude.json`, for the plan's name. Only that file: other changes next to it
+//!   (the home folder) do not wake the thread.
 //!
-//! The watches are set up before the history is first read, so nothing
-//! written in between is missed. Writes come in bursts (one response is
-//! several lines), so changes are gathered until the files are quiet for
-//! `QUIET`, at most `MAX_GATHER`, then handed over in one go.
+//! The watches are set up before the history is first read, so nothing written in between is
+//! missed. Writes come in bursts (one response is several lines), so changes are gathered until the
+//! files are quiet for `QUIET`, at most `MAX_GATHER`, then handed over in one go.
 //!
-//! Waiting costs nothing: the thread blocks on a channel, and the
-//! operating system's change notification (ReadDirectoryChangesW on
-//! Windows) wakes it. There is no polling.
+//! Waiting costs nothing: the thread blocks on a channel, and the operating system's change
+//! notification (ReadDirectoryChangesW on Windows) wakes it. There is no polling.
 
 use crate::collector::jsonl::{JsonlReader, UsageEvent};
 use crate::collector::limits::{self, Limits, LimitsFile};
@@ -36,19 +33,18 @@ pub const MAX_GATHER: Duration = Duration::from_millis(200);
 /// What changed, for the UI thread.
 #[derive(Debug)]
 pub enum Change {
-    /// `limits.json` as it is now (`None`: missing or unreadable). Sent once
-    /// when the watch starts, then on every change of its content.
+    /// `limits.json` as it is now (`None`: missing or unreadable). Sent once when the watch starts,
+    /// then on every change of its content.
     Limits(Option<Limits>),
-    /// The plan's name for the footer, when it is not what was sent last
-    /// (empty at first).
+    /// The plan's name for the footer, when it is not what was sent last (empty at first).
     Plan(String),
     /// The history, read once after the watches are set up.
     Store(UsageStore),
     /// Lines appended to the history since the last change.
     Events {
         events: Vec<UsageEvent>,
-        /// Newest modification time of the files read, to measure how long
-        /// a line took to reach the window.
+        /// Newest modification time of the files read, to measure how long a line took to reach the
+        /// window.
         written: Option<SystemTime>,
     },
 }
@@ -83,10 +79,9 @@ impl Sources {
     }
 }
 
-/// Starts the watcher thread. `load` reads the history once (with the
-/// reader the watcher keeps using) after the watches are set up; `sink`
-/// gets every `Change`, on the watcher thread. The thread runs until the
-/// process ends.
+/// Starts the watcher thread. `load` reads the history once (with the reader the watcher keeps
+/// using) after the watches are set up; `sink` gets every `Change`, on the watcher thread. The
+/// thread runs until the process ends.
 pub fn spawn<L, S>(sources: Sources, load: L, sink: S) -> std::io::Result<()>
 where
     L: FnOnce(&mut JsonlReader) -> UsageStore + Send + 'static,
@@ -104,8 +99,8 @@ struct Batch {
     jsonl: BTreeSet<PathBuf>,
     limits: bool,
     plan: bool,
-    /// Events were lost (buffer overflow) or a watch failed: read everything
-    /// again from the offsets reached.
+    /// Events were lost (buffer overflow) or a watch failed: read everything again from the offsets
+    /// reached.
     rescan: bool,
     /// The `projects` folder appeared while only Claude's folder was watched.
     projects_appeared: bool,
@@ -148,8 +143,8 @@ where
     let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
     let mut watcher = notify::recommended_watcher(tx).ok();
 
-    // The app folder is ours: create it so limits.json can be watched
-    // before the bridge first writes it.
+    // The app folder is ours: create it so limits.json can be watched before the bridge first
+    // writes it.
     let _ = std::fs::create_dir_all(&sources.app_dir);
     let mut watching_projects = false;
     if let Some(w) = watcher.as_mut() {
@@ -182,8 +177,7 @@ where
     let mut reader = JsonlReader::new();
     sink(Change::Store(load(&mut reader)));
 
-    // Without a watcher (should not happen on Windows) the data stays as
-    // first read.
+    // Without a watcher (should not happen on Windows) the data stays as first read.
     if watcher.is_none() {
         return;
     }
@@ -224,8 +218,8 @@ where
         } else {
             let mut events = Vec::new();
             for path in &batch.jsonl {
-                // A file that was deleted or is locked for a moment: skipped;
-                // its next change reads it from the same offset.
+                // A file that was deleted or is locked for a moment: skipped; its next change reads
+                // it from the same offset.
                 if let Ok(mut new) = reader.read_file(path) {
                     events.append(&mut new);
                 }
@@ -244,8 +238,8 @@ where
         }
 
         if batch.limits {
-            // A file caught half-written (not by the bridge, which renames)
-            // keeps the last good data; its next write is read again.
+            // A file caught half-written (not by the bridge, which renames) keeps the last good
+            // data; its next write is read again.
             let now = match limits::read_file(&limits_path) {
                 None if limits_path.exists() => last_limits,
                 read => read,

@@ -1,20 +1,16 @@
-// The ⋮ menu (tests/look/menu-open.png): View · Window, then
-// Settings, Close to tray and Exit. Display, Size and Settings each open a
-// second page in the same box (menu-display.png, menu-size.png,
-// menu-settings.png), with "‹ Title" on top to go back.
+// The ⋮ menu (tests/look/menu-open.png): View · Window, then Settings, Close to tray and Exit.
+// Display, Size and Settings each open a second page in the same box (menu-display.png,
+// menu-size.png, menu-settings.png), with "‹ Title" on top to go back.
 //
-// Labels never change: a blue check on the right shows a toggle that is on
-// and the choice that is made. Display › and Size › show the choice now.
-// Every choice, toggle and action closes the menu (ui/app.slint); only ›
-// and ‹ change the page.
+// Labels never change: a blue check on the right shows a toggle that is on and the choice that is
+// made. Display › and Size › show the choice now. Every choice, toggle and action closes the menu
+// (ui/app.slint); only › and ‹ change the page.
 //
-// `compact` (models-hidden-menu.png): in Compact, or with the models hidden,
-// the window is short, so the group titles go and the rows are 28 px instead of 32.
-// The menu then fits in the window.
+// `compact` (models-hidden-menu.png): in Compact, or with the models hidden, the window is short,
+// so the group titles go and the rows are 28 px instead of 32. The menu then fits in the window.
 //
-// Open/close animation: the window sets `scale` (0.94 → 1, from
-// the top-right corner) and `opacity`. The software renderer has no
-// transforms, so every size here is multiplied by `scale`.
+// Open/close animation: the window sets `scale` (0.94 → 1, from the top-right corner) and
+// `opacity`. The software renderer has no transforms, so every size here is multiplied by `scale`.
 
 import { Theme, Tween } from "theme.slint";
 
@@ -46,8 +42,8 @@ component MenuItem inherits Rectangle {
     border-radius: 7px * root.scale;
     background: Theme.hover.with-alpha(lit.value);
 
-    // To a screen reader: an action; toggles (menuitemcheckbox) and a page's
-    // choices (menuitemradio) set their own role and `accessible-checkable`.
+    // To a screen reader: an action; toggles (menuitemcheckbox) and a page's choices
+    // (menuitemradio) set their own role and `accessible-checkable`.
     accessible-role: button;
     accessible-label: root.value == "" ? root.label : root.label + ", " + root.value;
     accessible-checked: root.checked;

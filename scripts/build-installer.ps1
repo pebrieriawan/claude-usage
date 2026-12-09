@@ -1,7 +1,6 @@
 # Builds the installer: the release exes (through cargo-guard, -j 1), then
-# installer\claude-usage.iss with Inno Setup's ISCC.exe and the version from
-# Cargo.toml. Result: target\installer\ClaudeUsage-Setup-<version>.exe.
-# It only builds; nothing is installed.
+# installer\claude-usage.iss with Inno Setup's ISCC.exe and the version from Cargo.toml. Result:
+# target\installer\ClaudeUsage-Setup-<version>.exe. It only builds; nothing is installed.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -SkipBuild

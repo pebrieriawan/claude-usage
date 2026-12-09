@@ -1,6 +1,5 @@
-//! Tray icon: the widget's only button, as the panel and the pill
-//! have none on the taskbar. A left click shows or hides the widget; the
-//! right click's menu has "Show widget" and "Exit".
+//! Tray icon: the widget's only button, as the panel and the pill have none on the taskbar. A left
+//! click shows or hides the widget; the right click's menu has "Show widget" and "Exit".
 
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -10,14 +9,14 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 pub enum Action {
     /// Left click: hide the widget if it shows, else show it.
     Toggle,
-    /// "Show widget": show it as it was left (panel or pill), or bring it
-    /// to the front. Also a second start of the exe.
+    /// "Show widget": show it as it was left (panel or pill), or bring it to the front. Also a
+    /// second start of the exe.
     Show,
     Exit,
 }
 
-/// Creates the icon. `on_action` runs on the UI thread. Keep the returned
-/// icon alive: dropping it removes it from the tray.
+/// Creates the icon. `on_action` runs on the UI thread. Keep the returned icon alive: dropping it
+/// removes it from the tray.
 pub fn create(on_action: fn(Action)) -> Option<TrayIcon> {
     let menu = Menu::new();
     let show = MenuItem::new("Show widget", true, None);
@@ -25,8 +24,7 @@ pub fn create(on_action: fn(Action)) -> Option<TrayIcon> {
     menu.append_items(&[&show, &exit]).ok()?;
     let (show_id, exit_id) = (show.id().clone(), exit.id().clone());
 
-    // Both handlers run inside the tray's window procedure; leave it before
-    // touching the window.
+    // Both handlers run inside the tray's window procedure; leave it before touching the window.
     let send = move |a: Action| {
         let _ = slint::invoke_from_event_loop(move || on_action(a));
     };
@@ -57,10 +55,9 @@ pub fn create(on_action: fn(Action)) -> Option<TrayIcon> {
         .ok()
 }
 
-/// The tray's icon: the logo without a background, not the
-/// exe's icon. Group 2 of the exe's resources (build.rs, `assets/logo.ico`),
-/// so Windows picks 16, 20, 24 or 32 px for the screen's scale. Without it
-/// (a build without resources), the logo drawn at 32 px.
+/// The tray's icon: the logo without a background, not the exe's icon. Group 2 of the exe's
+/// resources (build.rs, `assets/logo.ico`), so Windows picks 16, 20, 24 or 32 px for the screen's
+/// scale. Without it (a build without resources), the logo drawn at 32 px.
 fn icon() -> Option<Icon> {
     if let Ok(icon) = Icon::from_resource(TRAY_ICON, None) {
         return Some(icon);
@@ -72,8 +69,8 @@ fn icon() -> Option<Icon> {
 /// Resource id of the tray's icon group in claude-usage.exe (build.rs).
 const TRAY_ICON: u16 = 2;
 
-/// An SVG of this folder at `size` × `size` pixels, RGBA. Its first
-/// `width` and `height` are replaced.
+/// An SVG of this folder at `size` × `size` pixels, RGBA. Its first `width` and `height` are
+/// replaced.
 fn svg_rgba(svg: &str, size: u32) -> Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>> {
     let start = svg.find(r#"width=""#)?;
     let end = start + svg[start..].find(r#"" height=""#)? + r#"" height=""#.len();
@@ -82,15 +79,13 @@ fn svg_rgba(svg: &str, size: u32) -> Option<slint::SharedPixelBuffer<slint::Rgba
     slint::Image::load_from_svg_data(svg.as_bytes()).ok()?.to_rgba8()
 }
 
-/// The icons build.rs puts into the exes are made here from the SVGs, the way
-/// the tray draws them (Slint's renderer, no other crate). Run the tests with
-/// `WRITE_ICONS=1` to write them again after an SVG changed.
+/// The icons build.rs puts into the exes are made here from the SVGs, the way the tray draws them
+/// (Slint's renderer, no other crate). Run the tests with `WRITE_ICONS=1` to write them again after
+/// an SVG changed.
 ///
-/// - `assets/app.ico`: the app's icon on its cream square:
-///   the exes (Start menu, Settings → Apps, Task
-///   Manager, Explorer) and the installer. 16, 20 and 24 px from
-///   `app-icon-small.svg` (the logo at 80 %, to stay readable), 32 to 256 px
-///   from `app-icon.svg` (64 %).
+/// - `assets/app.ico`: the app's icon on its cream square: the exes (Start menu, Settings → Apps,
+///   Task Manager, Explorer) and the installer. 16, 20 and 24 px from `app-icon-small.svg` (the
+///   logo at 80 %, to stay readable), 32 to 256 px from `app-icon.svg` (64 %).
 /// - `assets/logo.ico`: the logo alone, for the tray at 100 to 200 %.
 #[cfg(test)]
 mod tests {
@@ -100,8 +95,8 @@ mod tests {
     const APP_SMALL: &str = include_str!("../assets/app-icon-small.svg");
     const LOGO: &str = include_str!("../assets/logo.svg");
 
-    /// One image of the icon: a 32-bit DIB (bottom-up BGRA, then an empty AND
-    /// mask) below 256 px, PNG at 256 px.
+    /// One image of the icon: a 32-bit DIB (bottom-up BGRA, then an empty AND mask) below 256 px,
+    /// PNG at 256 px.
     fn image(svg: &str, size: u32) -> Vec<u8> {
         let px = svg_rgba(svg, size).expect("icon drawn");
         assert_eq!((px.width(), px.height()), (size, size));
@@ -184,7 +179,7 @@ mod tests {
             let px = svg_rgba(svg, size).unwrap();
             assert_eq!((px.width(), px.height()), (size, size));
         }
-        // The app icon is the design's: cream square, logo in the middle.
+        // The app icon: cream square, logo in the middle.
         let px = svg_rgba(APP, 64).unwrap();
         let at = |x: usize, y: usize| px.as_slice()[y * 64 + x];
         let cream = at(32, 6);

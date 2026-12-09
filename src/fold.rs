@@ -1,11 +1,10 @@
-//! The collapsing panel: the whole
-//! panel shrinks to 0.3 of its size and fades, with the desktop around it.
+//! The collapsing panel: the whole panel shrinks to 0.3 of its size and fades, with the desktop
+//! around it.
 //!
-//! The software renderer cannot scale elements, so the panel is drawn once
-//! into a picture by Slint itself (`take_snapshot` of the widget's own
-//! window) and this module scales that picture for each frame. `AppWindow`
-//! shows it instead of the panel while `folding` is set; the rest of the
-//! window is transparent. Neither window is resized or moved meanwhile.
+//! The software renderer cannot scale elements, so the panel is drawn once into a picture by Slint
+//! itself (`take_snapshot` of the widget's own window) and this module scales that picture for each
+//! frame. `AppWindow` shows it instead of the panel while `folding` is set; the rest of the window
+//! is transparent. Neither window is resized or moved meanwhile.
 
 use crate::AppWindow;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
@@ -14,8 +13,8 @@ use std::cell::{OnceCell, RefCell};
 /// Size of the panel when fully collapsed.
 const SMALL: f32 = 0.3;
 
-/// Premultiplied pixels with a transparent border of one pixel, so the
-/// scaled picture has soft edges.
+/// Premultiplied pixels with a transparent border of one pixel, so the scaled picture has soft
+/// edges.
 struct Level {
     stride: usize,
     /// Size without the border.
@@ -84,9 +83,8 @@ fn mix(a: u32, b: u32, f: u32) -> u32 {
     lo | hi
 }
 
-/// For each target pixel of `n`: the source pixel before it (border
-/// included) and how far it is to the next (0–256). Only the pixels the
-/// scaled picture covers: `(first, list)`.
+/// For each target pixel of `n`: the source pixel before it (border included) and how far it is to
+/// the next (0–256). Only the pixels the scaled picture covers: `(first, list)`.
 fn steps(n: usize, level: usize, shrink: f32, origin: f32, scale: f32) -> (usize, Vec<(usize, u32)>) {
     let mut first = 0;
     let mut list = Vec::with_capacity(n);
@@ -124,8 +122,8 @@ impl Picture {
         Picture { full, half: OnceCell::new(), origin }
     }
 
-    /// The panel scaled by `scale` about the origin, in a buffer of the
-    /// window's size (premultiplied).
+    /// The panel scaled by `scale` about the origin, in a buffer of the window's size
+    /// (premultiplied).
     pub fn scaled(&self, scale: f32) -> SharedPixelBuffer<Rgba8Pixel> {
         let (w, h) = (self.full.width, self.full.height);
         let (level, shrink) = if scale > 0.5 {
@@ -187,10 +185,9 @@ pub fn unprepare() {
     READY.with(|r| *r.borrow_mut() = None);
 }
 
-/// Shows the panel's picture in its place: the one from `prepare`, or the
-/// panel as it is now.
-/// `origin`: the point it shrinks into, in physical pixels of the window.
-/// False if there is no picture: the panel itself stays.
+/// Shows the panel's picture in its place: the one from `prepare`, or the panel as it is now.
+/// `origin`: the point it shrinks into, in physical pixels of the window. False if there is no
+/// picture: the panel itself stays.
 pub fn start(ui: &AppWindow, origin: (f32, f32)) -> bool {
     let size = ui.window().size();
     let ready = READY

@@ -1,5 +1,4 @@
-// Tank view: the card fills with water up
-// to the percentage used.
+// Tank view: the card fills with water up to the percentage used.
 
 import { Theme, Anim, Metrics } from "theme.slint";
 import { LimitData, Percent } from "limits.slint";
@@ -11,8 +10,8 @@ export struct Wave {
     back: float,
 }
 
-// Moved by Rust (src/wave.rs), at most 30 times a second and only while they
-// should. Cards: 0 session, 1 week.
+// Moved by Rust (src/wave.rs), at most 30 times a second and only while they should. Cards: 0
+// session, 1 week.
 export global Waves {
     in property <[Wave]> cards: [{ front: 0, back: 0 }, { front: 0, back: 0 }];
     // The number of a card changed, or (-1) the panel opened: move for 10 s.
@@ -55,8 +54,8 @@ component TankCard inherits Rectangle {
     in property <LimitData> data;
 
     property <float> shown: root.data.off ? 0 : root.data.pct * Anim.e;
-    // Colour of the level: 45 % at the surface, 16 % from 70 px below it
-    // (dark 55 and 22 %); the waves behind 24 % (dark 30 %).
+    // Color of the level: 45 % at the surface, 16 % from 70 px below it (dark 55 and 22 %); the
+    // waves behind 24 % (dark 30 %).
     property <color> tone: Theme.level-color(root.data.level);
     property <color> tint: root.tone.mix(Theme.card, 0.45 + 0.1 * Theme.k);
     property <color> deep: root.tone.mix(Theme.card, 0.16 + 0.06 * Theme.k);

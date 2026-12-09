@@ -1,9 +1,8 @@
 //! `cache.json`: the daily usage summary kept between runs.
 //!
-//! Claude Code deletes JSONL files older than `cleanupPeriodDays` (default 30).
-//! The summary keeps their numbers, so "All time" never shrinks. It holds
-//! dates, model ids, session ids, token counts and times only, no
-//! conversation content.
+//! Claude Code deletes JSONL files older than `cleanupPeriodDays` (default 30). The summary keeps
+//! their numbers, so "All time" never shrinks. It holds dates, model ids, session ids, token counts
+//! and times only, no conversation content.
 //!
 //! ```json
 //! {"version":2,"days":{"2026-11-28":{
@@ -12,9 +11,8 @@
 //!   "sessions":{"<sessionId>":{"first":1795867200000,"last":1795876200000}}}}}
 //! ```
 //!
-//! On start: load it with `load`, give it to `UsageStore::set_archive`, read
-//! the JSONL, then `save` `UsageStore::days()`. See `store::merge_day` for how
-//! the two are combined.
+//! On start: load it with `load`, give it to `UsageStore::set_archive`, read the JSONL, then `save`
+//! `UsageStore::days()`. See `store::merge_day` for how the two are combined.
 
 use crate::store::Days;
 use serde::{Deserialize, Serialize};
@@ -24,9 +22,9 @@ use std::path::Path;
 pub const FILE_NAME: &str = "cache.json";
 /// Name a cache that cannot be read is moved to, so it is not overwritten.
 pub const BROKEN_NAME: &str = "cache.broken.json";
-/// Bump when the meaning of the numbers changes (for example a parser fix):
-/// a cache with another version is ignored and rebuilt from the JSONL.
-/// 1: first format. 2: tokens counted per line as `/stats` does, `messages`.
+/// Bump when the meaning of the numbers changes (for example a parser fix): a cache with another
+/// version is ignored and rebuilt from the JSONL. 1: first format. 2: tokens counted per line as
+/// `/stats` does, `messages`.
 pub const VERSION: u32 = 2;
 
 #[derive(Deserialize)]
@@ -41,8 +39,8 @@ struct CacheOut<'a> {
     days: &'a Days,
 }
 
-/// Reads `cache.json`. Missing file or other version → `None`. A file that
-/// cannot be parsed is moved to `cache.broken.json` and `None` is returned.
+/// Reads `cache.json`. Missing file or other version → `None`. A file that cannot be parsed is
+/// moved to `cache.broken.json` and `None` is returned.
 pub fn load(path: &Path) -> Option<Days> {
     let bytes = std::fs::read(path).ok()?;
     match serde_json::from_slice::<CacheIn>(&bytes) {

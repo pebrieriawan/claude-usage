@@ -1,17 +1,14 @@
 // Details under the pointer: the models' chart and the Activity heatmap
-// (tests/look/chart-hover.png). No animation and no timer:
-// a still pointer draws nothing.
+// (tests/look/chart-hover.png). No animation and no timer: a still pointer draws nothing.
 
 import { Theme } from "theme.slint";
 
 export global Hover {
-    // Rust sets this when the window collapses or opens again; the next move
-    // of the pointer clears it. A hidden window may never hear that the
-    // pointer left.
+    // Rust sets this when the window collapses or opens again; the next move of the pointer clears
+    // it. A hidden window may never hear that the pointer left.
     in-out property <bool> off;
-    // The left button went down on a part without its own click (window
-    // coordinates). The second time in a row collapses the window and
-    // returns true.
+    // The left button went down on a part without its own click (window coordinates). The second
+    // time in a row collapses the window and returns true.
     callback pressed(length, length) -> bool;
 }
 

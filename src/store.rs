@@ -1,9 +1,8 @@
 //! `UsageStore`: the daily usage summary and the `Snapshot` the UI shows.
 //!
-//! Events from the JSONL reader are folded into a summary per local day:
-//! tokens per model and the time span of each session. Every number in the
-//! `Snapshot` is per day, so nothing is lost. The same summary is saved to
-//! `cache.json` (see `crate::cache`) and merged back on the next start, so
+//! Events from the JSONL reader are folded into a summary per local day: tokens per model and the
+//! time span of each session. Every number in the `Snapshot` is per day, so nothing is lost. The
+//! same summary is saved to `cache.json` (see `crate::cache`) and merged back on the next start, so
 //! totals survive when Claude Code deletes old JSONL files.
 
 use crate::collector::jsonl::{Usage, UsageEvent};
@@ -19,8 +18,7 @@ pub const HEATMAP_DAYS: usize = HEATMAP_WEEKS * 7;
 /// Rows in the Models list.
 pub const TOP_MODELS: usize = 3;
 
-/// Time range of the Models card or of the Stats tab: each has
-/// its own.
+/// Time range of the Models card or of the Stats tab: each has its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Range {
     #[default]
@@ -77,8 +75,8 @@ pub struct Tokens {
     pub cache_read: u64,
     #[serde(default)]
     pub cache_write: u64,
-    /// Tokens known only as a total, without the split above: days imported
-    /// from Claude Code's `stats-cache.json` (`collector::stats_cache`).
+    /// Tokens known only as a total, without the split above: days imported from Claude Code's
+    /// `stats-cache.json` (`collector::stats_cache`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub unsplit: u64,
 }
@@ -135,16 +133,16 @@ pub struct Day {
     /// Tokens per model id.
     #[serde(default)]
     pub models: BTreeMap<String, Tokens>,
-    /// Message lines (`user`, `assistant`, `attachment`, `system`), as `/stats`
-    /// counts them. Picks the most active day.
+    /// Message lines (`user`, `assistant`, `attachment`, `system`), as `/stats` counts them. Picks
+    /// the most active day.
     #[serde(default)]
     pub messages: u64,
-    /// Span per `sessionId`, from every timestamped line. Lines without a
-    /// `sessionId` still count for tokens, messages and active days.
+    /// Span per `sessionId`, from every timestamped line. Lines without a `sessionId` still count
+    /// for tokens, messages and active days.
     #[serde(default)]
     pub sessions: BTreeMap<String, Span>,
-    /// Number of sessions according to `stats-cache.json`, for days known only
-    /// from there (no ids, so it counts for that day alone).
+    /// Number of sessions according to `stats-cache.json`, for days known only from there (no ids,
+    /// so it counts for that day alone).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_count: Option<u64>,
 }
@@ -154,10 +152,9 @@ impl Day {
         self.models.values().map(Tokens::total).sum()
     }
 
-    /// Model (`format::base_id`) and tokens wherever the full split is known
-    /// (not a total imported from `stats-cache.json`). The Models section uses
-    /// only these. A model may come more than once, under ids with and without
-    /// a date.
+    /// Model (`format::base_id`) and tokens wherever the full split is known (not a total imported
+    /// from `stats-cache.json`). The Models section uses only these. A model may come more than
+    /// once, under ids with and without a date.
     fn split_tokens(&self) -> impl Iterator<Item = (&str, &Tokens)> {
         self.models
             .iter()
@@ -165,8 +162,8 @@ impl Day {
             .map(|(id, t)| (format::base_id(id), t))
     }
 
-    /// Sessions on this day: from the JSONL, else the count in
-    /// `stats-cache.json`. 0 if neither knows.
+    /// Sessions on this day: from the JSONL, else the count in `stats-cache.json`. 0 if neither
+    /// knows.
     fn sessions_shown(&self) -> u64 {
         match self.sessions.keys().filter(|id| !id.is_empty()).count() {
             0 => self.session_count.unwrap_or(0),
@@ -202,10 +199,9 @@ pub type Days = BTreeMap<NaiveDate, Day>;
 
 /// Combines one day of the saved summary with the same day read from JSONL now.
 ///
-/// Each side can only miss data, never add any: the cache misses what came
-/// after it was saved, the JSONL misses files Claude Code has deleted. So per
-/// model the larger total is right (a tie keeps `live`), so is the larger
-/// message count, and session spans are joined.
+/// Each side can only miss data, never add any: the cache misses what came after it was saved, the
+/// JSONL misses files Claude Code has deleted. So per model the larger total is right (a tie keeps
+/// `live`), so is the larger message count, and session spans are joined.
 pub fn merge_day(archive: Option<&Day>, live: &Day) -> Day {
     let mut out = archive.cloned().unwrap_or_default();
     out.messages = out.messages.max(live.messages);
@@ -241,8 +237,7 @@ pub struct ModelRow {
     /// Display name, e.g. `Opus 5.5`.
     pub name: String,
     pub tokens: Tokens,
-    /// Share of all tokens with a full split in the range, 0–1 (counted over
-    /// every model).
+    /// Share of all tokens with a full split in the range, 0–1 (counted over every model).
     pub share: f64,
 }
 
@@ -262,14 +257,13 @@ pub struct Stats {
     pub sessions: usize,
     /// Days with at least one line.
     pub active_days: u32,
-    /// Length of the range in days (7 or 30); for All time, days from the
-    /// first event up to today (inclusive).
+    /// Length of the range in days (7 or 30); for All time, days from the first event up to today
+    /// (inclusive).
     pub span_days: u32,
-    /// Day with the most messages (as `/stats`), and its message count.
-    /// `None` if no day in the range has messages.
+    /// Day with the most messages (as `/stats`), and its message count. `None` if no day in the
+    /// range has messages.
     pub most_active_day: Option<(NaiveDate, u64)>,
-    /// Time between the first and last line of the longest session inside
-    /// the range, seconds.
+    /// Time between the first and last line of the longest session inside the range, seconds.
     pub longest_session_secs: i64,
     pub longest_streak: u32,
     /// Streak that ends today or yesterday, else 0.
@@ -284,8 +278,8 @@ pub struct DayTotal {
     pub sessions: u64,
 }
 
-/// What a snapshot is for: the Models card's range, the Stats tab's, and
-/// the page of the All time calendar (0 = the newest 15 weeks).
+/// What a snapshot is for: the Models card's range, the Stats tab's, and the page of the All time
+/// calendar (0 = the newest 15 weeks).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Choice {
     pub models: Range,
@@ -308,26 +302,24 @@ pub struct Snapshot {
     pub range: Range,
     /// The Stats tab's range: the Activity card and the overview.
     pub stats_range: Range,
-    /// Top 3 models by share in the range. Like `model_count` and `daily`,
-    /// only from tokens with a full split; `heatmap` and `stats` use
-    /// everything.
+    /// Top 3 models by share in the range. Like `model_count` and `daily`, only from tokens with a
+    /// full split; `heatmap` and `stats` use everything.
     pub models: Vec<ModelRow>,
     /// Number of models used in the range (the list shows at most 3).
     pub model_count: usize,
-    /// One point per day of the range, oldest first, for the line chart. All
-    /// time starts at the oldest day with a full split.
+    /// One point per day of the range, oldest first, for the line chart. All time starts at the
+    /// oldest day with a full split.
     pub daily: Vec<DayPoint>,
-    /// 15 weeks × 7 days of the page `heatmap_page`, index `week * 7 +
-    /// weekday` (week 0 = oldest, weekday 0 = Sunday). Level 0–4, a quarter
-    /// of the busiest day of these 15 weeks. Days after today are 0. Last 30
-    /// and Last 7 days show the end of the newest page, with its levels.
+    /// 15 weeks × 7 days of the page `heatmap_page`, index `week * 7 + weekday` (week 0 = oldest,
+    /// weekday 0 = Sunday). Level 0–4, a quarter of the busiest day of these 15 weeks. Days after
+    /// today are 0. Last 30 and Last 7 days show the end of the newest page, with its levels.
     pub heatmap: [u8; HEATMAP_DAYS],
     /// The days behind `heatmap`, same index.
     pub heatmap_days: Vec<DayTotal>,
     /// Date of `heatmap[0]` (a Sunday).
     pub heatmap_start: NaiveDate,
-    /// Page shown (0 = newest; the one asked for, at most the oldest) and the
-    /// oldest page. The oldest page starts on the week of the first data.
+    /// Page shown (0 = newest; the one asked for, at most the oldest) and the oldest page. The
+    /// oldest page starts on the week of the first data.
     pub heatmap_page: usize,
     pub heatmap_last_page: usize,
     /// The overview, over `stats_range`.
@@ -336,8 +328,8 @@ pub struct Snapshot {
     pub last_event: Option<DateTime<Local>>,
 }
 
-/// Usage seen so far: what the JSONL holds now (`live`), what `cache.json`
-/// remembered (`archive`), and both merged (`days`), which every number uses.
+/// Usage seen so far: what the JSONL holds now (`live`), what `cache.json` remembered (`archive`),
+/// and both merged (`days`), which every number uses.
 #[derive(Debug, Default)]
 pub struct UsageStore {
     live: Days,
@@ -373,10 +365,9 @@ impl UsageStore {
         self.days = merge(&self.archive, &self.live);
     }
 
-    /// Adds days from Claude Code's `stats-cache.json` that neither the JSONL
-    /// nor `cache.json` know (call after both are in). They join the archive,
-    /// so `cache.json` keeps them. Days imported before get their number of
-    /// sessions if it was missing. Returns how many days were added.
+    /// Adds days from Claude Code's `stats-cache.json` that neither the JSONL nor `cache.json` know
+    /// (call after both are in). They join the archive, so `cache.json` keeps them. Days imported
+    /// before get their number of sessions if it was missing. Returns how many days were added.
     pub fn import_missing(&mut self, days: Days) -> usize {
         let mut added = 0;
         for (date, day) in days {
@@ -440,8 +431,8 @@ impl UsageStore {
         v
     }
 
-    /// Builds everything the UI needs for `range` (Models and Stats alike,
-    /// newest page), as of `now`.
+    /// Builds everything the UI needs for `range` (Models and Stats alike, newest page), as of
+    /// `now`.
     pub fn snapshot(&self, limits: Option<Limits>, range: Range, now: DateTime<Local>) -> Snapshot {
         self.snapshot_for(limits, Choice::both(range), now)
     }
@@ -486,8 +477,8 @@ impl UsageStore {
         }
     }
 
-    /// Days from the range start on (days after today included, as events
-    /// with a clock ahead of ours still count).
+    /// Days from the range start on (days after today included, as events with a clock ahead of
+    /// ours still count).
     fn in_range(&self, range: Range, today: NaiveDate) -> Vec<(NaiveDate, &Day)> {
         let start = range.start(today).unwrap_or(NaiveDate::MIN);
         self.days.range(start..).map(|(d, day)| (*d, day)).collect()
@@ -505,8 +496,7 @@ fn per_model<'a>(days: &[(NaiveDate, &'a Day)]) -> HashMap<&'a str, Tokens> {
     map
 }
 
-/// Top models by tokens with a full split; shares are counted over every
-/// model.
+/// Top models by tokens with a full split; shares are counted over every model.
 fn model_rows(days: &[(NaiveDate, &Day)]) -> (Vec<ModelRow>, usize) {
     let mut per_model: HashMap<&str, Tokens> = HashMap::new();
     for (_, day) in days {
@@ -580,8 +570,8 @@ fn sunday_of(d: NaiveDate) -> NaiveDate {
     d - Duration::days(d.weekday().num_days_from_sunday() as i64)
 }
 
-/// Days from the oldest page's first Sunday (the week of the first data) to
-/// the newest page's; 0 when the history fits on one page.
+/// Days from the oldest page's first Sunday (the week of the first data) to the newest page's; 0
+/// when the history fits on one page.
 fn oldest_offset(days: &Days, today: NaiveDate) -> i64 {
     let newest = sunday_of(today) - Duration::weeks(HEATMAP_WEEKS as i64 - 1);
     days.keys()
@@ -594,16 +584,14 @@ fn last_page(days: &Days, today: NaiveDate) -> usize {
     (oldest_offset(days, today) as usize).div_ceil(HEATMAP_DAYS)
 }
 
-/// First Sunday of `page`: 15 weeks back per page, the oldest page starting
-/// on the week of the first data (it may show again a few weeks of the page
-/// after it).
+/// First Sunday of `page`: 15 weeks back per page, the oldest page starting on the week of the
+/// first data (it may show again a few weeks of the page after it).
 fn page_start(days: &Days, today: NaiveDate, page: usize) -> NaiveDate {
     let newest = sunday_of(today) - Duration::weeks(HEATMAP_WEEKS as i64 - 1);
     newest - Duration::days((page as i64 * HEATMAP_DAYS as i64).min(oldest_offset(days, today)))
 }
 
-/// Level 0 = no tokens; 1–4 = quarter of the busiest day in the 15 weeks
-/// from `start`.
+/// Level 0 = no tokens; 1–4 = quarter of the busiest day in the 15 weeks from `start`.
 fn heatmap(days: &Days, start: NaiveDate, today: NaiveDate) -> ([u8; HEATMAP_DAYS], Vec<DayTotal>, NaiveDate) {
     let mut totals = vec![DayTotal::default(); HEATMAP_DAYS];
     for (d, day) in days.range(start..=today) {
@@ -664,8 +652,8 @@ fn stats(
 
     // As `/stats`: "19 / 30" for a range, first day to today for All time.
     let span_days = ((today - start.unwrap_or(first_day)).num_days() + 1).max(1) as u32;
-    // Most messages, as `/stats`. Ties go to the most recent day. Days
-    // without messages (imported from stats-cache) never count.
+    // Most messages, as `/stats`. Ties go to the most recent day. Days without messages (imported
+    // from stats-cache) never count.
     let most_active_day = days
         .iter()
         .map(|(d, day)| (*d, day.messages))
@@ -700,8 +688,8 @@ fn stats(
     }
 }
 
-/// (longest, current) runs of consecutive active days. The current streak
-/// counts only if it ends today or yesterday.
+/// (longest, current) runs of consecutive active days. The current streak counts only if it ends
+/// today or yesterday.
 fn streaks(days: &BTreeSet<NaiveDate>, today: NaiveDate) -> (u32, u32) {
     let mut longest = 0;
     let mut run = 0;

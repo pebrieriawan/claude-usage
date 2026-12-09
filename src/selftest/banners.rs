@@ -1,5 +1,4 @@
-//! Every banner, in both lengths (`--selftest
-//! look`, steps 63 and 64).
+//! Every banner, in both lengths (`--selftest look`, steps 63 and 64).
 
 use super::look::{calm, cut, give, pass, rgb, rush, save, session_reset, settle, use_claude, week_reset, Picture, DAY};
 use super::*;
@@ -14,8 +13,8 @@ fn compact() -> bool {
     ui().global::<Metrics>().get_compact()
 }
 
-/// The banner's picture at 100 %: 36 px high, above the footer. The window
-/// had a banner when this step began, so it is high enough.
+/// The banner's picture at 100 %: 36 px high, above the footer. The window had a banner when this
+/// step began, so it is high enough.
 fn keep() {
     // One line, never cut short (±264 px of room in Standard).
     let (need, room) = (ui().get_alert_need(), ui().get_alert_room());
@@ -43,9 +42,8 @@ pub fn save_all(file: &str) {
 /// The lines with playful messages, then the plain one.
 type Lines = (&'static [&'static str], &'static str);
 
-/// The banner with each playful line, then with Playful messages off.
-/// `standard` or, in Compact, `short`. `make`: brings it about; the banner
-/// must not be showing before.
+/// The banner with each playful line, then with Playful messages off. `standard` or, in Compact,
+/// `short`. `make`: brings it about; the banner must not be showing before.
 fn banner(level: i32, standard: Lines, short: Lines, make: impl Fn()) {
     let (fun, plain) = if compact() { short } else { standard };
     let lines = if fun.is_empty() { vec![plain] } else { fun.to_vec() };

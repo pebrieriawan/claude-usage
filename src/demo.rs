@@ -1,15 +1,13 @@
-//! `--demo <scenario>[,bar][,dark][,stats][,hidden][,menu][,pill][,setup][,off]`: the window with made-up data matching
-//! the design pictures, to compare the two side by side.
+//! `--demo <scenario>[,bar][,dark][,stats][,hidden][,menu][,pill][,setup][,off]`: the window with
+//! made-up data matching the reference pictures in tests/look, to compare the two side by side.
 //! Reads and writes no files.
 //!
-//! Scenarios: `main` (weekly 98 %), `normal` (no warning), `near` (weekly
-//! 82 %), `session` (session 92 %), `both` (both near the limit), `many`
-//! (7 models, top 3 shown), `one` and `two` (that many models), `focus` (7 models, Sonnet 5 focused),
-//! `long` (the main data and older days back to 450 days ago),
-//! `waiting` (no limit data yet). `stats` opens on the Stats tab, `hidden`
-//! hides Models, `menu` opens the ⋮ menu, `pill` starts collapsed, `setup`
-//! opens on the Connect screen (its Connect writes nothing), `off` shows the
-//! limits as not connected.
+//! Scenarios: `main` (weekly 98 %), `normal` (no warning), `near` (weekly 82 %), `session` (session
+//! 92 %), `both` (both near the limit), `many` (7 models, top 3 shown), `one` and `two` (that many
+//! models), `focus` (7 models, Sonnet 5 focused), `long` (the main data and older days back to 450
+//! days ago), `waiting` (no limit data yet). `stats` opens on the Stats tab, `hidden` hides Models,
+//! `menu` opens the ⋮ menu, `pill` starts collapsed, `setup` opens on the Connect screen (its
+//! Connect writes nothing), `off` shows the limits as not connected.
 
 use chrono::{Duration, Local, TimeZone};
 use claude_usage::collector::jsonl::{Usage, UsageEvent};
@@ -37,7 +35,7 @@ pub struct Demo {
     pub off: bool,
 }
 
-/// Tokens per day in millions, 63 days (Oct 1 – Dec 2 in the design).
+/// Tokens per day in millions, 63 days (Oct 1 – Dec 2 in tests/look).
 const OPUS_DAILY: [f64; 63] = [
     60., 60., 110., 110., 110., 221., 221., 221., 331., 331., 884., 884., 440., 552., 552., 440.,
     440., 440., 440., 221., 221., 0., 110., 110., 110., 110., 331., 331., 110., 221., 221., 110.,
@@ -45,7 +43,7 @@ const OPUS_DAILY: [f64; 63] = [
     221., 552., 552., 552., 0., 331., 331., 331., 0., 0., 221., 110., 0., 0., 0.,
 ];
 
-/// The design's stable pseudo-random noise, 0–1.
+/// Stable pseudo-random noise, 0–1.
 fn noise(i: usize, j: usize) -> f64 {
     let x = (i as f64 * 12.9898 + j as f64 * 78.233).sin() * 43758.5453;
     x - x.floor()
@@ -136,7 +134,7 @@ pub fn parse(arg: &str) -> Option<Demo> {
         _ => models.len(),
     });
 
-    // The 63 days end yesterday, as in the design (Dec 2, opened Dec 3).
+    // The 63 days end yesterday, as in tests/look (Dec 2, opened Dec 3).
     let now = Local::now();
     let first = now.date_naive() - Duration::days(OPUS_DAILY.len() as i64);
     let mut events = Vec::new();
@@ -153,7 +151,7 @@ pub fn parse(arg: &str) -> Option<Demo> {
             else {
                 continue;
             };
-            // Split like the real Opus 5.5 numbers in the design.
+            // Split like real Opus 5.5 numbers.
             events.push(UsageEvent {
                 ts,
                 session_id: format!("demo-{i}"),
@@ -168,9 +166,8 @@ pub fn parse(arg: &str) -> Option<Demo> {
             });
         }
     }
-    // Older days, as the design's older pages: levels 0-4 at random (its
-    // `rnd`), the first day 450 days back (Mon Sep 8, 2025 from Wed Dec 2,
-    // 2026).
+    // Older days, for the calendar's older pages: levels 0-4 at random, the first day 450 days back
+    // (Mon Sep 8, 2025 from Wed Dec 2, 2026).
     if scenario == "long" {
         const LEVELS: [f64; 8] = [0., 0., 1., 1., 2., 2., 3., 4.];
         for ago in OPUS_DAILY.len() + 1..=450 {

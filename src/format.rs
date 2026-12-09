@@ -2,8 +2,8 @@
 
 use chrono::NaiveDate;
 
-/// Token counts as K / M / B: `950`, `68.6K`, `33.4M`, `7.3B`, `660M`.
-/// One decimal below 100 of a unit, none from 100 up.
+/// Token counts as K / M / B: `950`, `68.6K`, `33.4M`, `7.3B`, `660M`. One decimal below 100 of a
+/// unit, none from 100 up.
 pub fn compact(n: u64) -> String {
     const UNITS: [(f64, &str); 3] = [(1e3, "K"), (1e6, "M"), (1e9, "B")];
     if n < 1000 {
@@ -28,8 +28,8 @@ pub fn compact(n: u64) -> String {
     }
 }
 
-/// Shorter token counts for the chart's axis and the cards under the pointer:
-/// `620K`, `87M`, `1.2B`, `2B`.
+/// Shorter token counts for the chart's axis and the cards under the pointer: `620K`, `87M`,
+/// `1.2B`, `2B`.
 pub fn short(n: u64) -> String {
     let round = |unit: u64| (n + unit / 2) / unit;
     if n < 1000 {
@@ -47,10 +47,8 @@ pub fn short(n: u64) -> String {
     }
 }
 
-/// A model's share of all tokens (`share` is 0–1), as the design
-/// writes it: one decimal (`58.0%`), two from 99.5% up and
-/// below 0.1% (`99.95%`, `0.03%`), then `<0.01%`. A model that is not alone
-/// never reads as 100%.
+/// A model's share of all tokens (`share` is 0–1): one decimal (`58.0%`), two from 99.5% up and
+/// below 0.1% (`99.95%`, `0.03%`), then `<0.01%`. A model that is not alone never reads as 100%.
 pub fn share(share: f64) -> String {
     let pct = share * 100.0;
     if pct >= 100.0 {
@@ -72,8 +70,8 @@ pub fn percent(used_pct: f32) -> u32 {
     used_pct.clamp(0.0, 100.0).round() as u32
 }
 
-/// Countdown text after "Resets in": `4m`, `11h 44m`, `7d`, `6d 23h`.
-/// Rounded up to whole minutes, so it never shows `0m` before the reset.
+/// Countdown text after "Resets in": `4m`, `11h 44m`, `7d`, `6d 23h`. Rounded up to whole minutes,
+/// so it never shows `0m` before the reset.
 pub fn countdown(secs: i64) -> String {
     let mins = (secs.max(0) + 59) / 60;
     let (d, h, m) = (mins / 1440, mins / 60 % 24, mins % 60);
@@ -137,9 +135,9 @@ impl ModelName {
     }
 }
 
-/// Parses ids such as `claude-opus-5-5`, `claude-sonnet-4-5-20250929`,
-/// `claude-3-5-sonnet-20241022` or `claude-opus-4-6[1m]`.
-/// Date suffixes (8 digits) are ignored. `None` if no family name is found.
+/// Parses ids such as `claude-opus-5-5`, `claude-sonnet-4-5-20250929`, `claude-3-5-sonnet-20241022`
+/// or `claude-opus-4-6[1m]`. Date suffixes (8 digits) are ignored. `None` if no family name is
+/// found.
 pub fn parse_model(id: &str) -> Option<ModelName> {
     let id = id
         .split('[')
@@ -172,8 +170,8 @@ pub fn parse_model(id: &str) -> Option<ModelName> {
     })
 }
 
-/// Model id without its date suffix: `claude-opus-5-6-20270115` →
-/// `claude-opus-5-6`. Both name the same model, so they are counted together.
+/// Model id without its date suffix: `claude-opus-5-6-20270115` → `claude-opus-5-6`. Both name the
+/// same model, so they are counted together.
 pub fn base_id(id: &str) -> &str {
     match id.rsplit_once('-') {
         Some((base, date)) if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) => base,
@@ -181,8 +179,7 @@ pub fn base_id(id: &str) -> &str {
     }
 }
 
-/// Display name for a model id: `claude-opus-5-5` → `Opus 5.5`.
-/// Unknown formats are shown as-is.
+/// Display name for a model id: `claude-opus-5-5` → `Opus 5.5`. Unknown formats are shown as-is.
 pub fn model_name(id: &str) -> String {
     parse_model(id)
         .map(|m| m.display())
@@ -226,7 +223,7 @@ mod tests {
 
     #[test]
     fn shares() {
-        // The design's own numbers.
+        // Numbers as the Models list shows them.
         assert_eq!(share(0.9995), "99.95%");
         assert_eq!(share(0.0003), "0.03%");
         assert_eq!(share(0.58), "58.0%");

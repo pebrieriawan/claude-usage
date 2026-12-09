@@ -1,7 +1,5 @@
-// Models card: line chart of tokens per day, week, month or
-// quarter, the top 3 models, focus on one
-// model, and the range button.
-// Geometry matches src/view.rs (`chart_size`, PLOT_* constants).
+// Models card: line chart of tokens per day, week, month or quarter, the top 3 models, focus on one
+// model, and the range button. Geometry matches src/view.rs (`chart_size`, PLOT_* constants).
 
 import { Theme, Anim, Tween, Metrics } from "theme.slint";
 import { HoverArea, HoverCard, HoverText } from "hover.slint";
@@ -26,8 +24,8 @@ export struct ChartLineData {
 
 export struct TickData {
     label: string,
-    // -1: starts at `x`, 1: ends at `x`, 0: centred on `x`. Always kept
-    // between the start and the end of the line.
+    // -1: starts at `x`, 1: ends at `x`, 0: centered on `x`. Always kept between the start and the
+    // end of the line.
     x: length,
     align: int,
 }
@@ -44,12 +42,11 @@ export struct ChartDayData {
     x: length,
     // One per line, in the order of `ChartData.lines`.
     points: [ChartPointData],
-    // Left of the hover card: 12 px beside the guide (8 at least where 12
-    // fits on neither side), never over it, 6 px inside the Models card
-    // (`view::card_left`).
+    // Left of the hover card: 12 px beside the guide (8 at least where 12 fits on neither side),
+    // never over it, 6 px inside the Models card (`view::card_left`).
     card-left: length,
-    // Top of the hover card: its middle on the highest point, inside the
-    // chart, 8 px above the zero line at least (`view::card_top`).
+    // Top of the hover card: its middle on the highest point, inside the chart, 8 px above the zero
+    // line at least (`view::card_top`).
     card-top: length,
 }
 
@@ -66,7 +63,7 @@ export struct ChartData {
     y-max: string,
     y-mid: string,
     ticks: [TickData],
-    // Small marks under the zero line at the labelled years.
+    // Small marks under the zero line at the labeled years.
     marks: [length],
     // Every point (day, week, month or quarter), oldest first.
     days: [ChartDayData],
@@ -76,7 +73,7 @@ export struct ChartData {
     label: string,
 }
 
-// Tooltip with the widget's own colours.
+// Tooltip with the widget's own colors.
 export component Tip inherits Rectangle {
     in property <string> text;
 
@@ -137,9 +134,8 @@ export component RangeButton inherits Rectangle {
     }
 }
 
-// Grid line across the plot: close round dots, 1 px, as the design's
-// `stroke-dasharray: 0.1 3` with round caps (a dot every 3.1 px). Each dot
-// sits on whole pixels, so all are alike.
+// Grid line across the plot: close round dots, 1 px, as an SVG `stroke-dasharray: 0.1 3` with round
+// caps draws them (a dot every 3.1 px). Each dot sits on whole pixels, so all are alike.
 component DottedLine inherits Rectangle {
     height: 1px;
     property <length> dot: max(1phx, round(1px / 1phx) * 1phx);
@@ -152,8 +148,7 @@ component DottedLine inherits Rectangle {
     }
 }
 
-// One day of the chart: guide line, a dot on each line, and a card with the
-// day's tokens per model.
+// One day of the chart: guide line, a dot on each line, and a card with the day's tokens per model.
 component ChartDetails inherits Rectangle {
     in property <[ChartLineData]> lines;
     in property <ChartDayData> day;
@@ -182,10 +177,9 @@ component ChartDetails inherits Rectangle {
         stroke-width: 2px;
     }
 
-    // 12 px right of the guide while it fits 6 px inside the Models card,
-    // else left of it, else closer on the side with more room
-    // (`view::card_left`); level with the highest point (`view::card_top`).
-    // 132 px wide (`view::CARD_WIDTH`).
+    // 12 px right of the guide while it fits 6 px inside the Models card, else left of it, else
+    // closer on the side with more room (`view::card_left`); level with the highest point
+    // (`view::card_top`). 132 px wide (`view::CARD_WIDTH`).
     card := HoverCard {
         x: root.day.card-left;
         y: root.day.card-top;
@@ -245,8 +239,7 @@ component Chart inherits Rectangle {
 
     DottedLine { x: 34px; y: 6px; width: root.plot; }
     DottedLine { x: 34px; y: 6px + root.drop / 2; width: root.plot; }
-    // The zero line, under the lines of the models, and a 3 px mark below
-    // it at each labelled year.
+    // The zero line, under the lines of the models, and a 3 px mark below it at each labeled year.
     Rectangle {
         x: 34px;
         y: 6px + root.drop;
@@ -275,8 +268,7 @@ component Chart inherits Rectangle {
         vertical-alignment: center;
     }
 
-    // Lines draw in from left to right;
-    // the area fades in after 40 %.
+    // Lines draw in from left to right; the area fades in after 40 %.
     Rectangle {
         x: 0;
         y: 0;
@@ -324,8 +316,8 @@ component Chart inherits Rectangle {
         vertical-alignment: center;
     }
 
-    // The day nearest to the pointer. Set on moves, not bound to the
-    // pointer's place: only another day draws anything.
+    // The day nearest to the pointer. Set on moves, not bound to the pointer's place: only another
+    // day draws anything.
     property <int> day;
 
     area := HoverArea {
@@ -443,9 +435,8 @@ export component ModelsCard inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
 
-    // Rows reach 6 px past the card's 14 px padding (Compact 12), so the layout
-    // pads 8 px (+1 border) and the other parts add 6 px back. Compact has
-    // no chart and no details.
+    // Rows reach 6 px past the card's 14 px padding (Compact 12), so the layout pads 8 px (+1
+    // border) and the other parts add 6 px back. Compact has no chart and no details.
     VerticalLayout {
         padding-top: Metrics.compact ? 13px : 15px;
         padding-bottom: self.padding-top - 4px;

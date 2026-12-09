@@ -1,6 +1,6 @@
-//! Data layer tests: JSONL reader, UsageStore, cache.json, the status line
-//! bridge (`claude-usage-bridge.exe`) and `--summary`.
-//! Fixtures hold usage lines only, no conversation content.
+//! Data layer tests: JSONL reader, UsageStore, cache.json, the status line bridge
+//! (`claude-usage-bridge.exe`) and `--summary`. Fixtures hold usage lines only, no conversation
+//! content.
 
 use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
 use claude_usage::cache;
@@ -30,8 +30,8 @@ fn local(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Local> {
     Local.with_ymd_and_hms(y, m, d, h, min, 0).single().unwrap()
 }
 
-/// Fixture timestamps are at 12:00–15:00 UTC, so their local date is the same
-/// date in every time zone from UTC−11 to UTC+8. 10:00 local on Dec 3 is "today".
+/// Fixture timestamps are at 12:00–15:00 UTC, so their local date is the same date in every time
+/// zone from UTC−11 to UTC+8. 10:00 local on Dec 3 is "today".
 fn now() -> DateTime<Local> {
     local(2026, 12, 3, 10, 0)
 }
@@ -48,10 +48,9 @@ fn fixture_store() -> UsageStore {
 #[test]
 fn reads_fixture_tree_recursively_and_dedupes() {
     let store = fixture_store();
-    // 18 timestamped lines. Skipped: 1 line copied into another file (same
-    // uuid), 1 broken line, and the mode / snapshot lines (no timestamp).
-    // Content-block lines of one response (msg_a1, msg_a2) each count, as in
-    // `/stats`.
+    // 18 timestamped lines. Skipped: 1 line copied into another file (same uuid), 1 broken line,
+    // and the mode / snapshot lines (no timestamp). Content-block lines of one response (msg_a1,
+    // msg_a2) each count, as in `/stats`.
     assert_eq!(store.event_count(), 18);
     let totals = store.totals_by_model(Range::AllTime, now().date_naive());
     let names: Vec<&str> = totals.iter().map(|(m, _)| m.as_str()).collect();
@@ -140,7 +139,8 @@ fn snapshot_all_time_from_fixtures() {
     assert_eq!(format::share(s.models[0].share), "88.4%"); // 7130 / 8070
     assert_eq!(format::share(s.models[1].share), "11.4%"); // 920 / 8070
     assert_eq!(format::share(s.models[2].share), "0.1%"); // 10 / 8070
-                                                          // Shares are taken from all four models, not only the three shown.
+                                                          // Shares are taken from all four models,
+                                                          // not only the three shown.
     let shown: f64 = s.models.iter().map(|m| m.share).sum();
     assert!((shown - (8060.0 / 8070.0)).abs() < 1e-9);
 
@@ -160,7 +160,8 @@ fn snapshot_all_time_from_fixtures() {
     // session-a, session-b and session-c (which has no usage at all).
     assert_eq!(st.sessions, 3);
     assert_eq!((st.active_days, st.span_days), (4, 6)); // Nov 28 – Dec 3
-                                                        // Most messages: user, assistant (incl. synthetic / no usage), attachment.
+                                                        // Most messages: user, assistant (incl.
+                                                        // synthetic / no usage), attachment.
     assert_eq!(st.most_active_day, Some((date(2026, 11, 28), 9)));
     // session-b: Dec 1 11:58 (user line) → Dec 2 14:00 (queue-operation line).
     assert_eq!(st.longest_session_secs, 26 * 3600 + 2 * 60);
@@ -173,13 +174,13 @@ fn snapshot_all_time_from_fixtures() {
     assert_eq!(s.daily[0].tokens, vec![6730, 0, 0]);
     assert_eq!(s.daily[1].tokens, vec![0, 920, 0]);
     assert_eq!(s.daily[3].tokens, vec![0, 0, 10]);
-    assert_eq!(s.daily[4].tokens, vec![400, 0, 0]); // haiku is not in the top 3
+    assert_eq!(s.daily[4].tokens, vec![400, 0, 0]); // Haiku is not in the top 3.
     assert_eq!(s.daily[5].date, date(2026, 12, 3));
 
     // Heatmap: Dec 3 2026 is a Thursday; the last column starts Sunday Nov 29.
     assert_eq!(s.heatmap_start, date(2026, 8, 23));
     let at = |d: NaiveDate| s.heatmap[(d - s.heatmap_start).num_days() as usize];
-    assert_eq!(at(date(2026, 11, 28)), 4); // busiest day
+    assert_eq!(at(date(2026, 11, 28)), 4); // Busiest day.
     assert_eq!(at(date(2026, 11, 29)), 1); // 920 / 6730 = 14%
     assert_eq!(at(date(2026, 12, 1)), 1);
     assert_eq!(at(date(2026, 12, 2)), 1);
@@ -203,7 +204,7 @@ fn snapshot_last_7_days_filters_range() {
     assert_eq!(s.stats.sessions, 3);
     assert_eq!((s.stats.active_days, s.stats.span_days), (3, 7));
     assert_eq!(s.stats.most_active_day, Some((date(2026, 11, 29), 4)));
-    assert_eq!(s.stats.current_streak, 0); // last active Dec 2, today Dec 5
+    assert_eq!(s.stats.current_streak, 0); // Last active Dec 2, today Dec 5.
     assert_eq!(s.stats.longest_streak, 2);
     // session-a only has Nov 29 12:00:00–12:00:30 inside the range.
     assert_eq!(s.stats.longest_session_secs, 26 * 3600 + 2 * 60);
@@ -316,11 +317,11 @@ fn models_and_stats_ranges_apart() {
     assert_eq!(s.stats.favorite_model.as_deref(), Some("claude-sonnet-5"));
 }
 
-/// The All time calendar a page of 15 weeks at a time; the oldest page
-/// starts on the week of the first data.
+/// The All time calendar a page of 15 weeks at a time; the oldest page starts on the week of the
+/// first data.
 #[test]
 fn calendar_pages() {
-    // Wed Dec 2, 2026, first data Mon Sep 8, 2025 (as in the design).
+    // Wed Dec 2, 2026, first data Mon Sep 8, 2025.
     let today = date(2026, 12, 2);
     let at = |d: NaiveDate, total: u64| {
         let ts = Local.from_local_datetime(&d.and_hms_opt(9, 0, 0).unwrap()).single().unwrap();
@@ -418,8 +419,8 @@ fn cache_keeps_all_time_when_jsonl_is_deleted() {
     cache::save(&path, full.days()).unwrap();
 
     // Claude Code deletes one project folder; the other one is still there.
-    // - proj-a gone: proj-b holds a copy of one Nov 28 line, so Nov 28 is in
-    //   both, with fewer tokens and messages live; session-c keeps Nov 29 live.
+    // - proj-a gone: proj-b holds a copy of one Nov 28 line, so Nov 28 is in both, with fewer
+    //   tokens and messages live; session-c keeps Nov 29 live.
     // - proj-b gone: Dec 1 and Dec 2 (and session-c) exist only in the cache.
     let projects = fixtures().join("projects");
     for (left, cache_only) in [("proj-b", 0), ("proj-a", 2)] {
@@ -513,8 +514,8 @@ fn only_total(n: u64) -> Tokens {
 #[test]
 fn stats_cache_parser_is_tolerant() {
     let days = fixture_stats_cache();
-    // Kept: numbers, numeric strings, floats. Dropped: <synthetic>, negative,
-    // zero, null, bad dates, non-object entries, days left with no model.
+    // Kept: numbers, numeric strings, floats. Dropped: <synthetic>, negative, zero, null, bad
+    // dates, non-object entries, days left with no model.
     let dates: Vec<NaiveDate> = days.keys().copied().collect();
     assert_eq!(
         dates,
@@ -562,15 +563,16 @@ fn stats_cache_fills_only_missing_days() {
     let st = &s.stats;
     assert_eq!(st.tokens.total(), 8070 + 5000 + 100 + 1000);
     assert_eq!(st.tokens.unsplit, 6100);
-    assert_eq!(st.tokens.input, 54); // the split itself is JSONL-only
-                                     // Sessions, longest session and most active day stay JSONL-only.
+    assert_eq!(st.tokens.input, 54); // The split itself is JSONL-only.
+                                     // Sessions, longest session and most active day stay
+                                     // JSONL-only.
     assert_eq!(st.sessions, 3);
     assert_eq!(st.longest_session_secs, 26 * 3600 + 2 * 60);
     assert_eq!(st.most_active_day, Some((date(2026, 11, 28), 9)));
     // The imported days are active days (Nov 20 – Dec 3 = 14 days).
     assert_eq!((st.active_days, st.span_days), (6, 14));
-    // The Models section does not use them: same rows, shares and chart (from
-    // Nov 28) as without the import, in every range.
+    // The Models section does not use them: same rows, shares and chart (from Nov 28) as without
+    // the import, in every range.
     for range in [Range::AllTime, Range::Last30Days, Range::Last7Days] {
         let (with, without) = (
             store.snapshot(None, range, now()),
@@ -610,8 +612,8 @@ fn stats_cache_fills_only_missing_days() {
     assert_eq!(again.import_missing(fixture_stats_cache()), 0);
     assert_eq!(again.days(), store.days());
 
-    // Imported days only: nothing in Models; Stats has the totals, but no
-    // split, messages or sessions.
+    // Imported days only: nothing in Models; Stats has the totals, but no split, messages or
+    // sessions.
     let mut only = UsageStore::new();
     only.import_missing(fixture_stats_cache());
     let s = only.snapshot(None, Range::AllTime, now());
@@ -700,7 +702,7 @@ fn update_limits_file_from_fixture() {
 #[test]
 fn statusline_writes_limits_json() {
     let dir = tempfile::tempdir().unwrap();
-    let app_dir = dir.path().join("ClaudeUsage"); // does not exist yet
+    let app_dir = dir.path().join("ClaudeUsage"); // Does not exist yet.
     let input = std::fs::read_to_string(fixtures().join("statusline.json")).unwrap();
 
     let out = run_statusline(&app_dir, &input);
@@ -767,7 +769,7 @@ fn model_ids_in_order_of_first_use() {
     );
 }
 
-// ---------- Model names and colours ----------
+// ---------- Model names and colors ----------
 
 const OPUS: [u8; 3] = [0xD9, 0x77, 0x57];
 const OPUS_60: [u8; 3] = [0xE5, 0xAA, 0x96];
@@ -809,7 +811,7 @@ fn ids_with_and_without_a_date_are_one_model() {
         [
             row("Opus 5.6", "50.0%", OPUS),
             row("Opus 5.5", "33.3%", OPUS_60),
-            // A new family: the first spare colour.
+            // A new family: the first spare color.
             row("Nova 1", "12.5%", [0x5B, 0x6C, 0xE0]),
         ]
     );
@@ -829,7 +831,7 @@ fn ids_with_and_without_a_date_are_one_model() {
     ]})));
     let s = store.snapshot(None, Range::AllTime, local(2026, 11, 30, 18, 0));
     assert_eq!(s.stats.favorite_model.as_deref(), Some("claude-sonnet-5-1"));
-    // Not in the Models list: the family's full colour.
+    // Not in the Models list: the family's full color.
     let palette = Palette::new(store.model_ids());
     let fav = view::favorite_color(&s, &rows_of(&store, &s), &palette);
     assert_eq!(fav.map(|c| c.light), Some(SONNET));
@@ -863,7 +865,7 @@ fn colours_follow_the_models_shown() {
     ]);
     assert_eq!(colors(&snapshot(Range::AllTime)), all);
 
-    // A focused line still points at its own row, so at the same colour.
+    // A focused line still points at its own row, so at the same color.
     for i in 0..3 {
         let c = view::chart(&week.daily, week.models.len(), Some(i), (310.0, 96.0), week.range);
         assert_eq!((c.lines.len(), c.lines[0].model, c.area_model), (1, i, i));

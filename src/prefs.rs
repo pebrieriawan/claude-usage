@@ -1,5 +1,5 @@
-//! The user's choices while the widget runs, saved to `settings.json` on every
-//! change. UI thread only.
+//! The user's choices while the widget runs, saved to `settings.json` on every change. UI thread
+//! only.
 
 use claude_usage::settings::{self, Settings};
 use claude_usage::startup::{self, RunEntry};
@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 /// How often `update_soon` looks whether the animations have ended.
 const LOOK: Duration = Duration::from_millis(100);
-/// Looks in a row with nothing animating: the gap before an animation's
-/// first frame (a window still being shown) is no rest.
+/// Looks in a row with nothing animating: the gap before an animation's first frame (a window still
+/// being shown) is no rest.
 const AT_REST: u32 = 2;
 /// Written by then even if something still animates.
 const LONGEST: Duration = Duration::from_secs(5);
@@ -41,8 +41,7 @@ thread_local! {
     };
 }
 
-/// `--selftest`: each write of the file, and whether an animation was
-/// running then.
+/// `--selftest`: each write of the file, and whether an animation was running then.
 #[cfg(feature = "selftest")]
 pub mod record {
     use std::cell::RefCell;
@@ -62,8 +61,7 @@ pub mod record {
     }
 }
 
-/// Reads `settings.json` (defaults when it does not exist yet). `demo`:
-/// defaults, never saved.
+/// Reads `settings.json` (defaults when it does not exist yet). `demo`: defaults, never saved.
 pub fn load(demo: bool) -> Settings {
     let path = if demo {
         None
@@ -97,12 +95,10 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     let _ = change(f, true);
 }
 
-/// Like `update`, but writes the file once nothing animates any more:
-/// writing takes several milliseconds, which a frame would wait for. The
-/// waves of the tank view have their own timer and do not count (under the
-/// pointer they never stop). After `LONGEST` it is written anyway. Exit,
-/// Close to tray and the end of the Windows session write it at once
-/// (`flush`).
+/// Like `update`, but writes the file once nothing animates any more: writing takes several
+/// milliseconds, which a frame would wait for. The waves of the tank view have their own timer and
+/// do not count (under the pointer they never stop). After `LONGEST` it is written anyway. Exit,
+/// Close to tray and the end of the Windows session write it at once (`flush`).
 pub fn update_soon(f: impl FnOnce(&mut Settings)) {
     let unsaved = PREFS.with(|p| {
         let mut p = p.borrow_mut();
@@ -148,8 +144,7 @@ pub fn flush() {
         w.since.set(None);
         w.rest.set(0);
     });
-    // Not inside another change (a message Windows sends while one runs):
-    // that one writes it.
+    // Not inside another change (a message Windows sends while one runs): that one writes it.
     if PREFS.with(|p| p.try_borrow_mut().is_ok()) {
         update(|_| {});
     }
@@ -161,8 +156,8 @@ pub fn unsaved() -> bool {
     PREFS.with(|p| p.borrow().as_ref().is_some_and(|p| p.unsaved))
 }
 
-/// Like `update`, but tells whether the file was written; when it was not,
-/// nothing changes in memory either.
+/// Like `update`, but tells whether the file was written; when it was not, nothing changes in
+/// memory either.
 pub fn try_update(f: impl FnOnce(&mut Settings)) -> std::io::Result<()> {
     change(f, false)
 }
@@ -192,8 +187,8 @@ fn change(f: impl FnOnce(&mut Settings), keep_unsaved: bool) -> std::io::Result<
     })
 }
 
-/// The Run entry this process uses: the real one, or the test key named by
-/// `CLAUDE_USAGE_RUN_KEY`. A self-test never gets the real one.
+/// The Run entry this process uses: the real one, or the test key named by `CLAUDE_USAGE_RUN_KEY`.
+/// A self-test never gets the real one.
 fn run_entry() -> Option<RunEntry> {
     let entry = RunEntry::from_env();
     if crate::selftest_active() && entry.key.eq_ignore_ascii_case(startup::RUN_KEY) {

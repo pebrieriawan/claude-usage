@@ -1,7 +1,6 @@
-//! Offscreen render test: both windows drawn by Slint's software
-//! renderer into memory, with no real window and no screen capture. The
-//! animation clock (src/motion.rs) runs on a time set by hand, so each
-//! frame is an exact moment of an animation. A handful of frames are written as PNG strips to
+//! Offscreen render test: both windows drawn by Slint's software renderer into memory, with no real
+//! window and no screen capture. The animation clock (src/motion.rs) runs on a time set by hand, so
+//! each frame is an exact moment of an animation. A handful of frames are written as PNG strips to
 //! `target/offscreen/` for a look, and the time to draw a frame is printed.
 //!
 //! `cargo test offscreen -- --nocapture`
@@ -55,7 +54,7 @@ fn draw(win: &MinimalSoftwareWindow, size: (u32, u32)) -> Frame {
     }
 }
 
-/// Writes frames side by side over a desktop-grey background.
+/// Writes frames side by side over a desktop-gray background.
 fn save_strip(name: &str, frames: &[Frame], bg: [u8; 3]) {
     let gap = 8;
     let width: u32 = frames.iter().map(|f| f.width + gap).sum::<u32>() + gap;
@@ -89,8 +88,7 @@ fn save_strip(name: &str, frames: &[Frame], bg: [u8; 3]) {
 
 /// Moves the animation clock to `ms` and runs one frame of it.
 fn at(ms: i64) {
-    // Runs pending `changed` handlers first (they start animations, at the
-    // time set before).
+    // Runs pending `changed` handlers first (they start animations, at the time set before).
     slint::platform::update_timers_and_animations();
     motion::set_fake_now(ms);
     motion::tick();
@@ -149,9 +147,8 @@ fn offscreen() {
     let pill_size = phys(216.0, 78.0);
     let light_bg = [0xE9, 0xE9, 0xEC];
 
-    // Collapse: the panel shrinks into its top-right corner; the pill grows
-    // in after 120 ms. Frames at 0, 120, 240, 380 ms (main) and 120, 240,
-    // 460 ms (pill), then the expand halfway.
+    // Collapse: the panel shrinks into its top-right corner; the pill grows in after 120 ms. Frames
+    // at 0, 120, 240, 380 ms (main) and 120, 240, 460 ms (pill), then the expand halfway.
     let mut frames = vec![draw(&main_win, main_size)];
     assert!(fold::start(&ui, (main_size.0 as f32, 0.0)), "no picture of the panel");
     ui.invoke_fold(true);
@@ -186,7 +183,7 @@ fn offscreen() {
     ui.set_folding(false);
     fold::clear();
 
-    // Pill in the dark theme, as the design.
+    // Pill in the dark theme.
     now += 2_000;
     pill.global::<Theme>().set_dark(true);
     pill.global::<Clock>().set_theme(1.0);
@@ -214,8 +211,8 @@ fn offscreen() {
     ui.set_menu_open(false);
     save_strip("menu-open", &frames, light_bg);
 
-    // Theme switch: colours halfway (160 ms) and done; the new icon spins
-    // in. Each frame repaints the whole window: time them.
+    // Theme switch: colors halfway (160 ms) and done; the new icon spins in. Each frame repaints
+    // the whole window: time them.
     now += 2_000;
     at(now);
     ui.global::<Theme>().invoke_toggle();
@@ -238,8 +235,7 @@ fn offscreen() {
         main_size.0,
         main_size.1
     );
-    // Only optimised code says anything about speed (debug: ~16 ms,
-    // release: ~2 ms).
+    // Only optimized code says anything about speed (debug: ~16 ms, release: ~2 ms).
     if !cfg!(debug_assertions) {
         assert!(per_frame < Duration::from_millis(16), "{per_frame:?}");
     }

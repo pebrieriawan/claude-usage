@@ -1,27 +1,23 @@
-//! Dragging the panel by its header and the pill, done by the
-//! widget itself instead of Windows' move loop: that loop keeps a window's top
-//! edge below the top of the screen, and the pill's window has room for its
-//! shadow above the pill, so the pill stopped 12 px short of the top edge.
+//! Dragging the panel by its header and the pill, done by the widget itself instead of Windows'
+//! move loop: that loop keeps a window's top edge below the top of the screen, and the pill's
+//! window has room for its shadow above the pill, so the pill stopped 12 px short of the top edge.
 //!
-//! The drag starts once the button has moved more than 4 px (the Slint side,
-//! unchanged: a click or a double-click never drags; Lock position: no drag).
-//! winit captures the mouse while the button is held, so every move reaches
-//! the window, also outside it (`drag-move`).
+//! The drag starts once the button has moved more than 4 px (the Slint side, unchanged: a click or
+//! a double-click never drags; Lock position: no drag). winit captures the mouse while the button
+//! is held, so every move reaches the window, also outside it (`drag-move`).
 //!
-//! Free while it moves,
-//! pulled in once let go.
-//! - Each move puts the window under the cursor at the point it was grabbed,
-//!   with no limit: off the screen, over the taskbar, onto another monitor.
-//! - Button up (`drag-end`): what is visible (the panel, or the pill without
-//!   its shadow) is pulled inside the work area of the monitor under the
-//!   cursor, in 150 ms along cubic-bezier(.2, .8, .2, 1) (at once under
-//!   reduce motion). Less than 8 px from an edge of it: right against that
-//!   edge. Then `place::dropped` saves it.
+//! Free while it moves, pulled in once let go.
+//! - Each move puts the window under the cursor at the point it was grabbed, with no limit: off the
+//!   screen, over the taskbar, onto another monitor.
+//! - Button up (`drag-end`): what is visible (the panel, or the pill without its shadow) is pulled
+//!   inside the work area of the monitor under the cursor, in 150 ms along cubic-bezier(.2, .8, .2,
+//!   1) (at once under reduce motion). Less than 8 px from an edge of it: right against that edge.
+//!   Then `place::dropped` saves it.
 //! - Esc: back to where the drag started.
 //! - Capture lost (Alt+Tab, the Windows key): as the button coming up.
 //!
-//! A timer also follows the cursor and the button every 15 ms while the drag
-//! runs, in case a move or the release never arrives. UI thread only.
+//! A timer also follows the cursor and the button every 15 ms while the drag runs, in case a move
+//! or the release never arrives. UI thread only.
 
 use crate::place::{self, Area};
 use crate::{motion, pill, window};
@@ -33,8 +29,7 @@ use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
-/// Closer than this to an edge of the work area once let go (logical
-/// pixels): right against it.
+/// Closer than this to an edge of the work area once let go (logical pixels): right against it.
 pub const SNAP: f32 = 8.0;
 /// How long the pull into the work area takes.
 pub const SETTLE_MS: u64 = 150;
@@ -50,8 +45,8 @@ pub enum Which {
 
 struct Drag {
     which: Which,
-    /// Where the cursor holds the window: from its top-left corner, in
-    /// logical pixels, so it stays the same point at another monitor's scale.
+    /// Where the cursor holds the window: from its top-left corner, in logical pixels, so it stays
+    /// the same point at another monitor's scale.
     grab: (f32, f32),
     start: PhysicalPosition,
     save: fn(),
@@ -77,8 +72,8 @@ thread_local! {
 
 #[cfg(feature = "selftest")]
 thread_local! {
-    /// Self-test: the cursor and whether the left button is held, instead of
-    /// the real ones. Nothing in Windows changes.
+    /// Self-test: the cursor and whether the left button is held, instead of the real ones. Nothing
+    /// in Windows changes.
     pub static FAKE_POINTER: Cell<Option<((i32, i32), bool)>> = const { Cell::new(None) };
 }
 
@@ -130,8 +125,8 @@ fn with_window<R>(which: Which, f: impl FnOnce(&slint::Window) -> R) -> Option<R
     }
 }
 
-/// What shows of the window at `pos`: the panel is its whole window, the
-/// pill is inside room for its shadow. Left, top, right, bottom.
+/// What shows of the window at `pos`: the panel is its whole window, the pill is inside room for
+/// its shadow. Left, top, right, bottom.
 fn visible(which: Which, win: &slint::Window, pos: PhysicalPosition) -> Area {
     match which {
         Which::Panel => {
@@ -142,9 +137,8 @@ fn visible(which: Which, win: &slint::Window, pos: PhysicalPosition) -> Area {
     }
 }
 
-/// Where the window goes for the cursor at `cursor`: the point it was grabbed
-/// at (`grab`, logical pixels at `scale`) under the cursor. No limit: it may
-/// go off the screen.
+/// Where the window goes for the cursor at `cursor`: the point it was grabbed at (`grab`, logical
+/// pixels at `scale`) under the cursor. No limit: it may go off the screen.
 pub fn drag_to(cursor: (i32, i32), grab: (f32, f32), scale: f32) -> (i32, i32) {
     (
         cursor.0 - (grab.0 * scale).round() as i32,
@@ -152,11 +146,10 @@ pub fn drag_to(cursor: (i32, i32), grab: (f32, f32), scale: f32) -> (i32, i32) {
     )
 }
 
-/// Where what is visible (`body`: left, top, right, bottom) goes once let
-/// go in `area`: its top-left corner, pulled inside the area (one too big
-/// keeps its top-left corner inside), then against each edge it is less
-/// than `snap` pixels from. Already inside and farther from the edges: it
-/// stays.
+/// Where what is visible (`body`: left, top, right, bottom) goes once let go in `area`: its
+/// top-left corner, pulled inside the area (one too big keeps its top-left corner inside), then
+/// against each edge it is less than `snap` pixels from. Already inside and farther from the edges:
+/// it stays.
 pub fn settle(body: Area, area: Area, snap: i32) -> (i32, i32) {
     let size = (body.2 - body.0, body.3 - body.1);
     let (mut x, mut y) = place::fit((body.0, body.1), size, area);
@@ -181,8 +174,8 @@ pub fn settle_step(from: (i32, i32), to: (i32, i32), t: f32) -> (i32, i32) {
     (at(from.0, to.0), at(from.1, to.1))
 }
 
-/// The drag starts (`start-drag`, the button held and moved past 4 px).
-/// `save` keeps the place once it ends.
+/// The drag starts (`start-drag`, the button held and moved past 4 px). `save` keeps the place once
+/// it ends.
 pub fn begin(which: Which, save: fn()) {
     if active() {
         return;
@@ -247,8 +240,8 @@ fn take() -> Option<Drag> {
     Some(d)
 }
 
-/// The button came up (`drag-end`): the window is pulled into the work
-/// area, and that place is saved.
+/// The button came up (`drag-end`): the window is pulled into the work area, and that place is
+/// saved.
 pub fn finish() {
     if !active() {
         return;
@@ -259,8 +252,8 @@ pub fn finish() {
     }
 }
 
-/// The drag of `which` ended where the window is now: into the work area of
-/// the monitor under the cursor, moving there over `SETTLE_MS`, then saved.
+/// The drag of `which` ended where the window is now: into the work area of the monitor under the
+/// cursor, moving there over `SETTLE_MS`, then saved.
 fn let_go(which: Which, save: fn()) {
     let c = cursor();
     let way = with_window(which, |win| {
@@ -327,9 +320,8 @@ pub fn cancel() {
     place::set_dragging(false);
 }
 
-/// The window lost the mouse capture (Alt+Tab, the Windows key): the same as
-/// the button coming up. Slint still sees the button held: a release
-/// outside the window ends that, without a click.
+/// The window lost the mouse capture (Alt+Tab, the Windows key): the same as the button coming up.
+/// Slint still sees the button held: a release outside the window ends that, without a click.
 pub fn capture_lost() {
     let Some(d) = take() else { return };
     let which = d.which;
@@ -342,14 +334,14 @@ pub fn capture_lost() {
     });
 }
 
-/// From the window procedure (src/window.rs): Esc pressed, or the capture
-/// gone. Handled once the window procedure has returned.
+/// From the window procedure (src/window.rs): Esc pressed, or the capture gone. Handled once the
+/// window procedure has returned.
 pub fn on_message(escape: bool) {
     if !active() {
         return;
     }
-    // The button came up: winit let go of the capture before it tells Slint,
-    // whose release ends the drag.
+    // The button came up: winit let go of the capture before it tells Slint, whose release ends the
+    // drag.
     if !escape && !button_down() {
         return;
     }
@@ -369,8 +361,8 @@ mod tests {
     /// 1920 × 1040, taskbar below.
     const MAIN: Area = (0, 0, 1920, 1040);
 
-    /// The pill at `scale`: its window's room above and left of it, and its
-    /// size (pill.slint: 18 and 12 px, 162 × 42 at 100 %).
+    /// The pill at `scale`: its window's room above and left of it, and its size (pill.slint: 18
+    /// and 12 px, 162 × 42 at 100 %).
     fn pill(scale: f32) -> ((i32, i32), (i32, i32)) {
         let px = |l: f32| (l * scale).round() as i32;
         ((px(18.0), px(12.0)), (px(162.0), px(42.0)))
@@ -380,8 +372,8 @@ mod tests {
         (SNAP * scale).round() as i32
     }
 
-    /// The window at `at` with what shows `inset` into it, `size` big; let
-    /// go in `area` at `scale`: where the window ends up.
+    /// The window at `at` with what shows `inset` into it, `size` big; let go in `area` at `scale`:
+    /// where the window ends up.
     fn dropped(at: (i32, i32), inset: (i32, i32), size: (i32, i32), area: Area, scale: f32) -> (i32, i32) {
         let body = (at.0 + inset.0, at.1 + inset.1, at.0 + inset.0 + size.0, at.1 + inset.1 + size.1);
         let (x, y) = settle(body, area, snap(scale));
@@ -400,8 +392,7 @@ mod tests {
 
     #[test]
     fn no_limit_while_it_moves() {
-        // Past every edge, over the taskbar, onto no monitor at all: the
-        // window simply follows.
+        // Past every edge, over the taskbar, onto no monitor at all: the window simply follows.
         let grab = (100.0, 30.0);
         assert_eq!(drag_to((-300, 500), grab, 1.0), (-400, 470));
         assert_eq!(drag_to((900, -300), grab, 1.0), (800, -330));
@@ -419,8 +410,7 @@ mod tests {
                 let at = drag_to(cursor, grab, scale);
                 body(dropped(at, inset, size, MAIN, scale), inset, size)
             };
-            // Pushed far past each edge: right against it once let go, its
-            // shadow room past it.
+            // Pushed far past each edge: right against it once let go, its shadow room past it.
             let top = drop((900, -300));
             assert_eq!(top.1, 0, "top at {scale}");
             assert!(top.1 - inset.1 < 0, "top at {scale}");
@@ -485,8 +475,8 @@ mod tests {
 
     #[test]
     fn another_monitor_and_its_scale() {
-        // A second monitor left of the first, at 150 %, above the first's
-        // top: negative coordinates.
+        // A second monitor left of the first, at 150 %, above the first's top: negative
+        // coordinates.
         let left: Area = (-2880, -300, 0, 1320);
         let (inset, size) = pill(1.5);
         let grab = (100.0, 30.0);
@@ -500,16 +490,16 @@ mod tests {
 
     #[test]
     fn the_grabbed_point_stays_under_the_cursor_at_another_scale() {
-        // Grabbed 100 × 30 logical pixels from the window's corner: 100 × 30
-        // physical at 100 %, 150 × 45 at 150 % (after WM_DPICHANGED).
+        // Grabbed 100 × 30 logical pixels from the window's corner: 100 × 30 physical at 100 %, 150
+        // × 45 at 150 % (after WM_DPICHANGED).
         assert_eq!(drag_to((1000, 500), (100.0, 30.0), 1.0), (900, 470));
         assert_eq!(drag_to((1000, 500), (100.0, 30.0), 1.5), (850, 455));
     }
 
     #[test]
     fn let_go_on_the_next_monitor() {
-        // Side by side: 1920 at 125 %, then 1920 at 100 % to the right. The
-        // work area is the one under the cursor: the pill ends wholly on it.
+        // Side by side: 1920 at 125 %, then 1920 at 100 % to the right. The work area is the one
+        // under the cursor: the pill ends wholly on it.
         let first: Area = (0, 0, 1920, 1040);
         let second: Area = (1920, 0, 3840, 1080);
         let grab = (20.0, 30.0);
@@ -528,15 +518,15 @@ mod tests {
 
     #[test]
     fn the_work_area_changes() {
-        // Taskbar auto-hide: the work area is the whole screen, and the pill
-        // sits flush against the bottom, where the taskbar shows up.
+        // Taskbar auto-hide: the work area is the whole screen, and the pill sits flush against the
+        // bottom, where the taskbar shows up.
         let (inset, size) = pill(1.25);
         let full: Area = (0, 0, 1920, 1080);
         let with_taskbar: Area = (0, 0, 1920, 1032);
         let at = dropped((800, 1080 - size.1 - inset.1 - 3), inset, size, full, 1.25);
         assert_eq!(body(at, inset, size).3, 1080);
-        // The taskbar showing for a moment changes no work area: nothing
-        // moves (settle in the same area).
+        // The taskbar showing for a moment changes no work area: nothing moves (settle in the same
+        // area).
         assert_eq!(dropped(at, inset, size, full, 1.25), at);
         // Auto-hide off: pulled in again, flush above the taskbar.
         let b = body(dropped(at, inset, size, with_taskbar, 1.25), inset, size);
@@ -546,8 +536,7 @@ mod tests {
         // A smaller resolution: back inside it.
         let small: Area = (0, 0, 1280, 680);
         assert_eq!(dropped((1500, 100), (0, 0), (438, 816), small, 1.0), (1280 - 438, 0));
-        // Auto-hide on again: a bigger area moves nothing that is not near
-        // its edges.
+        // Auto-hide on again: a bigger area moves nothing that is not near its edges.
         assert_eq!(dropped((500, 1032 - 816), (0, 0), (438, 816), full, 1.25), (500, 1032 - 816));
     }
 

@@ -1,16 +1,13 @@
-//! Connect to Claude Code: put `claude-usage-bridge.exe` in
-//! `~/.claude/settings.json` as the `statusLine` command, and take it out
-//! again (Disconnect).
+//! Connect to Claude Code: put `claude-usage-bridge.exe` in `~/.claude/settings.json` as the
+//! `statusLine` command, and take it out again (Disconnect).
 //!
-//! - Before any change the file is copied, byte for byte, to
-//!   `<app dir>\backup\settings.claude.<date>.json`. Backups are never
-//!   deleted or overwritten.
-//! - Only `statusLine` changes. The other keys keep their order and values
-//!   (`serde_json` with `preserve_order`), written with 2-space indents like
-//!   Claude Code's own file.
-//! - A status line the user already had is handed to the caller before the
-//!   file is written (stored in the app's `settings.json`): the bridge keeps
-//!   running it, and Disconnect puts it back as it was.
+//! - Before any change the file is copied, byte for byte, to `<app
+//!   dir>\backup\settings.claude.<date>.json`. Backups are never deleted or overwritten.
+//! - Only `statusLine` changes. The other keys keep their order and values (`serde_json` with
+//!   `preserve_order`), written with 2-space indents like Claude Code's own file.
+//! - A status line the user already had is handed to the caller before the file is written (stored
+//!   in the app's `settings.json`): the bridge keeps running it, and Disconnect puts it back as it
+//!   was.
 //! - A file that is not valid JSON is never written.
 
 use serde_json::{Map, Value};
@@ -60,12 +57,10 @@ pub fn bridge_next_to(exe: &Path) -> PathBuf {
     exe.with_file_name(BRIDGE_EXE)
 }
 
-/// The `statusLine.command` for the bridge: the full path with forward
-/// slashes (backslashes are escapes in bash). Without quotes when the path
-/// allows it: then it runs the same in cmd.exe, PowerShell and Git Bash
-/// (tested 3 Dec 2026; a quoted path is only a string in PowerShell). A path
-/// with other characters, such as spaces, is quoted: that runs in cmd.exe
-/// and Git Bash.
+/// The `statusLine.command` for the bridge: the full path with forward slashes (backslashes are
+/// escapes in bash). Without quotes when the path allows it: then it runs the same in cmd.exe,
+/// PowerShell and Git Bash (tested 3 Dec 2026; a quoted path is only a string in PowerShell). A
+/// path with other characters, such as spaces, is quoted: that runs in cmd.exe and Git Bash.
 pub fn bridge_command(bridge: &Path) -> String {
     let path = bridge.display().to_string().replace('\\', "/");
     let plain = path
@@ -101,8 +96,8 @@ fn is_ours(status_line: Option<&Value>) -> bool {
 pub struct ConnectPlan {
     /// The new file content.
     pub text: String,
-    /// The `statusLine` that was there, unless it already was the bridge
-    /// (then the stored one stays as it is).
+    /// The `statusLine` that was there, unless it already was the bridge (then the stored one stays
+    /// as it is).
     pub previous: Previous,
 }
 
@@ -138,9 +133,8 @@ fn ends_with_newline(old: Option<&str>) -> bool {
     old.map_or(true, |t| t.ends_with('\n') || t.trim().is_empty())
 }
 
-/// The file with the bridge as its status line. `old`: the file now
-/// (`None`: no file). Other fields of an existing `statusLine` (such as
-/// `padding`) stay.
+/// The file with the bridge as its status line. `old`: the file now (`None`: no file). Other fields
+/// of an existing `statusLine` (such as `padding`) stay.
 pub fn plan_connect(old: Option<&str>, bridge: &Path) -> Result<ConnectPlan, Error> {
     let mut map = parse_object(old.unwrap_or(""))?;
     let current = map.get("statusLine").cloned();
@@ -165,9 +159,8 @@ pub fn plan_connect(old: Option<&str>, bridge: &Path) -> Result<ConnectPlan, Err
     })
 }
 
-/// The file with the bridge taken out: `previous` back in its place, or no
-/// `statusLine` at all. `None`: the status line is not the bridge (the user
-/// changed it since), so nothing is to be done.
+/// The file with the bridge taken out: `previous` back in its place, or no `statusLine` at all.
+/// `None`: the status line is not the bridge (the user changed it since), so nothing is to be done.
 pub fn plan_disconnect(old: &str, previous: Option<&Value>) -> Result<Option<String>, Error> {
     let mut map = parse_object(old)?;
     if !is_ours(map.get("statusLine")) {
@@ -193,8 +186,8 @@ pub fn is_connected(claude_settings: &Path) -> bool {
         .is_some_and(|m| is_ours(m.get("statusLine")))
 }
 
-/// Copies `file` to `<backup_dir>\settings.claude.<date>.json` (a new name if
-/// that exists). `None` when there is no file to copy.
+/// Copies `file` to `<backup_dir>\settings.claude.<date>.json` (a new name if that exists). `None`
+/// when there is no file to copy.
 pub fn backup(file: &Path, backup_dir: &Path, now: chrono::DateTime<chrono::Local>) -> io::Result<Option<PathBuf>> {
     let bytes = match std::fs::read(file) {
         Ok(b) => b,
@@ -240,13 +233,12 @@ fn read_optional(path: &Path) -> io::Result<Option<String>> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Done {
     pub backup: Option<PathBuf>,
-    /// The file was written (Disconnect: `false` when the status line was
-    /// not the bridge).
+    /// The file was written (Disconnect: `false` when the status line was not the bridge).
     pub changed: bool,
 }
 
-/// Connect: backup, then `store_previous` (unless already connected), then
-/// the new file, written atomically.
+/// Connect: backup, then `store_previous` (unless already connected), then the new file, written
+/// atomically.
 pub fn connect(
     claude_settings: &Path,
     backup_dir: &Path,
@@ -273,8 +265,8 @@ pub fn connect(
     })
 }
 
-/// Disconnect: backup, then the file with `previous` back. Nothing happens
-/// when the status line is not the bridge.
+/// Disconnect: backup, then the file with `previous` back. Nothing happens when the status line is
+/// not the bridge.
 pub fn disconnect(
     claude_settings: &Path,
     backup_dir: &Path,

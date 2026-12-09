@@ -1,7 +1,6 @@
-// Stats tab: the Activity card and the overview, both of the
-// Stats range: All time is a 15-week heatmap a page at a time,
-// Last 30 days a month-style calendar, Last 7 days seven tiles. Text comes
-// from src/view.rs (`stats`, `activity`).
+// Stats tab: the Activity card and the overview, both of the Stats range: All time is a 15-week
+// heatmap a page at a time, Last 30 days a month-style calendar, Last 7 days seven tiles. Text
+// comes from src/view.rs (`stats`, `activity`).
 
 import { Theme, Anim, Metrics, Tween } from "theme.slint";
 import { RangeButton } from "models.slint";
@@ -10,7 +9,7 @@ import { HoverArea, HoverCard, HoverText } from "hover.slint";
 export struct StatsData {
     // "Opus 5.5", or "–" without usage.
     favorite: string,
-    // Colour of the favorite model's dot (hidden without usage).
+    // Color of the favorite model's dot (hidden without usage).
     has-favorite: bool,
     favorite-light: color,
     favorite-dark: color,
@@ -163,8 +162,7 @@ component PageButton inherits Rectangle {
     }
 }
 
-// "Less ▢▢▢▢▢ More", and on the right the dates shown: with ‹ ›
-// in All time.
+// "Less ▢▢▢▢▢ More", and on the right the dates shown: with ‹ › in All time.
 component Legend inherits Rectangle {
     in property <ActivityData> info;
     in property <length> indent;
@@ -194,7 +192,7 @@ component Legend inherits Rectangle {
         text: "More";
     }
 
-    // 4 px past the edge, as the design: the arrow sits on it.
+    // 4 px past the edge: the arrow sits on it.
     if root.info.kind == 0: HorizontalLayout {
         x: root.width + 4px - self.width;
         y: -2px;
@@ -234,9 +232,8 @@ component Legend inherits Rectangle {
     }
 }
 
-// All time: 15 weeks × 7 days. Columns appear left to right (as
-// the design: each cell fades in and grows from 60 %, a column a little
-// after the one on its left).
+// All time: 15 weeks × 7 days. Columns appear left to right: each cell fades in and grows from 60
+// %, a column a little after the one on its left.
 component Heatmap inherits Rectangle {
     in property <[HeatCellData]> cells;
     in property <[MonthData]> months;
@@ -405,8 +402,7 @@ component MonthGrid inherits Rectangle {
         radius: 6px;
     }
 
-    // Below the day in the first two rows, above it in the others; inside
-    // the card.
+    // Below the day in the first two rows, above it in the others; inside the card.
     if root.tip-on: DayTip {
         x: clamp(root.pointed-col * (root.day-w + root.gap) + root.day-w / 2 - self.width / 2, 0, root.width - self.width);
         y: root.pointed-row < 2 ? root.pointed-y + root.day-h + 6px : root.pointed-y - self.height - 6px;
@@ -414,15 +410,14 @@ component MonthGrid inherits Rectangle {
     }
 }
 
-// Last 7 days: seven tiles, weekday and date under each
-// (tests/look/stats-range-7.png).
+// Last 7 days: seven tiles, weekday and date under each (tests/look/stats-range-7.png).
 component WeekTiles inherits Rectangle {
     in property <[HeatCellData]> cells;
     in property <ActivityData> info;
 
     property <length> tile: Metrics.tile;
     property <length> step: (root.width - root.tile) / 6;
-    // 2 px lower than the other views' first row, as in the design.
+    // 2 px lower than the other views' first row.
     property <length> top: 2px;
     property <length> legend-y: root.top + root.tile + 31px + 10px;
 
@@ -522,8 +517,8 @@ component ActivityCard inherits Card {
     callback older-page();
     callback newer-page();
 
-    // As in the Models card: the range button reaches 6 px into the 15 px
-    // padding, so the layout pads 9 px and the rest adds 6 px back.
+    // As in the Models card: the range button reaches 6 px into the 15 px padding, so the layout
+    // pads 9 px and the rest adds 6 px back.
     VerticalLayout {
         padding-top: 15px;
         padding-bottom: 15px;
@@ -602,7 +597,7 @@ component Figure inherits VerticalLayout {
     in property <string> value;
     // Small text after the value ("/ 63").
     in property <string> suffix;
-    // Coloured dot before the value (favorite model).
+    // Colored dot before the value (favorite model).
     in property <bool> dot;
     in property <color> dot-color;
 

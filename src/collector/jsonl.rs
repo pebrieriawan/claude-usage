@@ -1,26 +1,22 @@
 //! Incremental reader for Claude Code's `projects/**/*.jsonl` history.
 //!
 //! Format notes, checked against real files (Claude Code, Dec 2026):
-//! - Every line that matters has `timestamp` (RFC 3339, UTC), `sessionId`,
-//!   `type` and a unique `uuid`. Lines without `timestamp` (mode, file
-//!   history snapshots) are skipped.
-//! - Usage lives on `type: "assistant"` lines under `message.usage`
-//!   (`input_tokens`, `output_tokens`, `cache_read_input_tokens`,
-//!   `cache_creation_input_tokens`), next to `message.model`.
-//! - One API response is written as several lines (one per content block)
-//!   that each carry the response's usage. Claude Code's `/stats` adds up
-//!   every one of those lines, and this reader does the same so the numbers
-//!   match (checked: 7 and 30 days equal `/stats` to the token). Lines are
-//!   only de-duplicated on `uuid`, so a line copied into another file is
-//!   counted once.
-//! - `/stats` counts `user`, `assistant`, `attachment` and `system` lines as
-//!   messages (that is how it picks the most active day), and counts a session
-//!   from any of its lines.
-//! - Claude Code writes local placeholder replies with model `<synthetic>`;
-//!   those count as messages but carry no API usage.
+//! - Every line that matters has `timestamp` (RFC 3339, UTC), `sessionId`, `type` and a unique
+//!   `uuid`. Lines without `timestamp` (mode, file history snapshots) are skipped.
+//! - Usage lives on `type: "assistant"` lines under `message.usage` (`input_tokens`,
+//!   `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`), next to
+//!   `message.model`.
+//! - One API response is written as several lines (one per content block) that each carry the
+//!   response's usage. Claude Code's `/stats` adds up every one of those lines, and this reader
+//!   does the same so the numbers match (checked: 7 and 30 days equal `/stats` to the token). Lines
+//!   are only de-duplicated on `uuid`, so a line copied into another file is counted once.
+//! - `/stats` counts `user`, `assistant`, `attachment` and `system` lines as messages (that is how
+//!   it picks the most active day), and counts a session from any of its lines.
+//! - Claude Code writes local placeholder replies with model `<synthetic>`; those count as messages
+//!   but carry no API usage.
 //!
-//! The format is not an official API, so parsing is tolerant: broken JSON,
-//! unknown fields or odd value types make a line be skipped, never a crash.
+//! The format is not an official API, so parsing is tolerant: broken JSON, unknown fields or odd
+//! value types make a line be skipped, never a crash.
 
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Deserializer};
@@ -35,8 +31,7 @@ use std::path::{Path, PathBuf};
 pub struct UsageEvent {
     pub ts: DateTime<Local>,
     pub session_id: String,
-    /// A `user`, `assistant`, `attachment` or `system` line: what `/stats`
-    /// counts as a message.
+    /// A `user`, `assistant`, `attachment` or `system` line: what `/stats` counts as a message.
     pub message: bool,
     /// API usage; only on `assistant` lines with a real model.
     pub usage: Option<Usage>,
@@ -103,8 +98,7 @@ fn lenient_u64<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
         .unwrap_or(0))
 }
 
-/// Parses one JSONL line. Returns `None` for broken lines and lines without
-/// a valid `timestamp`.
+/// Parses one JSONL line. Returns `None` for broken lines and lines without a valid `timestamp`.
 pub fn parse_line(line: &str) -> Option<ParsedLine> {
     // Cheap pre-filter: snapshots and mode lines have no timestamp.
     if !line.contains("\"timestamp\"") {
@@ -151,9 +145,9 @@ pub fn parse_line(line: &str) -> Option<ParsedLine> {
     })
 }
 
-/// Reads JSONL files incrementally: remembers a byte offset per file and only
-/// reads lines appended since the last call. A trailing line without `\n` is
-/// treated as still being written and is read on a later call.
+/// Reads JSONL files incrementally: remembers a byte offset per file and only reads lines appended
+/// since the last call. A trailing line without `\n` is treated as still being written and is read
+/// on a later call.
 #[derive(Debug, Default)]
 pub struct JsonlReader {
     offsets: HashMap<PathBuf, u64>,
@@ -170,8 +164,8 @@ impl JsonlReader {
         self.offsets.get(path).copied()
     }
 
-    /// Reads new lines from every `*.jsonl` file under `root` (recursive).
-    /// Files that cannot be read are skipped.
+    /// Reads new lines from every `*.jsonl` file under `root` (recursive). Files that cannot be
+    /// read are skipped.
     pub fn scan_dir(&mut self, root: &Path) -> Vec<UsageEvent> {
         let mut files = Vec::new();
         collect_jsonl(root, &mut files);
@@ -191,8 +185,8 @@ impl JsonlReader {
         let len = file.metadata()?.len();
         let mut offset = self.offsets.get(path).copied().unwrap_or(0);
         if len < offset {
-            // File was truncated or replaced: start over. De-duplication keeps
-            // lines that were already counted from being counted twice.
+            // File was truncated or replaced: start over. De-duplication keeps lines that were
+            // already counted from being counted twice.
             offset = 0;
         }
         if len == offset {
@@ -209,7 +203,7 @@ impl JsonlReader {
             buf.clear();
             let n = reader.read_until(b'\n', &mut buf)?;
             if n == 0 || buf.last() != Some(&b'\n') {
-                break; // end of file, or a line that is not finished yet
+                break; // End of file, or a line that is not finished yet.
             }
             offset += n as u64;
             let Ok(line) = std::str::from_utf8(&buf) else {
@@ -296,7 +290,7 @@ mod tests {
                 .event;
             (e.message, e.usage.is_some())
         };
-        assert_eq!(kind("user"), (true, false)); // usage only counts on assistant lines
+        assert_eq!(kind("user"), (true, false)); // Usage only counts on assistant lines.
         assert_eq!(kind("attachment"), (true, false));
         assert_eq!(kind("system"), (true, false));
         assert_eq!(kind("queue-operation"), (false, false));

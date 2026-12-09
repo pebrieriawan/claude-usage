@@ -1,14 +1,12 @@
-//! `--selftest look` (steps 59-67, 93-94): every picture in tests/look that
-//! shows the panel, the menu's pages, the widget sizes, every banner, Lock
-//! position, Collapse to pill, the corner collapse and expand turn about and
-//! the screen's edges (src/selftest/anchor.rs), and the scale that follows
-//! the screen.
+//! `--selftest look` (steps 59-67, 93-94): every picture in tests/look that shows the panel, the
+//! menu's pages, the widget sizes, every banner, Lock position, Collapse to pill, the corner
+//! collapse and expand turn about and the screen's edges (src/selftest/anchor.rs), and the scale
+//! that follows the screen.
 //!
-//! The screen is a made-up one (`window::FAKE_SCREEN`), so each picture has the
-//! pixels of its PNG in tests/look. Both are saved side by side
-//! (`target/selftest/60-*.png`): ours, the design's. Fonts differ (Segoe UI
-//! here, Inter there), so the check is on size and on the share of pixels that
-//! are far apart.
+//! The screen is a made-up one (`window::FAKE_SCREEN`), so each picture has the pixels of its PNG
+//! in tests/look. Both are saved side by side (`target/selftest/60-*.png`): ours, then the
+//! reference picture. Fonts differ (Segoe UI here, Inter there), so the check is on size and on the
+//! share of pixels that are far apart.
 
 use super::*;
 use crate::window::{FakeScreen, FAKE_SCREEN};
@@ -22,7 +20,7 @@ use claude_usage::watcher::Change;
 
 /// 100 %, with room for every size.
 pub(super) const ROOMY: FakeScreen = ((0, 0, 1920, 1040), 1.0);
-/// Share of pixels that may differ strongly from the design's.
+/// Share of pixels that may differ strongly from the reference picture's.
 const FAR_APART: f64 = 0.10;
 
 // Rows of the menu's main page.
@@ -164,7 +162,7 @@ fn side_by_side(name: &str, a: &Picture, b: &Picture) {
     save(&format!("60-{name}.png"), tw, th, &out);
 }
 
-/// The main window next to the design's picture of the same state.
+/// The main window next to the reference picture of the same state.
 fn compare(name: &str) {
     let (Some(a), Some(b)) = (rgb(ui().window()), design(name)) else {
         check(false, format!("{name}: no picture"));
@@ -247,9 +245,9 @@ pub fn red() {
     give(10.0, 4, 98.0, 11 * 60 + 44);
 }
 
-/// The design's Stats pictures are of a Wednesday (Dec 2): the same weekday,
-/// so Last 30 days starts on a Tuesday (5 rows) and Last 7 days on a
-/// Thursday. The days after it hold data that is not shown yet.
+/// The Stats pictures in tests/look are of a Wednesday (Dec 2): the same weekday, so Last 30 days
+/// starts on a Tuesday (5 rows) and Last 7 days on a Thursday. The days after it hold data that is
+/// not shown yet.
 fn on_wednesday() {
     use chrono::Datelike;
     let back = (Local::now().weekday().num_days_from_sunday() as i64 - 3).rem_euclid(7);
@@ -302,8 +300,8 @@ struct Scene {
     /// The Stats range, and the page of All time (past the oldest: the oldest).
     range: Range,
     page: usize,
-    /// The pointer is on this day of the Activity card: row and column of
-    /// the month view, the tile of the week view.
+    /// The pointer is on this day of the Activity card: row and column of the month view, the tile
+    /// of the week view.
     cell: Option<(usize, usize)>,
     /// The limits (and the time).
     make: fn(),
@@ -440,9 +438,8 @@ fn set_look(s: Scene) {
     choose_size(s.size);
     (s.make)();
     app::with_app(|a| a.set_stats(s.range, s.page));
-    // `choose_size` sized the window for the height before the clock and
-    // the range of this scene; if that height is the one before it, no
-    // change of the content's height is seen afterwards.
+    // `choose_size` sized the window for the height before the clock and the range of this scene;
+    // if that height is the one before it, no change of the content's height is seen afterwards.
     place::fit_main(&ui);
 }
 
@@ -472,7 +469,7 @@ fn add_scene(script: Script, s: Scene) -> Script {
         .then(500, move || compare(s.png))
 }
 
-/// The status on the bars, as bar-pace-status.png: the banners' rules.
+/// The status on the bars follows the banners' rules (saved as 60-bar-pace-status.png).
 fn pace() {
     begin(60, "Status on the bars");
     let cases: [(&str, fn(), (i32, i32), i32); 5] = [
@@ -607,8 +604,8 @@ pub fn run() {
         .play();
 }
 
-/// 61. The menu's pages, and which items close it: every choice, toggle and
-/// action does; only › and ‹ change the page.
+/// 61. The menu's pages, and which items close it: every choice, toggle and action does; only › and
+/// ‹ change the page.
 fn menu_pages(s: Script) -> Script {
     s.then(100, || {
         pace();
@@ -703,8 +700,8 @@ fn menu_pages(s: Script) -> Script {
     })
 }
 
-/// One choice on the Display or Size page, from a closed menu: the menu
-/// closes, the top-right corner stays and the panel is on the screen.
+/// One choice on the Display or Size page, from a closed menu: the menu closes, the top-right
+/// corner stays and the panel is on the screen.
 fn pick(s: Script, name: &'static str, open: i32, i: i32, done: fn() -> bool) -> Script {
     let before = Rc::new(Cell::new((0, 0)));
     let (b1, b2) = (before.clone(), before);
@@ -746,8 +743,8 @@ fn pick(s: Script, name: &'static str, open: i32, i: i32, done: fn() -> bool) ->
         })
 }
 
-/// 62. Size and Display from their pages: the top-right corner stays, and
-/// near the screen's edges the panel is moved back inside.
+/// 62. Size and Display from their pages: the top-right corner stays, and near the screen's edges
+/// the panel is moved back inside.
 fn sizes(s: Script) -> Script {
     let mut s = s.then(600, || begin(62, "Size and Display"));
     s = pick(s, "Spacious", SIZE, 2, || saved().size == Spacious && ui().get_size_label() == "Spacious");
@@ -755,8 +752,8 @@ fn sizes(s: Script) -> Script {
     s = pick(s, "Bar", DISPLAY, 1, || ui().get_bar_view() && saved().view == settings::LimitView::Bar);
     s = pick(s, "Tank", DISPLAY, 0, || !ui().get_bar_view() && saved().view == settings::LimitView::Tank);
     s = pick(s, "Standard", SIZE, 1, || saved().size == Standard && ui().get_size_label() == "Standard");
-    // Compact in the bottom-left corner, then Spacious: wider to the left,
-    // so it is moved right; up as far as it is higher.
+    // Compact in the bottom-left corner, then Spacious: wider to the left, so it is moved right; up
+    // as far as it is higher.
     let top = Rc::new(Cell::new(0));
     let t2 = top.clone();
     s.then(300, || set_look(Scene { size: Compact, ..scene("") }))
@@ -788,8 +785,7 @@ fn sizes(s: Script) -> Script {
         })
 }
 
-/// The short panel grows for its menu at the screen's bottom edge, and goes
-/// back.
+/// The short panel grows for its menu at the screen's bottom edge, and goes back.
 fn short_panel(s: Script) -> Script {
     let home = Rc::new(Cell::new((0, 0)));
     let (h1, h2) = (home.clone(), home.clone());
@@ -825,8 +821,8 @@ fn short_panel(s: Script) -> Script {
         })
 }
 
-/// A choice from the menu of a short panel that moved up for it at the
-/// screen's bottom edge: the panel goes back to its own place, not stays up.
+/// A choice from the menu of a short panel that moved up for it at the screen's bottom edge: the
+/// panel goes back to its own place, not stays up.
 fn short_panel_choice(s: Script) -> Script {
     let home = Rc::new(Cell::new((0, 0)));
     let (h1, h2) = (home.clone(), home.clone());
@@ -857,8 +853,8 @@ fn short_panel_choice(s: Script) -> Script {
         })
 }
 
-/// 65, 66. Lock position and Collapse to pill. Nothing is really dragged:
-/// `--selftest drag` does that (src/selftest/dragging.rs).
+/// 65, 66. Lock position and Collapse to pill. Nothing is really dragged: `--selftest drag` does
+/// that (src/selftest/dragging.rs).
 fn lock(s: Script) -> Script {
     let dragged = Rc::new(Cell::new(0));
     let (d1, d2, d3) = (dragged.clone(), dragged.clone(), dragged);

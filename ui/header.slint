@@ -1,12 +1,10 @@
-// Header: logo, title, theme button, ⋮ menu button.
-// The empty part of the header drags the window.
+// Header: logo, title, theme button, ⋮ menu button. The empty part of the header drags the window.
 
 import { Hover } from "hover.slint";
 import { Theme, Clock, Tween, Metrics } from "theme.slint";
 
-// Sun (dark theme) or moon (light theme), 16 px. Drawn as paths rather than
-// an SVG image, so the new icon can spin in (from -90° and 40 %, 420 ms):
-// the software renderer cannot rotate images.
+// Sun (dark theme) or moon (light theme), 16 px. Drawn as paths rather than an SVG image, so the
+// new icon can spin in (from -90° and 40 %, 420 ms): the software renderer cannot rotate images.
 component ThemeIcon inherits Rectangle {
     // How far the current icon has come in (eased in Rust).
     property <float> q: Clock.icon;
@@ -15,7 +13,7 @@ component ThemeIcon inherits Rectangle {
     // The SVG's 2 px stroke on a 24 px grid, drawn at 16 px.
     property <length> stroke: 2px * 16 / 24 * root.s;
 
-    // A point of the 24 × 24 icon, turned about its centre.
+    // A point of the 24 × 24 icon, turned about its center.
     pure function px(x: float, y: float) -> float {
         12 + (x - 12) * cos(root.turn) - (y - 12) * sin(root.turn)
     }
@@ -46,8 +44,8 @@ component ThemeIcon inherits Rectangle {
         stroke-line-cap: round;
         stroke-line-join: round;
         opacity: root.q;
-        // moon.svg: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z";
-        // sun.svg: a circle of radius 4 and eight rays.
+        // moon.svg: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"; sun.svg: a circle of radius 4
+        // and eight rays.
         commands: Theme.dark
             ? "M 8 12 A 4 4 0 1 1 16 12 A 4 4 0 1 1 8 12 Z "
                 + root.ray(0deg) + root.ray(45deg) + root.ray(90deg) + root.ray(135deg)
@@ -94,9 +92,8 @@ export component Header inherits Rectangle {
     in property <bool> show-menu: true;
     // "Lock position": no drag.
     in property <bool> locked;
-    // Pointer position in window coordinates. Then, while the button is
-    // held, `drag-move` for each move and `drag-end` when it comes up: Rust
-    // moves the window (src/drag.rs).
+    // Pointer position in window coordinates. Then, while the button is held, `drag-move` for each
+    // move and `drag-end` when it comes up: Rust moves the window (src/drag.rs).
     callback start-drag(length, length);
     callback drag-move();
     callback drag-end();
@@ -105,9 +102,9 @@ export component Header inherits Rectangle {
 
     height: 40px;
 
-    // Behind the buttons, so they still get their own clicks. The drag
-    // starts only once the pointer has moved more than 4px with the button
-    // held, so a click or a double-click never moves the window.
+    // Behind the buttons, so they still get their own clicks. The drag starts only once the pointer
+    // has moved more than 4px with the button held, so a click or a double-click never moves the
+    // window.
     drag-area := TouchArea {
         // No drag on this press (a double-click), or it has started.
         property <bool> dragging;
@@ -120,8 +117,8 @@ export component Header inherits Rectangle {
                 self.dragging = event.button == PointerEventButton.left
                     && Hover.pressed(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             } else if (event.kind == PointerEventKind.up && self.moving) {
-                // Not on `cancel`: the button is still held, and the drag
-                // ends once it is up (src/drag.rs follows it).
+                // Not on `cancel`: the button is still held, and the drag ends once it is up
+                // (src/drag.rs follows it).
                 self.moving = false;
                 root.drag-end();
             }

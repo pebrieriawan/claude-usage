@@ -1,11 +1,9 @@
-//! Glue between the data layer and the window: takes the history and
-//! limits from the watcher thread, keeps the range and
-//! model focus, and fills the Usage and Stats tabs from a `Snapshot`.
+//! Glue between the data layer and the window: takes the history and limits from the watcher
+//! thread, keeps the range and model focus, and fills the Usage and Stats tabs from a `Snapshot`.
 //!
-//! Live parts: new history lines and `limits.json` arrive as
-//! `watcher::Change`s; one single-shot timer wakes the window only when
-//! something on screen changes with time: the next countdown minute, the
-//! end of the green "… has reset" line, or midnight.
+//! Live parts: new history lines and `limits.json` arrive as `watcher::Change`s; one single-shot
+//! timer wakes the window only when something on screen changes with time: the next countdown
+//! minute, the end of the green "… has reset" line, or midnight.
 
 use crate::{
     ActivityData, AppWindow, ChartData, ChartDayData, ChartLineData, ChartPointData, HeatCellData,
@@ -27,7 +25,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Instant, SystemTime};
 
-/// Colours of the banner (`alert-level` in ui/app.slint).
+/// Colors of the banner (`alert-level` in ui/app.slint).
 fn tone_level(t: Tone) -> i32 {
     match t {
         Tone::Yellow => 1,
@@ -60,8 +58,8 @@ fn any_variant() -> usize {
 
 /// `cache.json` is saved at most this often while data comes in, and on exit.
 const CACHE_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-/// Longest sleep of the timer: wakes at least hourly, so a missed midnight
-/// (computer asleep) is caught up.
+/// Longest sleep of the timer: wakes at least hourly, so a missed midnight (computer asleep) is
+/// caught up.
 const MAX_SLEEP_MS: i64 = 3_600_000;
 
 /// The time now; the self-test can move it.
@@ -86,8 +84,8 @@ pub struct Probe {
     pub updates: u32,
     /// Timer wakes.
     pub wakes: u32,
-    /// For each batch of new lines: time from the file's last write to the
-    /// window having it (self-test runs only).
+    /// For each batch of new lines: time from the file's last write to the window having it
+    /// (self-test runs only).
     pub latencies: Vec<std::time::Duration>,
     /// When the last such change was shown.
     pub last_apply: Option<Instant>,
@@ -103,14 +101,14 @@ struct CacheSaver {
 /// What the window shows and the choices that shape it.
 pub struct App {
     ui: slint::Weak<AppWindow>,
-    /// Claude Code's status line runs the bridge. If not, whatever
-    /// `limits.json` still says is ignored.
+    /// Claude Code's status line runs the bridge. If not, whatever `limits.json` still says is
+    /// ignored.
     connected: bool,
     store: Option<UsageStore>,
     palette: Palette,
     limits: Option<Limits>,
-    /// The Models card's range, the Stats tab's, and the page of the All time
-    /// calendar (0 = newest).
+    /// The Models card's range, the Stats tab's, and the page of the All time calendar (0 =
+    /// newest).
     choice: Choice,
     /// The oldest page of the All time calendar, as last shown.
     last_page: usize,
@@ -137,9 +135,8 @@ pub struct App {
 }
 
 impl App {
-    /// Sets up the window's callbacks. Data arrives with `set_store` or
-    /// `apply`. `ranges`: Models and Stats. `save_cache`: keep `cache.json`
-    /// up to date (not for demos).
+    /// Sets up the window's callbacks. Data arrives with `set_store` or `apply`. `ranges`: Models
+    /// and Stats. `save_cache`: keep `cache.json` up to date (not for demos).
     pub fn new(
         ui: &AppWindow,
         limits: Option<Limits>,
@@ -258,7 +255,7 @@ impl App {
                 if !store.add(events) {
                     return;
                 }
-                // A new family takes the next colour; the others keep theirs.
+                // A new family takes the next color; the others keep theirs.
                 self.palette = Palette::new(store.model_ids());
                 if let Some(c) = &mut self.cache {
                     c.dirty = true;
@@ -279,8 +276,8 @@ impl App {
         }
     }
 
-    /// Saves `cache.json` in the background if new data came in and the
-    /// last save is `CACHE_EVERY` ago.
+    /// Saves `cache.json` in the background if new data came in and the last save is `CACHE_EVERY`
+    /// ago.
     fn save_cache_if_due(&mut self) {
         let (Some(c), Some(store)) = (&mut self.cache, &self.store) else {
             return;
@@ -307,8 +304,7 @@ impl App {
         }
     }
 
-    /// The timer went off: a countdown minute passed, the reset line ends,
-    /// or a new day began.
+    /// The timer went off: a countdown minute passed, the reset line ends, or a new day began.
     pub fn wake(&mut self) {
         self.probe.wakes += 1;
         if now().date_naive() != self.day && self.store.is_some() {
@@ -328,8 +324,8 @@ impl App {
         if let Some(until) = self.late_night {
             sooner(until - now);
         }
-        // Midnight: the heatmap and the ranges move on, and "Last updated
-        // 1:48 PM" becomes "yesterday, 1:48 PM".
+        // Midnight: the heatmap and the ranges move on, and "Last updated 1:48 PM" becomes
+        // "yesterday, 1:48 PM".
         let midnight = (now.date_naive() + Duration::days(1)).and_hms_opt(0, 0, 0);
         if let Some(t) = midnight.and_then(|m| Local.from_local_datetime(&m).earliest()) {
             sooner(t - now);
@@ -401,8 +397,7 @@ impl App {
         self.refresh(true);
     }
 
-    /// Recomputes the snapshot and fills both tabs. `replay` restarts the
-    /// chart animations.
+    /// Recomputes the snapshot and fills both tabs. `replay` restarts the chart animations.
     fn refresh(&mut self, replay: bool) {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(store) = &self.store else { return };
@@ -653,8 +648,8 @@ impl App {
         ui.set_alert_level(tone_level(n.kind.tone()));
     }
 
-    /// "Last updated": the newer of the bridge's last limits and the newest
-    /// history line, with its day unless that is today.
+    /// "Last updated": the newer of the bridge's last limits and the newest history line, with its
+    /// day unless that is today.
     fn show_footer(&self, ui: &AppWindow) {
         let newest = self.shown_limits().map(|l| l.updated_at).max(self.last_event);
         ui.set_last_updated(
@@ -675,18 +670,17 @@ pub fn install(app: Rc<RefCell<App>>) {
     APP.with(|a| *a.borrow_mut() = Some(app));
 }
 
-/// Runs `f` on the app state, for work handed back to the UI thread.
-/// Skipped if the state is in use (a nested call).
+/// Runs `f` on the app state, for work handed back to the UI thread. Skipped if the state is in use
+/// (a nested call).
 pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     let app = APP.with(|a| a.borrow().clone())?;
     let mut app = app.try_borrow_mut().ok()?;
     Some(f(&mut app))
 }
 
-/// Reads `cache.json`, the JSONL history (with `reader`, which remembers
-/// how far each file was read) and old days from Claude Code's
-/// `stats-cache.json`, and saves the merged summary back to `cache.json`.
-/// Slow with a large history: call it off the UI thread.
+/// Reads `cache.json`, the JSONL history (with `reader`, which remembers how far each file was
+/// read) and old days from Claude Code's `stats-cache.json`, and saves the merged summary back to
+/// `cache.json`. Slow with a large history: call it off the UI thread.
 pub fn load_store(reader: &mut JsonlReader) -> UsageStore {
     let mut store = UsageStore::new();
     let cache_path = claude_usage::app_dir().map(|d| d.join(cache::FILE_NAME));

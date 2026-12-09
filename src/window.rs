@@ -1,7 +1,6 @@
-//! Win32 pieces Slint does not offer: Esc and a lost mouse capture during a
-//! drag (src/drag.rs), placing it in the top-right corner or where it was left,
-//! bringing it to the front, saving when Windows ends the session,
-//! keeping the windows off the taskbar and out of Alt+Tab, and the
+//! Win32 pieces Slint does not offer: Esc and a lost mouse capture during a drag (src/drag.rs),
+//! placing it in the top-right corner or where it was left, bringing it to the front, saving when
+//! Windows ends the session, keeping the windows off the taskbar and out of Alt+Tab, and the
 //! console for the command line modes.
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -35,8 +34,8 @@ pub(crate) fn hwnd(window: &slint::Window) -> Option<HWND> {
     }
 }
 
-/// Self-test: a message to one of the widget's own windows, through its
-/// window procedure (Esc, a lost capture during a drag).
+/// Self-test: a message to one of the widget's own windows, through its window procedure (Esc, a
+/// lost capture during a drag).
 #[cfg(feature = "selftest")]
 pub fn send(window: &slint::Window, msg: u32, wparam: usize, lparam: isize) {
     if let Some(h) = hwnd(window) {
@@ -46,8 +45,8 @@ pub fn send(window: &slint::Window, msg: u32, wparam: usize, lparam: isize) {
     }
 }
 
-/// Self-test: one screen with this work area and scale instead of the real
-/// ones. Nothing in Windows changes.
+/// Self-test: one screen with this work area and scale instead of the real ones. Nothing in Windows
+/// changes.
 #[cfg(feature = "selftest")]
 pub type FakeScreen = ((i32, i32, i32, i32), f32);
 
@@ -61,8 +60,8 @@ fn fake_screen() -> Option<FakeScreen> {
     FAKE_SCREEN.with(|f| f.get())
 }
 
-/// The widget's default top-right corner on the primary screen: the
-/// work area's corner less the margin. Also returns the screen's scale.
+/// The widget's default top-right corner on the primary screen: the work area's corner less the
+/// margin. Also returns the screen's scale.
 pub fn top_right() -> Option<(i32, i32, f32)> {
     #[cfg(feature = "selftest")]
     if let Some((a, scale)) = fake_screen() {
@@ -92,9 +91,8 @@ pub fn top_right() -> Option<(i32, i32, f32)> {
     Some((right, top, scale))
 }
 
-/// Whether a window whose top-left corner is at `(x, y)` (physical pixels)
-/// would show its header on some screen: a saved position may belong to a
-/// monitor that is no longer connected.
+/// Whether a window whose top-left corner is at `(x, y)` (physical pixels) would show its header on
+/// some screen: a saved position may belong to a monitor that is no longer connected.
 pub fn header_on_screen(x: i32, y: i32) -> bool {
     // A point inside the header, near the logo.
     on_screen(x + 40, y + 24)
@@ -106,8 +104,8 @@ pub fn on_screen(x: i32, y: i32) -> bool {
     !monitor.is_invalid()
 }
 
-/// Scale factor (DPI / 96) of the monitor nearest to the point. For a
-/// window not shown yet, whose own scale factor is still 1.
+/// Scale factor (DPI / 96) of the monitor nearest to the point. For a window not shown yet, whose
+/// own scale factor is still 1.
 pub fn scale_at(x: i32, y: i32) -> f32 {
     #[cfg(feature = "selftest")]
     if let Some((_, scale)) = fake_screen() {
@@ -121,8 +119,8 @@ pub fn scale_at(x: i32, y: i32) -> f32 {
     dpi_x as f32 / 96.0
 }
 
-/// Work area (taskbar excluded) of the monitor nearest to the point:
-/// left, top, right, bottom in physical pixels.
+/// Work area (taskbar excluded) of the monitor nearest to the point: left, top, right, bottom in
+/// physical pixels.
 pub fn work_area_at(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
     work_area(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
 }
@@ -159,8 +157,8 @@ pub fn left_button_down() -> bool {
     unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 }
 }
 
-/// Turns off Windows' own animation when the window is shown or hidden: it
-/// would run on top of the widget's. False: the window does not exist yet.
+/// Turns off Windows' own animation when the window is shown or hidden: it would run on top of the
+/// widget's. False: the window does not exist yet.
 pub fn no_transitions(window: &slint::Window) -> bool {
     let Some(hwnd) = hwnd(window) else { return false };
     let off = windows::core::BOOL(1);
@@ -176,21 +174,19 @@ pub fn no_transitions(window: &slint::Window) -> bool {
 }
 
 thread_local! {
-    /// Windows whose messages pass `own_proc` first, with their own window
-    /// procedure.
+    /// Windows whose messages pass `own_proc` first, with their own window procedure.
     static WATCHED: RefCell<Vec<(isize, isize)>> = const { RefCell::new(Vec::new()) };
     static ON_END: Cell<Option<fn()>> = const { Cell::new(None) };
     /// The hidden window that owns the panel and the pill.
     static OWNER: Cell<Option<isize>> = const { Cell::new(None) };
 }
 
-/// Tray only: the panel and the pill get no taskbar button and stay
-/// out of Alt+Tab.
+/// Tray only: the panel and the pill get no taskbar button and stay out of Alt+Tab.
 ///
-/// - Taskbar: every window Slint creates is owned by a hidden window of ours
-///   (winit's `with_owner_window`). An owned window never gets a taskbar
-///   button, also when it is hidden and shown again, and winit then leaves
-///   out `WS_EX_APPWINDOW`. Call this before the first window is created.
+/// - Taskbar: every window Slint creates is owned by a hidden window of ours (winit's
+///   `with_owner_window`). An owned window never gets a taskbar button, also when it is hidden and
+///   shown again, and winit then leaves out `WS_EX_APPWINDOW`. Call this before the first window is
+///   created.
 /// - Alt+Tab: `tray_only` makes each window a tool window once it exists.
 ///
 /// On an error Slint picks its backend itself (with taskbar buttons).
@@ -204,8 +200,8 @@ pub fn select_backend() {
         .select();
 }
 
-/// The owner: a hidden tool window, never shown, alive as long as the
-/// process. Created on the UI thread, which owns the windows.
+/// The owner: a hidden tool window, never shown, alive as long as the process. Created on the UI
+/// thread, which owns the windows.
 fn owner_window() -> Option<isize> {
     if let Some(h) = OWNER.with(|o| o.get()) {
         return Some(h);
@@ -244,10 +240,9 @@ unsafe extern "system" fn owner_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-/// Makes the window a tool window (not in Alt+Tab) and keeps it one:
-/// winit sets the whole extended style again whenever one of its flags
-/// changes (always on top, shown or hidden), so `own_proc` puts it back into
-/// every new style. False: the window does not exist yet.
+/// Makes the window a tool window (not in Alt+Tab) and keeps it one: winit sets the whole extended
+/// style again whenever one of its flags changes (always on top, shown or hidden), so `own_proc`
+/// puts it back into every new style. False: the window does not exist yet.
 pub fn tray_only(window: &slint::Window) -> bool {
     let Some(hwnd) = hwnd(window) else { return false };
     wrap(hwnd);
@@ -263,14 +258,14 @@ pub fn tray_only(window: &slint::Window) -> bool {
     true
 }
 
-/// An extended style with `WS_EX_TOOLWINDOW` and without `WS_EX_APPWINDOW`
-/// (which would bring the taskbar button back).
+/// An extended style with `WS_EX_TOOLWINDOW` and without `WS_EX_APPWINDOW` (which would bring the
+/// taskbar button back).
 fn tool_style(ex: u32) -> u32 {
     (ex | WS_EX_TOOLWINDOW.0) & !WS_EX_APPWINDOW.0
 }
 
-/// Self-test: whether the window is a tool window, whether it has
-/// `WS_EX_APPWINDOW`, and whether the hidden owner owns it.
+/// Self-test: whether the window is a tool window, whether it has `WS_EX_APPWINDOW`, and whether
+/// the hidden owner owns it.
 #[cfg(feature = "selftest")]
 pub fn tray_style(window: &slint::Window) -> Option<(bool, bool, bool)> {
     use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_OWNER};
@@ -284,10 +279,9 @@ pub fn tray_style(window: &slint::Window) -> Option<(bool, bool, bool)> {
     ))
 }
 
-/// Calls `save` when Windows is about to end the session (sign-out, restart,
-/// shut down): on WM_QUERYENDSESSION, and on WM_ENDSESSION when it does end.
-/// winit does not pass these on, so the window's procedure is wrapped. False:
-/// the window does not exist yet.
+/// Calls `save` when Windows is about to end the session (sign-out, restart, shut down): on
+/// WM_QUERYENDSESSION, and on WM_ENDSESSION when it does end. winit does not pass these on, so the
+/// window's procedure is wrapped. False: the window does not exist yet.
 pub fn on_session_end(window: &slint::Window, save: fn()) -> bool {
     let Some(hwnd) = hwnd(window) else { return false };
     ON_END.with(|f| f.set(Some(save)));
@@ -308,8 +302,8 @@ fn wrap(hwnd: HWND) {
     }
 }
 
-/// The widget's windows: saving at the session's end, the tool window style
-/// kept (`tray_only`), and Esc or a lost capture during a drag.
+/// The widget's windows: saving at the session's end, the tool window style kept (`tray_only`), and
+/// Esc or a lost capture during a drag.
 unsafe extern "system" fn own_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_KEYDOWN && wparam.0 == VK_ESCAPE.0 as usize {
         crate::drag::on_message(true);
@@ -324,16 +318,16 @@ unsafe extern "system" fn own_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
     }
     if msg == WM_STYLECHANGING && wparam.0 as i32 == GWL_EXSTYLE.0 && lparam.0 != 0 {
-        // SAFETY: for WM_STYLECHANGING, lparam points to the styles about to
-        // apply, which may be changed here.
+        // SAFETY: for WM_STYLECHANGING, lparam points to the styles about to apply, which may be
+        // changed here.
         let styles = unsafe { &mut *(lparam.0 as *mut STYLESTRUCT) };
         styles.styleNew = tool_style(styles.styleNew);
     }
     let key = hwnd.0 as isize;
     let before = WATCHED.with(|w| w.borrow().iter().find(|(h, _)| *h == key).map(|(_, p)| *p));
     match before {
-        // SAFETY: the value SetWindowLongPtrW returned: the window's own
-        // procedure, which stays valid as long as the window.
+        // SAFETY: the value SetWindowLongPtrW returned: the window's own procedure, which stays
+        // valid as long as the window.
         Some(p) => unsafe {
             let own: WNDPROC = std::mem::transmute::<isize, WNDPROC>(p);
             CallWindowProcW(own, hwnd, msg, wparam, lparam)
@@ -361,8 +355,8 @@ pub fn bring_to_front(window: &slint::Window) {
     }
 }
 
-/// The widget is a GUI exe, so it has no console of its own. For command
-/// line modes, write to the console of the shell that started it.
+/// The widget is a GUI exe, so it has no console of its own. For command line modes, write to the
+/// console of the shell that started it.
 pub fn attach_parent_console() {
     unsafe {
         let _ = AttachConsole(ATTACH_PARENT_PROCESS);

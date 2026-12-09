@@ -1,8 +1,6 @@
-//! The banner under Models:
-//! one at a time, the first of `Kind`s that applies. Red is
-//! always plain. The others have a few playful lines each, and a plain one
-//! for "Playful messages" off. Plain data, so it can be tested without a
-//! window.
+//! The banner under Models: one at a time, the first of `Kind`s that applies. Red is always plain.
+//! The others have a few playful lines each, and a plain one for "Playful messages" off. Plain
+//! data, so it can be tested without a window.
 
 use crate::collector::limits::{Limits, Window};
 use crate::format;
@@ -100,8 +98,8 @@ fn used(w: Option<Window>, now: DateTime<Local>) -> u32 {
 pub const WEEK: Duration = Duration::days(7);
 pub const SESSION: Duration = Duration::hours(5);
 
-/// When the session runs out, if that is worth a warning: soon, and before
-/// its reset. `runs_out`: at its current pace (`Pace`).
+/// When the session runs out, if that is worth a warning: soon, and before its reset. `runs_out`:
+/// at its current pace (`Pace`).
 pub fn fast_session(w: Option<Window>, runs_out: Option<Duration>, now: DateTime<Local>) -> Option<Duration> {
     let resets_at = w.filter(|w| !w.is_expired(now))?.resets_at;
     runs_out.filter(|t| used(w, now) >= 30 && *t <= Duration::minutes(60) && now + *t < resets_at)
@@ -122,8 +120,7 @@ fn count(n: i64, unit: &str) -> String {
     format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
-/// Time left as "9h" and "9 more hours", below an hour as "45m" and "45 more
-/// minutes".
+/// Time left as "9h" and "9 more hours", below an hour as "45m" and "45 more minutes".
 fn hours(left: Duration) -> (String, String) {
     let mins = ((left.num_seconds() + 59) / 60).max(1);
     if mins < 60 {
@@ -133,9 +130,8 @@ fn hours(left: Duration) -> (String, String) {
     }
 }
 
-/// The banner to show now, if any. `short`: for the Compact widget, which has
-/// room for about 34 characters. Both have
-/// the same lines in the same order.
+/// The banner to show now, if any. `short`: for the Compact widget, which has room for about 34
+/// characters. Both have the same lines in the same order.
 pub fn choose(f: &Facts, playful: bool, short: bool) -> Option<Notice> {
     let now = f.now;
     let (five, seven) = f.limits.map_or((None, None), |l| (l.five_hour, l.seven_day));
@@ -363,15 +359,14 @@ pub fn choose(f: &Facts, playful: bool, short: bool) -> Option<Notice> {
     None
 }
 
-/// Claude Code is in use now, between 01:00 and 04:59. `last`: its newest
-/// line.
+/// Claude Code is in use now, between 01:00 and 04:59. `last`: its newest line.
 pub fn is_late_night(last: Option<DateTime<Local>>, now: DateTime<Local>) -> bool {
     (1..5).contains(&now.hour())
         && last.is_some_and(|t| (now - t).abs() < Duration::minutes(ACTIVE_MINS) && t.hour() >= 1)
 }
 
-/// How fast the session is being used: its percentage over the last 30
-/// minutes, from the limits as they came in.
+/// How fast the session is being used: its percentage over the last 30 minutes, from the limits as
+/// they came in.
 #[derive(Debug, Clone, Default)]
 pub struct Pace {
     /// Reset of the session the samples belong to.
@@ -404,8 +399,8 @@ impl Pace {
         self.samples.drain(..old.saturating_sub(1));
     }
 
-    /// How long until the session is used up at this pace. `None`: not being
-    /// used, or not watched for long enough.
+    /// How long until the session is used up at this pace. `None`: not being used, or not watched
+    /// for long enough.
     pub fn runs_out(&self, now: DateTime<Local>) -> Option<Duration> {
         let begun = self.resets_at? - SESSION;
         let used = self.samples.last()?.1;
@@ -622,8 +617,8 @@ mod tests {
         assert_eq!(kind(&f), None);
     }
 
-    /// Compact: one line of at most about 34 characters, and as many lines as
-    /// the long ones, so a banner keeps its joke when the size changes.
+    /// Compact: one line of at most about 34 characters, and as many lines as the long ones, so a
+    /// banner keeps its joke when the size changes.
     #[test]
     fn short_lines_fit() {
         let with = |l| facts(l);

@@ -1,38 +1,29 @@
-//! `--selftest repaint` (steps 97-98): what the pointer leaves behind on the
-//! Models chart.
+//! `--selftest repaint` (steps 97-98): what the pointer leaves behind on the Models chart.
 //!
-//! The real window draws with Slint's software renderer into a reused
-//! buffer (softbuffer's age 1, `RepaintBufferType::ReusedBuffer`): each
-//! frame repaints only the parts that changed, and only those parts are
-//! copied to the screen. Anything a frame draws wrongly, or not at all,
-//! stays on the screen until that part is repainted.
+//! The real window draws with Slint's software renderer into a reused buffer (softbuffer's age 1,
+//! `RepaintBufferType::ReusedBuffer`): each frame repaints only the parts that changed, and only
+//! those parts are copied to the screen. Anything a frame draws wrongly, or not at all, stays on
+//! the screen until that part is repainted.
 //!
-//! The real window's buffer cannot be read back (`take_snapshot` draws a new
-//! frame from nothing), so this mode runs the same main window on the same
-//! renderer, offscreen in this process: a `MinimalSoftwareWindow` with a
-//! reused buffer, as the real one, and a copy of the screen that takes only
-//! each frame's damage. Slint's timers run on the same made-up clock as the
-//! app's animations, and the tank view's waves move, as after the panel
-//! opened: other parts of the window change in the same frames, so the
-//! dirty region has several rectangles. The pointer moves over the chart
-//! step by step through Slint's own events; every few steps the buffer and
-//! the screen, as the partial frames left them, are compared with a frame
-//! drawn from nothing at that moment. They must be identical, pixel for
-//! pixel: Standard and Spacious, tank and bar view, light and dark, at 100,
-//! 125 and 150 %, and each range of the chart (All time, Last 30 days, Last
-//! 7 days).
+//! The real window's buffer cannot be read back (`take_snapshot` draws a new frame from nothing),
+//! so this mode runs the same main window on the same renderer, offscreen in this process: a
+//! `MinimalSoftwareWindow` with a reused buffer, as the real one, and a copy of the screen that
+//! takes only each frame's damage. Slint's timers run on the same made-up clock as the app's
+//! animations, and the tank view's waves move, as after the panel opened: other parts of the window
+//! change in the same frames, so the dirty region has several rectangles. The pointer moves over
+//! the chart step by step through Slint's own events; every few steps the buffer and the screen, as
+//! the partial frames left them, are compared with a frame drawn from nothing at that moment. They
+//! must be identical, pixel for pixel: Standard and Spacious, tank and bar view, light and dark, at
+//! 100, 125 and 150 %, and each range of the chart (All time, Last 30 days, Last 7 days).
 //!
-//! It found Slint 1.19.1 drawing a path into each rectangle of the dirty
-//! region, which may overlap: translucent paths were blended twice there
-//! (vendor/README.md). A difference is reported with the first wrong pixel,
-//! the step that last repainted it and every frame's damage since the last
-//! whole frame.
+//! It found Slint 1.19.1 drawing a path into each rectangle of the dirty region, which may overlap:
+//! translucent paths were blended twice there (vendor/README.md). A difference is reported with the
+//! first wrong pixel, the step that last repainted it and every frame's damage since the last whole
+//! frame.
 //!
-//! `SELFTEST_REPAINT_REAL=1` uses the real usage history in
-//! `~/.claude/projects` (read only) instead of the "Main" demo's.
-//! Nothing is written but `target/selftest/` (report, pictures of a
-//! difference and of the chart under the pointer at 125 %); no real window
-//! opens.
+//! `SELFTEST_REPAINT_REAL=1` uses the real usage history in `~/.claude/projects` (read only)
+//! instead of the "Main" demo's. Nothing is written but `target/selftest/` (report, pictures of a
+//! difference and of the chart under the pointer at 125 %); no real window opens.
 
 use super::{begin, check, dir, note, with_step};
 use crate::{app, demo, fold, motion, prefs, AppWindow, Clock, Theme};
@@ -58,8 +49,8 @@ impl Platform for Offscreen {
         Ok(w)
     }
 
-    // Slint's timers and animations run on the same made-up time as the
-    // app's own clock, so the waves' timer fires between the steps.
+    // Slint's timers and animations run on the same made-up time as the app's own clock, so the
+    // waves' timer fires between the steps.
     fn duration_since_start(&self) -> std::time::Duration {
         std::time::Duration::from_millis(NOW.with(|n| n.get()).max(0) as u64)
     }
@@ -82,17 +73,15 @@ fn wait(ms: i64) {
     slint::platform::update_timers_and_animations();
 }
 
-/// The window, its buffer as the partial frames left it, what the screen
-/// shows, and its size.
+/// The window, its buffer as the partial frames left it, what the screen shows, and its size.
 struct Screen {
     win: Rc<MinimalSoftwareWindow>,
     buffer: Vec<PremultipliedRgbaColor>,
-    /// Only the parts each frame names as changed are copied from the
-    /// buffer to the screen (softbuffer's `present_with_damage`: a BitBlt
-    /// of each rectangle).
+    /// Only the parts each frame names as changed are copied from the buffer to the screen
+    /// (softbuffer's `present_with_damage`: a BitBlt of each rectangle).
     shown: Vec<PremultipliedRgbaColor>,
-    /// For each pixel, the step whose frame last repainted it (0: none
-    /// since the last whole frame), and each frame's damage rectangles.
+    /// For each pixel, the step whose frame last repainted it (0: none since the last whole frame),
+    /// and each frame's damage rectangles.
     covered: Vec<u32>,
     damage: Vec<String>,
     step: u32,
@@ -101,8 +90,8 @@ struct Screen {
 }
 
 impl Screen {
-    /// A partial frame into the kept buffer, as the real window draws one.
-    /// `true`: something was drawn.
+    /// A partial frame into the kept buffer, as the real window draws one. `true`: something was
+    /// drawn.
     fn frame(&mut self) -> bool {
         let (buffer, shown, width) = (&mut self.buffer, &mut self.shown, self.width);
         let (covered, damage, step) = (&mut self.covered, &mut self.damage, self.step);
@@ -123,8 +112,8 @@ impl Screen {
         })
     }
 
-    /// The same moment drawn from nothing, into a new buffer. The renderer
-    /// forgets what it drew before, so the next frame is a whole one again.
+    /// The same moment drawn from nothing, into a new buffer. The renderer forgets what it drew
+    /// before, so the next frame is a whole one again.
     fn fresh(&self) -> Vec<PremultipliedRgbaColor> {
         let mut out = vec![PremultipliedRgbaColor::default(); self.width * self.height];
         self.win.request_redraw();
@@ -205,8 +194,8 @@ pub fn run() -> i32 {
     crate::wave::wire(&ui);
     let Some(d) = demo::parse("main") else { return 1 };
     let state = app::App::new(&ui, d.limits, Default::default(), false);
-    // SELFTEST_REPAINT_REAL=1: the real usage history, read only (no
-    // cache written), instead of the "Main" demo's.
+    // SELFTEST_REPAINT_REAL=1: the real usage history, read only (no cache written), instead of the
+    // "Main" demo's.
     let store = if std::env::var_os("SELFTEST_REPAINT_REAL").is_some() {
         let mut store = claude_usage::store::UsageStore::new();
         if let Some(root) = dirs::home_dir().map(|h| h.join(".claude").join("projects")) {
@@ -280,9 +269,8 @@ fn set_layout(ui: &AppWindow, state: &Rc<RefCell<app::App>>, case: Case) {
     for _ in 0..200 {
         wait(16);
     }
-    // The waves of the tank view move while the pointer is on the chart,
-    // as after the panel opened: other parts of the window change in the
-    // same frames.
+    // The waves of the tank view move while the pointer is on the chart, as after the panel opened:
+    // other parts of the window change in the same frames.
     ui.global::<crate::Waves>().invoke_stir(-1);
 }
 
@@ -294,12 +282,11 @@ fn top_line(screen: &Screen, plot: f32, drop: f32, case: Case) -> Option<(usize,
     find_chart((screen.width, screen.height), pixel, plot, drop, case.dark, case.scale)
 }
 
-/// The chart's top grid line (its highest value) in a picture of the
-/// window `size` big: the left end of the plot and the line's row, in
-/// physical pixels. It is the topmost row of dots in the grid's colour that
-/// spans the plot, with the middle line half the `drop` lower. (The zero
-/// line is under the lines of models with little use, so it cannot be found
-/// by colour.) Also used by `--selftest hover`.
+/// The chart's top grid line (its highest value) in a picture of the window `size` big: the left
+/// end of the plot and the line's row, in physical pixels. It is the topmost row of dots in the
+/// grid's color that spans the plot, with the middle line half the `drop` lower. (The zero line is
+/// under the lines of models with little use, so it cannot be found by color.) Also used by
+/// `--selftest hover`.
 pub fn find_chart(
     size: (usize, usize),
     pixel: impl Fn(usize, usize) -> [u8; 3],
@@ -318,9 +305,8 @@ pub fn find_chart(
         let c = pixel(x, y);
         (0..3).all(|i| (c[i] as i32 - grid[i]).abs() <= (grid[i] - card[i]).abs() * 2 / 5 + 2)
     };
-    // The right end of a dotted line in row `y` (nothing is right of the
-    // line in its row; the lines of the models cross it, and a label may be
-    // left of it) and whether it has the dots of one.
+    // The right end of a dotted line in row `y` (nothing is right of the line in its row; the lines
+    // of the models cross it, and a label may be left of it) and whether it has the dots of one.
     let line = |y: usize| -> Option<usize> {
         if y >= height {
             return None;
@@ -338,8 +324,8 @@ pub fn find_chart(
             .into_iter()
             .any(|m| line(m).is_some_and(|l| l.abs_diff(last) <= 2));
         if found {
-            // The last dot (ui/models.slint, `DottedLine`) is the n-th,
-            // `round(n * 3.1 px)` from the plot's left, a pixel (or two) wide.
+            // The last dot (ui/models.slint, `DottedLine`) is the n-th, `round(n * 3.1 px)` from
+            // the plot's left, a pixel (or two) wide.
             let n = (plot / 3.1).floor();
             let dot = scale.round().max(1.0);
             let left = last as f32 + 1.0 - dot - (n * 3.1 * scale).round();
@@ -349,8 +335,8 @@ pub fn find_chart(
     None
 }
 
-/// The pointer's way over the chart: along it in uneven steps, up and down,
-/// out of it and back in, and jumps across it.
+/// The pointer's way over the chart: along it in uneven steps, up and down, out of it and back in,
+/// and jumps across it.
 fn path(left: f32, right: f32, zero: f32) -> Vec<Option<(f32, f32)>> {
     let mut out = Vec::new();
     let mut x = left + 1.0;
@@ -388,8 +374,7 @@ fn sweep(ui: &AppWindow, screen: &mut Screen, case: Case) {
     let right = left + plot;
 
     let (mut frames, mut checks) = (0, 0);
-    // Checks that differ, and the first difference: in the buffer, and on
-    // the screen.
+    // Checks that differ, and the first difference: in the buffer, and on the screen.
     let mut bad = [0, 0];
     let mut first: [Option<String>; 2] = [None, None];
     for (step, at) in path(left, right, zero).into_iter().enumerate() {
@@ -413,8 +398,8 @@ fn sweep(ui: &AppWindow, screen: &mut Screen, case: Case) {
                 }
                 bad[k] += 1;
                 if k == 0 && first[0].is_none() {
-                    // Was the first wrong pixel in a frame's damage, and
-                    // which frames since the last whole one?
+                    // Was the first wrong pixel in a frame's damage, and which frames since the
+                    // last whole one?
                     if let Some(i) = (0..fresh.len()).find(|&i| {
                         let (p, q) = (kept[i], fresh[i]);
                         (p.red, p.green, p.blue, p.alpha) != (q.red, q.green, q.blue, q.alpha)
@@ -487,9 +472,9 @@ fn differ(a: &[PremultipliedRgbaColor], b: &[PremultipliedRgbaColor], width: usi
     (count, rect)
 }
 
-/// `repaint-<case>-<buffer|screen>.png`: the buffer or the screen as the
-/// partial frames left them, the frame from nothing, and the pixels that differ (red; 8 times as bright where the
-/// difference is small).
+/// `repaint-<case>-<buffer|screen>.png`: the buffer or the screen as the partial frames left them,
+/// the frame from nothing, and the pixels that differ (red; 8 times as bright where the difference
+/// is small).
 fn save_pair(name: &str, screen: &Screen, kept: &[PremultipliedRgbaColor], fresh: &[PremultipliedRgbaColor]) {
     let (w, h) = (screen.width, screen.height);
     let gap = 8;
